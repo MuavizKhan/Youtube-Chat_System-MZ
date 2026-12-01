@@ -138,3 +138,13 @@ def test_background_worker_reports_daily_provider_quota_exhaustion(
     assert failed.status == FAILED
     assert failed.error_code == "ai_provider_daily_quota_exhausted"
     assert "daily token quota" in failed.error_message.lower()
+
+
+
+def test_chat_job_database_is_independent_of_experimental_index_namespace():
+    from Backend import app as app_module
+    from Backend.rag_system import config
+
+    assert app_module._CHAT_JOB_STORE.db_path == config.CHAT_JOB_DB_PATH
+    if config.RAG_INDEX_NAMESPACE:
+        assert config.CHAT_JOB_DB_PATH != config.INDEX_JOB_DB_PATH
