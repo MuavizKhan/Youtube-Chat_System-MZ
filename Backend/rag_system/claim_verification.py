@@ -256,6 +256,36 @@ def _select_relevant_excerpt(
             ),
         )[:max_chars]
 
+    # If claim and caption scripts already share enough informative terms,
+    # retain the deterministic lexical path and avoid unnecessary embedding work.
+    lexical_selected = []
+    lexical_complete = bool(query_values)
+    for claim in query_values:
+        claim_terms = _terms(claim)
+        if not claim_terms:
+            lexical_complete = False
+            break
+        scores = [len(claim_terms & _terms(window)) for window in windows]
+        best_index = max(
+            range(len(scores)),
+            key=lambda index: (scores[index], -index),
+        )
+        required_overlap = (
+            1 if len(claim_terms) <= 2
+            else max(2, math.ceil(len(claim_terms) * 0.25))
+        )
+        if scores[best_index] < required_overlap:
+            lexical_complete = False
+            break
+        if best_index not in lexical_selected:
+            lexical_selected.append(best_index)
+    if lexical_complete:
+        lexical_excerpt = " … ".join(
+            windows[index] for index in sorted(lexical_selected)
+        )
+        if len(lexical_excerpt) <= max_chars:
+            return lexical_excerpt
+
     similarities = _semantic_similarity_matrix(query_values, windows)
     if similarities:
         selected_indices = []
@@ -281,11 +311,10 @@ def _select_relevant_excerpt(
                 selected.append(index)
                 used_chars += extra
         return " … ".join(windows[index] for index in sorted(selected)) or windows[ranked_indices[0]][:max_chars]
-    lexical_windows = _candidate_text_windows(content, max_chars)
-    return max(
-        lexical_windows,
-        key=lambda value: (len(terms & _terms(value)), -lexical_windows.index(value)),
-    )[:max_chars]
+    raise RuntimeError(
+        "Multilingual evidence-window selection was unavailable; refusing to "
+        "substitute a lexical excerpt for a cross-language claim."
+    )
 
 
 def _has_non_latin_letters(value: str) -> bool:

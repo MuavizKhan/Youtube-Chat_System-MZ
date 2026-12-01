@@ -1540,6 +1540,6 @@ def test_whole_video_overview_timestamps_use_preverified_source_ranges_for_cross
     )
 
     assert "Relevant timestamps:" in result
-    assert "1:18:20" in result
-    assert "1:41:40" in result
-    assert result.index("1:18:20") < result.index("1:41:40")
+    assert "01:18:20" in result
+    assert "01:41:40" in result
+    assert result.index("01:18:20") < result.index("01:41:40")
