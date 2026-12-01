@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import math
 import re
+import unicodedata
 from typing import Any, Sequence
 
 from .evidence_assessment import AssessmentRunStatus, EvidencePassage, assess_evidence_support
@@ -232,6 +233,7 @@ def _select_relevant_excerpt(
     terms: set[str],
     *,
     max_chars: int = MAX_PASSAGE_CHARS,
+    prefer_semantic: bool = False,
 ) -> str:
     """Select exact source windows by multilingual meaning, not shared script."""
     content = " ".join(text.split())
@@ -244,6 +246,16 @@ def _select_relevant_excerpt(
     ))
     per_claim_budget = max(1, max_chars // max(1, len(query_values)))
     windows = _candidate_text_windows(content, per_claim_budget)
+    if not prefer_semantic:
+        lexical_windows = _candidate_text_windows(content, max_chars)
+        return max(
+            lexical_windows,
+            key=lambda value: (
+                len(terms & _terms(value)),
+                -lexical_windows.index(value),
+            ),
+        )[:max_chars]
+
     similarities = _semantic_similarity_matrix(query_values, windows)
     if similarities:
         selected_indices = []
@@ -276,11 +288,22 @@ def _select_relevant_excerpt(
     )[:max_chars]
 
 
+def _has_non_latin_letters(value: str) -> bool:
+    """Detect script differences without assuming a particular transcript language."""
+    return any(
+        character.isalpha()
+        and "LATIN" not in unicodedata.name(character, "")
+        for character in value
+    )
+
+
 def _visible_excerpt(
     text: str,
     prompt_context: str,
     terms: set[str],
     claims: Sequence[str] | None = None,
+    *,
+    prefer_semantic: bool = False,
 ) -> str | None:
     """Return semantically selected text only when that exact text was prompt-visible."""
     source = " ".join(text.split())
@@ -293,6 +316,11 @@ def _visible_excerpt(
             claims or (),
             terms,
             max_chars=MAX_PASSAGE_CHARS,
+            prefer_semantic=(
+                prefer_semantic
+                or _has_non_latin_letters(source)
+                or _has_non_latin_letters(" ".join(claims or ()))
+            ),
         )
     # A source that was only partially shown must not be expanded during audit.
     for length in (MAX_PASSAGE_CHARS, 400, 320, 240, 160, 100, 64):
@@ -369,11 +397,19 @@ def _select_documents(
             for index in direct_claim_indexes
             if 0 <= index < len(claims)
         ]
+        transcript_language = str(
+            meta.get("language_code") or meta.get("language") or ""
+        ).strip().casefold()
+        non_english_transcript = bool(
+            transcript_language
+            and transcript_language.split("-", 1)[0] not in {"en", "eng", "english"}
+        )
         visible_text = _visible_excerpt(
             text,
             prompt_visible_context,
             excerpt_terms or all_claim_terms,
             claims=direct_claims or claims,
+            prefer_semantic=non_english_transcript,
         )
         if not visible_text:
             continue
@@ -677,6 +713,15 @@ def verify_answer_claims(
                     passage_claims or batch_claims,
                     passage_terms or terms,
                     max_chars=excerpt_limit,
+                    prefer_semantic=(
+                        bool(str(meta.get("language_code") or meta.get("language") or "").strip())
+                        and str(
+                            meta.get("language_code") or meta.get("language") or ""
+                        ).strip().casefold().split("-", 1)[0]
+                        not in {"en", "eng", "english"}
+                    )
+                    or _has_non_latin_letters(visible_text)
+                    or _has_non_latin_letters(" ".join(passage_claims or batch_claims)),
                 )
                 try:
                     start, end = float(meta.get("start")), float(meta.get("end"))
@@ -862,6 +907,13 @@ def verify_answer_claims(
                 str(_meta(document).get("chunk_id"))
                 for document in selected_documents_for_batch
             ],
+            "passage_char_counts": [len(passage.text) for passage in passages],
+            "transcript_languages": list(dict.fromkeys(
+                passage.transcript_language
+                for passage in passages
+                if passage.transcript_language
+            )),
+            "excerpt_strategy": "multilingual_semantic_with_lexical_fast_path",
         })
 
         by_id = {item.aspect_id: item for item in result.assessments}

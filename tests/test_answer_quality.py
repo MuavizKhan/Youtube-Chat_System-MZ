@@ -1503,3 +1503,43 @@ def test_whole_video_summary_follow_ups_stay_on_async_job_path():
         "What is the central argument?",
         history,
     )
+
+
+
+def test_whole_video_overview_timestamps_use_preverified_source_ranges_for_cross_language_claims():
+    answer = (
+        "1. The speaker explains how the model selects tools.\n"
+        "2. The speaker demonstrates extracting a required parameter."
+    )
+    sources = [
+        {
+            "source_id": 1,
+            "start": 4700.0,
+            "end": 4790.0,
+            "distance": 0.0,
+            "transcript_text": "मॉडल टूल स्कीमा पढ़ता है और सही टूल चुनता है।",
+        },
+        {
+            "source_id": 2,
+            "start": 6100.0,
+            "end": 6170.0,
+            "distance": 0.0,
+            "transcript_text": "वक्ता पैरामीटर की वैल्यू निकालने का तरीका बताता है।",
+        },
+    ]
+
+    result = chain.append_verified_response_timestamps(
+        answer=answer,
+        question="Summarize the entire video.",
+        sources=sources,
+        retrieval_trace={
+            "route": "video_wide_overview",
+            "verified_claim_count": 2,
+        },
+        has_evidence=True,
+    )
+
+    assert "Relevant timestamps:" in result
+    assert "1:18:20" in result
+    assert "1:41:40" in result
+    assert result.index("1:18:20") < result.index("1:41:40")

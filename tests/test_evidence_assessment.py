@@ -922,3 +922,49 @@ def test_daily_provider_token_quota_has_a_distinct_failure_code():
     assert result.diagnostics.status is AssessmentRunStatus.PROVIDER_ERROR
     assert result.diagnostics.error_code == "ai_provider_daily_quota_exhausted"
     assert result.assessments[0].status is EvidenceSupportStatus.UNKNOWN
+
+
+
+@pytest.mark.unit
+def test_claim_audit_input_budget_can_preserve_full_evidence_context_at_twelve_thousand_chars():
+    parsed = make_analysis(EvidenceAspect("a", "The speaker explains the specific process."))
+    source = make_passage(
+        "p1",
+        "Transcript context " + ("detail " * 1_050),
+        "c1",
+        language="hi",
+    )
+    client, completions = fake_client(output(output_item(
+        "a",
+        "supported",
+        0.91,
+        support=("p1",),
+    )))
+
+    result = assess_evidence_support(
+        parsed,
+        (source,),
+        client,
+        max_input_chars=12_000,
+        compact_prompt=True,
+    )
+
+    assert result.diagnostics.status is AssessmentRunStatus.COMPLETED
+    assert result.diagnostics.input_limit_chars == 12_000
+    assert result.assessments[0].status is EvidenceSupportStatus.SUPPORTED
+    assert '"transcript_language":"hi"' in completions.calls[0]["messages"][1]["content"]
+
+
+@pytest.mark.unit
+def test_assessment_input_limit_cannot_exceed_twelve_thousand_chars():
+    parsed = make_analysis(EvidenceAspect("a", "Aspect A"))
+    source = make_passage("p1", "Transcript text.", "c1")
+    client, _ = fake_client(output())
+
+    with pytest.raises(ValueError, match="hard maximum"):
+        assess_evidence_support(
+            parsed,
+            (source,),
+            client,
+            max_input_chars=12_001,
+        )

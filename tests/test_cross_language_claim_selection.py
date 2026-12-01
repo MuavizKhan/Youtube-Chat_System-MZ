@@ -1,0 +1,137 @@
+"""Regression tests for cross-language evidence window selection."""
+
+from types import SimpleNamespace
+
+from langchain_core.documents import Document
+
+from Backend.rag_system import claim_verification
+from Backend.rag_system.evidence_assessment import AssessmentRunStatus
+from Backend.rag_system.evidence_contracts import EvidenceReference, EvidenceSupportStatus
+
+
+def test_english_claim_selects_relevant_hindi_window_with_multilingual_similarity(monkeypatch):
+    opening = "यह वीडियो सामान्य परिचय और पुराने संदर्भ के बारे में बताता है।"
+    relevant = "मॉडल टूल स्कीमा पढ़ता है, सही टूल चुनता है और आवश्यक पैरामीटर की वैल्यू निकालता है।"
+    closing = "इसके बाद वक्ता टूल कॉल के अगले चरण को समझाता है।"
+    source = f"{opening} {relevant} {closing}"
+    claim = "The model reads a tool schema, selects a tool, and extracts its required parameter."
+
+    def fake_similarity(claims, windows):
+        assert list(claims) == [claim]
+        return [[
+            0.08 if opening in window else
+            0.97 if relevant in window else
+            0.12
+            for window in windows
+        ]]
+
+    monkeypatch.setattr(claim_verification, "_semantic_similarity_matrix", fake_similarity)
+
+    excerpt = claim_verification._select_relevant_excerpt(
+        source,
+        [claim],
+        claim_verification._terms(claim),
+        max_chars=120,
+        prefer_semantic=True,
+    )
+
+    assert relevant in excerpt
+    assert opening not in excerpt
+    assert len(excerpt) <= 120
+
+
+def test_claim_audit_passes_transcript_language_and_keeps_candidate_claim_provenance(monkeypatch):
+    opening = "यह वीडियो सामान्य परिचय और पुराने संदर्भ के बारे में बताता है।"
+    relevant = "मॉडल टूल स्कीमा पढ़ता है, सही टूल चुनता है और आवश्यक पैरामीटर की वैल्यू निकालता है।"
+    filler = "यहां वक्ता विषय को आगे बढ़ाते हुए एक और उदाहरण देता है।"
+    source = opening + " " + (filler * 12) + " " + relevant
+    claim = "The model reads a tool schema, selects a tool, and extracts its required parameter."
+    document = Document(
+        page_content=source,
+        metadata={
+            "chunk_id": "86",
+            "video_id": "video-1",
+            "start": 4700.0,
+            "end": 4790.0,
+            "language_code": "hi",
+            "language": "Hindi",
+        },
+    )
+    observed = {}
+
+    def fake_similarity(claims, windows):
+        assert list(claims) == [claim]
+        return [[
+            0.05 if opening in window else
+            0.99 if relevant in window else
+            0.10
+            for window in windows
+        ]]
+
+    def fake_assessment(analysis, passages, client, **kwargs):
+        observed["language"] = passages[0].transcript_language
+        observed["text"] = passages[0].text
+        observed["max_input_chars"] = kwargs["max_input_chars"]
+        return SimpleNamespace(
+            diagnostics=SimpleNamespace(
+                status=AssessmentRunStatus.COMPLETED,
+                error_code=None,
+                input_chars=4000,
+                input_limit_chars=kwargs["max_input_chars"],
+                passage_count=len(passages),
+                aspect_count=len(analysis.aspects),
+                request_count=1,
+                elapsed_ms=1.0,
+                input_tokens=100,
+                output_tokens=80,
+                finish_reason="stop",
+                output_chars=200,
+                validation_error_code=None,
+            ),
+            assessments=[
+                SimpleNamespace(
+                    aspect_id="claim_01",
+                    status=EvidenceSupportStatus.SUPPORTED,
+                    supporting_evidence=(
+                        EvidenceReference("video-1", "86", 4700.0, 4790.0),
+                    ),
+                )
+            ],
+        )
+
+    monkeypatch.setattr(claim_verification, "_semantic_similarity_matrix", fake_similarity)
+    monkeypatch.setattr(claim_verification, "assess_evidence_support", fake_assessment)
+
+    result = claim_verification.verify_answer_claims(
+        answer=f"1. {claim}",
+        question="Summarize the relevant development.",
+        video_id="video-1",
+        retrieved_results=[(document, 0.0)],
+        included_chunk_ids=["86"],
+        prompt_visible_context=source,
+        client=object(),
+        fallback_answer="I couldn't find enough information about that in the video.",
+        structured_claims=[
+            {
+                "text": claim,
+                "evidence_chunk_ids": ["86"],
+                "is_backup": True,
+            }
+        ],
+    )
+
+    assert observed["language"] == "hi"
+    assert relevant in observed["text"]
+    assert opening not in observed["text"]
+    assert observed["max_input_chars"] == 12_000
+    assert result["supported_claim_count"] == 1
+    assert result["candidate_claim_manifest"] == [
+        {
+            "claim_index": 1,
+            "text": claim,
+            "evidence_chunk_ids": ["86"],
+            "is_backup": True,
+        }
+    ]
+    assert result["assessment_input_limit_chars"] == 12_000
+    assert result["assessment_batches"][0]["transcript_languages"] == ["hi"]
