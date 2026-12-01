@@ -233,6 +233,30 @@ def _semantic_similarity_matrix(
         return None
 
 
+def _expand_window_with_context(
+    source: str,
+    window: str,
+    max_chars: int,
+) -> str:
+    """Expand a relevant exact source window without exceeding its passage budget."""
+    position = source.find(window)
+    if position < 0 or len(window) >= max_chars:
+        return window[:max_chars]
+
+    desired_start = max(
+        0,
+        position - (max_chars - len(window)) // 2,
+    )
+    start = source.rfind(" ", 0, desired_start + 1)
+    start = 0 if start < 0 else start + 1
+    end = min(len(source), start + max_chars)
+    if end < len(source):
+        boundary = source.rfind(" ", start, end)
+        if boundary > start:
+            end = boundary
+    return source[start:end]
+
+
 def _select_relevant_excerpt(
     text: str,
     claims: Sequence[str],
@@ -297,26 +321,27 @@ def _select_relevant_excerpt(
         selected_indices = []
         for scores in similarities:
             if scores:
-                best_index = max(range(len(scores)), key=lambda index: (scores[index], -index))
+                best_index = max(
+                    range(len(scores)),
+                    key=lambda index: (scores[index], -index),
+                )
                 if best_index not in selected_indices:
                     selected_indices.append(best_index)
         selected_indices.sort()
-        excerpt = " … ".join(windows[index] for index in selected_indices)
-        if len(excerpt) <= max_chars:
-            return excerpt
-        ranked_indices = sorted(
-            range(len(windows)),
-            key=lambda index: (max(row[index] for row in similarities), -index),
-            reverse=True,
+        per_window_budget = max(
+            1,
+            (max_chars - 3 * max(0, len(selected_indices) - 1))
+            // max(1, len(selected_indices)),
         )
-        selected = []
-        used_chars = 0
-        for index in ranked_indices:
-            extra = len(windows[index]) + (3 if selected else 0)
-            if used_chars + extra <= max_chars:
-                selected.append(index)
-                used_chars += extra
-        return " … ".join(windows[index] for index in sorted(selected)) or windows[ranked_indices[0]][:max_chars]
+        excerpts = [
+            _expand_window_with_context(
+                content,
+                windows[index],
+                per_window_budget,
+            )
+            for index in selected_indices
+        ]
+        return " … ".join(excerpts)
     raise MultilingualEvidenceSelectionError(
         "Multilingual evidence-window selection was unavailable; refusing to "
         "substitute a lexical excerpt for a cross-language claim."

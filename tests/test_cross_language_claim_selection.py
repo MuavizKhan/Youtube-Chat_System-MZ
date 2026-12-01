@@ -191,3 +191,53 @@ def test_cross_language_audit_fails_closed_when_semantic_selection_is_unavailabl
     assert result["error_code"] == "multilingual_evidence_selection_unavailable"
     assert result["supported_claim_count"] == 0
     assert result["candidate_claim_manifest"][0]["text"] == claim
+
+
+
+def test_many_claims_sharing_one_hindi_source_window_keep_full_context_budget(monkeypatch):
+    opening = "यह वीडियो सामान्य पृष्ठभूमि और परिचय को समझाता है। "
+    relevant = "मॉडल टूल स्कीमा पढ़ता है, सही टूल चुनता है और आवश्यक पैरामीटर निकालता है। "
+    closing = "इसके बाद वक्ता अगले चरण और उदाहरण को विस्तार से समझाता है। "
+    source = (opening * 10) + (relevant * 3) + (closing * 10)
+    claims = [
+        "The model reads a tool schema.",
+        "The model selects the correct tool.",
+        "The model extracts a parameter.",
+        "The required parameter is identified from the prompt.",
+        "The model decides which tool to use.",
+        "Tool selection happens before execution.",
+        "The schema describes tool parameters.",
+        "The speaker explains the tool-calling sequence.",
+    ]
+
+    def fake_similarity(_claims, windows):
+        relevant_index = next(
+            index for index, window in enumerate(windows)
+            if "टूल स्कीमा" in window
+        )
+        return [
+            [
+                0.99 if index == relevant_index else 0.05
+                for index in range(len(windows))
+            ]
+            for _claim in claims
+        ]
+
+    monkeypatch.setattr(
+        claim_verification,
+        "_semantic_similarity_matrix",
+        fake_similarity,
+    )
+
+    excerpt = claim_verification._select_relevant_excerpt(
+        source,
+        claims,
+        set(),
+        max_chars=640,
+        prefer_semantic=True,
+    )
+
+    assert len(excerpt) >= 560
+    assert len(excerpt) <= 640
+    assert "टूल स्कीमा" in excerpt
+    assert excerpt in source
