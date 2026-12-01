@@ -954,7 +954,10 @@ def test_claim_audit_input_budget_can_preserve_full_evidence_context_at_twelve_t
     assert evidence_assessment.DEFAULT_MAX_ASSESSMENT_INPUT_CHARS == 8_000
     assert evidence_assessment.MAX_ASSESSMENT_INPUT_CHARS == 12_000
     assert result.assessments[0].status is EvidenceSupportStatus.SUPPORTED
-    assert '"transcript_language":"hi"' in completions.calls[0]["messages"][1]["content"]
+    compact_payload = json.loads(
+        completions.calls[0]["messages"][1]["content"].split("\n", 1)[1]
+    )
+    assert compact_payload["passages"][0][1] == "hi"
 
 
 @pytest.mark.unit
