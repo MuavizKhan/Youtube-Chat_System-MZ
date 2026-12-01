@@ -180,6 +180,17 @@ else:
 if not INDEX_JOB_DB_PATH.is_absolute():
     INDEX_JOB_DB_PATH = PROJECT_ROOT / INDEX_JOB_DB_PATH
 
+# Whole-video chat jobs are product-level state, not experiment state. Keep
+# their database stable when RAG_INDEX_NAMESPACE changes between index tests.
+CHAT_JOB_DB_PATH = Path(
+    os.getenv(
+        "CHAT_JOB_DB_PATH",
+        str(RAG_ROOT / "index_jobs.sqlite3"),
+    )
+).expanduser()
+if not CHAT_JOB_DB_PATH.is_absolute():
+    CHAT_JOB_DB_PATH = PROJECT_ROOT / CHAT_JOB_DB_PATH
+
 # Shared SQLite state for provider organization-level token pacing.
 # Deliberately independent of RAG_INDEX_NAMESPACE so separate index experiments
 # cannot each assume a fresh copy of the same Groq organization quota.

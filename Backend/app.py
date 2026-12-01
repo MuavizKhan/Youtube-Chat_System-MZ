@@ -68,9 +68,9 @@ from Backend.rag_system.index_service import (
 
 from Backend.rag_system.config import (
     CORS_ALLOW_ORIGINS,
+    CHAT_JOB_DB_PATH,
     CHAT_JOB_LEASE_SECONDS,
     CHAT_JOB_MAX_PROVIDER_WAIT_SECONDS,
-    INDEX_JOB_DB_PATH,
     GROQ_API_KEY,
     GROQ_MAX_RETRIES,
     GROQ_MAX_TOKENS,
@@ -187,7 +187,7 @@ feedback_store = FeedbackStore()
 # their lifecycle outside the synchronous /chat request and serialize these
 # jobs so they do not compete with each other for the Free-plan TPM allowance.
 _CHAT_JOB_STORE = ChatJobStore(
-    INDEX_JOB_DB_PATH,
+    CHAT_JOB_DB_PATH,
     lease_seconds=CHAT_JOB_LEASE_SECONDS,
 )
 _CHAT_JOB_EXECUTOR: ThreadPoolExecutor | None = None

@@ -18,7 +18,7 @@ MAX_TOTAL_CLAIMS = 14
 MAX_STRUCTURED_OVERVIEW_CLAIMS = MAX_OVERVIEW_VERIFICATION_CLAIMS
 MAX_PASSAGES = 12
 MAX_PASSAGE_CHARS = 640
-MAX_INPUT_CHARS = 8_000
+MAX_INPUT_CHARS = 12_000
 logger = logging.getLogger(__name__)
 _STOP = set(
     "a an and are as at be been but by can did do does for from had has have "
@@ -141,20 +141,166 @@ def _excerpt(
     return max(windows, key=lambda value: len(terms & _terms(value)))
 
 
-def _visible_excerpt(text: str, prompt_context: str, terms: set[str]) -> str | None:
-    """Return an exact normalized excerpt that was actually shown to generation."""
+def _candidate_text_windows(text: str, max_chars: int) -> list[str]:
+    """Split visible transcript text into bounded, sentence-aware source windows."""
+    content = " ".join(text.split())
+    if not content:
+        return []
+    if len(content) <= max_chars:
+        return [content]
+    sentences = re.split(r"(?<=[.!?؟।؛])\s+", content)
+    windows = []
+    current = ""
+
+    def flush() -> None:
+        nonlocal current
+        if current:
+            windows.append(current)
+            current = ""
+
+    for sentence in sentences:
+        sentence = sentence.strip()
+        if not sentence:
+            continue
+        if len(sentence) > max_chars:
+            flush()
+            overlap = min(max_chars // 4, 96)
+            step = max(1, max_chars - overlap)
+            for start in range(0, len(sentence), step):
+                window = sentence[start:start + max_chars]
+                if window:
+                    windows.append(window)
+                if start + max_chars >= len(sentence):
+                    break
+            continue
+        candidate = f"{current} {sentence}".strip() if current else sentence
+        if current and len(candidate) > max_chars:
+            flush()
+            current = sentence
+        else:
+            current = candidate
+    flush()
+    return list(dict.fromkeys(windows))
+
+
+def _semantic_similarity_matrix(
+    claims: Sequence[str],
+    windows: Sequence[str],
+) -> list[list[float]] | None:
+    """Score claim/window pairs with the same multilingual embedder used by FAISS."""
+    if not claims or not windows:
+        return None
+    try:
+        from .retrieval import create_embedding_model
+
+        vectors = create_embedding_model().embed_documents([
+            *[str(claim) for claim in claims],
+            *[str(window) for window in windows],
+        ])
+        if len(vectors) != len(claims) + len(windows):
+            return None
+        normalized = []
+        for vector in vectors:
+            values = [float(value) for value in vector]
+            norm = math.sqrt(sum(value * value for value in values))
+            if not values or not math.isfinite(norm) or norm <= 0:
+                return None
+            normalized.append([value / norm for value in values])
+        dimensions = len(normalized[0])
+        if any(len(vector) != dimensions for vector in normalized):
+            return None
+        claim_vectors = normalized[:len(claims)]
+        window_vectors = normalized[len(claims):]
+        return [
+            [
+                sum(left * right for left, right in zip(query, window))
+                for window in window_vectors
+            ]
+            for query in claim_vectors
+        ]
+    except Exception as error:
+        logger.warning(
+            "Multilingual evidence-window ranking unavailable; using lexical fallback (%s).",
+            type(error).__name__,
+        )
+        return None
+
+
+def _select_relevant_excerpt(
+    text: str,
+    claims: Sequence[str],
+    terms: set[str],
+    *,
+    max_chars: int = MAX_PASSAGE_CHARS,
+) -> str:
+    """Select exact source windows by multilingual meaning, not shared script."""
+    content = " ".join(text.split())
+    if len(content) <= max_chars:
+        return content
+    query_values = list(dict.fromkeys(
+        " ".join(str(claim).split())
+        for claim in claims
+        if isinstance(claim, str) and claim.strip()
+    ))
+    per_claim_budget = max(1, max_chars // max(1, len(query_values)))
+    windows = _candidate_text_windows(content, per_claim_budget)
+    similarities = _semantic_similarity_matrix(query_values, windows)
+    if similarities:
+        selected_indices = []
+        for scores in similarities:
+            if scores:
+                best_index = max(range(len(scores)), key=lambda index: (scores[index], -index))
+                if best_index not in selected_indices:
+                    selected_indices.append(best_index)
+        selected_indices.sort()
+        excerpt = " … ".join(windows[index] for index in selected_indices)
+        if len(excerpt) <= max_chars:
+            return excerpt
+        ranked_indices = sorted(
+            range(len(windows)),
+            key=lambda index: (max(row[index] for row in similarities), -index),
+            reverse=True,
+        )
+        selected = []
+        used_chars = 0
+        for index in ranked_indices:
+            extra = len(windows[index]) + (3 if selected else 0)
+            if used_chars + extra <= max_chars:
+                selected.append(index)
+                used_chars += extra
+        return " … ".join(windows[index] for index in sorted(selected)) or windows[ranked_indices[0]][:max_chars]
+    lexical_windows = _candidate_text_windows(content, max_chars)
+    return max(
+        lexical_windows,
+        key=lambda value: (len(terms & _terms(value)), -lexical_windows.index(value)),
+    )[:max_chars]
+
+
+def _visible_excerpt(
+    text: str,
+    prompt_context: str,
+    terms: set[str],
+    claims: Sequence[str] | None = None,
+) -> str | None:
+    """Return semantically selected text only when that exact text was prompt-visible."""
     source = " ".join(text.split())
     visible = " ".join(prompt_context.split())
     if not source or not visible:
         return None
     if source in visible:
-        return _excerpt(source, terms)
+        return _select_relevant_excerpt(
+            source,
+            claims or (),
+            terms,
+            max_chars=MAX_PASSAGE_CHARS,
+        )
+    # A source that was only partially shown must not be expanded during audit.
     for length in (MAX_PASSAGE_CHARS, 400, 320, 240, 160, 100, 64):
         if len(source) < length:
             continue
         step = max(24, length // 4)
         windows = [
-            source[start : start + length]
+            source[start:start + length]
             for start in range(0, max(1, len(source) - length + 1), step)
         ]
         matches = [window for window in windows if window in visible]
@@ -218,10 +364,16 @@ def _select_documents(
         excerpt_terms = _terms(" ".join(
             claims[index] for index in direct_claim_indexes
         )) if direct_claim_indexes else all_claim_terms
+        direct_claims = [
+            claims[index]
+            for index in direct_claim_indexes
+            if 0 <= index < len(claims)
+        ]
         visible_text = _visible_excerpt(
             text,
             prompt_visible_context,
             excerpt_terms or all_claim_terms,
+            claims=direct_claims or claims,
         )
         if not visible_text:
             continue
@@ -371,6 +523,7 @@ def verify_answer_claims(
     if isinstance(structured_claims, (list, tuple)):
         normalized_claims = []
         normalized_evidence_ids = []
+        normalized_is_backup = []
         for item in structured_claims:
             if not isinstance(item, dict):
                 continue
@@ -384,11 +537,14 @@ def verify_answer_claims(
             normalized_evidence_ids.append(list(dict.fromkeys(
                 str(value) for value in evidence_ids if value is not None
             )))
+            normalized_is_backup.append(item.get("is_backup") is True)
         all_claims = normalized_claims
         claim_evidence_ids = normalized_evidence_ids
         structured_mode = True
     else:
         all_claims = split_answer_claims(answer, max_claims=None)
+        claim_evidence_ids = None
+        normalized_is_backup = []
         structured_mode = False
 
     claim_limit = (
@@ -399,7 +555,29 @@ def verify_answer_claims(
     claims = all_claims[:claim_limit]
     if claim_evidence_ids is not None:
         claim_evidence_ids = claim_evidence_ids[:claim_limit]
+    normalized_is_backup = normalized_is_backup[:claim_limit]
     truncated_claim_count = max(0, len(all_claims) - len(claims))
+    candidate_claim_manifest = (
+        [
+            {
+                "claim_index": index,
+                "text": claim[:600],
+                "evidence_chunk_ids": (
+                    claim_evidence_ids[index - 1]
+                    if claim_evidence_ids is not None
+                    else []
+                ),
+                "is_backup": (
+                    normalized_is_backup[index - 1]
+                    if index - 1 < len(normalized_is_backup)
+                    else False
+                ),
+            }
+            for index, claim in enumerate(claims, start=1)
+        ]
+        if structured_mode
+        else []
+    )
 
     if (
         (not structured_mode and not should_verify_answer(answer, question))
@@ -489,8 +667,14 @@ def verify_answer_claims(
                 passage_terms = _terms(" ".join(
                     batch_claims[claim_index] for claim_index in direct_indexes
                 )) if direct_indexes else terms
-                passage_text = _excerpt(
+                passage_claims = [
+                    batch_claims[claim_index]
+                    for claim_index in direct_indexes
+                    if 0 <= claim_index < len(batch_claims)
+                ]
+                passage_text = _select_relevant_excerpt(
                     visible_text,
+                    passage_claims or batch_claims,
                     passage_terms or terms,
                     max_chars=excerpt_limit,
                 )
@@ -505,6 +689,9 @@ def verify_answer_claims(
                         start = end = None
                 except (TypeError, ValueError, OverflowError):
                     start = end = None
+                transcript_language = (
+                    meta.get("language_code") or meta.get("language")
+                )
                 passages.append(EvidencePassage(
                     passage_id=f"A{index:02d}",
                     text=passage_text,
@@ -514,6 +701,12 @@ def verify_answer_claims(
                         start_seconds=start,
                         end_seconds=end,
                     ),),
+                    transcript_language=(
+                        transcript_language
+                        if isinstance(transcript_language, str)
+                        and transcript_language.strip()
+                        else None
+                    ),
                 ))
                 selected_documents_for_batch.append(document)
 
@@ -808,5 +1001,6 @@ def verify_answer_claims(
             for chunk_id in item["selected_chunk_ids"]
         )),
         "assessment_batches": batch_diagnostics,
+        "candidate_claim_manifest": candidate_claim_manifest,
     }
 

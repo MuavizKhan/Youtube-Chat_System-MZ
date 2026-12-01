@@ -1260,6 +1260,7 @@ def append_relevant_source_timestamps(
     has_evidence: bool,
     max_ranges: int = 3,
     question: str | None = None,
+    preverified_source_ranges: bool = False,
 ) -> str:
     """Append source-grounded timestamp ranges to a substantive answer.
 
@@ -1341,7 +1342,14 @@ def append_relevant_source_timestamps(
     if not candidates:
         return answer
 
-    if is_temporal_location_question(question):
+    if preverified_source_ranges:
+        # Overview sources have already been filtered to chunks attached to fully
+        # supported final claims; do not re-align them by cross-language word overlap.
+        selected = sorted(
+            candidates,
+            key=lambda item: (item["start"], item["end"]),
+        )[:max_ranges]
+    elif is_temporal_location_question(question):
         selected = _select_temporal_location_timestamp_candidates(
             question,
             answer,
@@ -1520,6 +1528,10 @@ def append_verified_response_timestamps(
         has_evidence=has_evidence,
         question=question,
         max_ranges=max_ranges,
+        preverified_source_ranges=(
+            isinstance(retrieval_trace, dict)
+            and retrieval_trace.get("route") == "video_wide_overview"
+        ),
     )
 
 
@@ -12351,6 +12363,20 @@ def _verify_video_overview_claims(
     }
     reserve_result["candidate_claim_count"] = len(claims)
 
+    primary_manifest = primary_result.get("candidate_claim_manifest", [])
+    reserve_manifest = [
+        {
+            **item,
+            "claim_index": len(primary_claims) + int(item["claim_index"]),
+        }
+        for item in reserve_result.get("candidate_claim_manifest", [])
+        if isinstance(item, dict) and isinstance(item.get("claim_index"), int)
+    ]
+    combined_manifest = [
+        *[item for item in primary_manifest if isinstance(item, dict)],
+        *reserve_manifest,
+    ]
+
     def number(value: Any) -> float:
         return (
             float(value)
@@ -12369,6 +12395,7 @@ def _verify_video_overview_claims(
         "reserve_elapsed_ms": round(reserve_elapsed_ms, 2),
     })
     if reserve_result.get("status") != "completed":
+        reserve_result["candidate_claim_manifest"] = combined_manifest
         reserve_result["assessment_request_count"] = (
             primary_request_count + reserve_request_count
         )
@@ -12392,6 +12419,7 @@ def _verify_video_overview_claims(
     )
     statuses = [item.get("status") for item in combined_evidence]
     primary_result["claim_evidence"] = combined_evidence
+    primary_result["candidate_claim_manifest"] = combined_manifest
     primary_result["claim_count"] = len(primary_claims) + len(reserve_claims)
     primary_result["truncated_claim_count"] = (
         int(primary_result.get("truncated_claim_count", 0) or 0)
