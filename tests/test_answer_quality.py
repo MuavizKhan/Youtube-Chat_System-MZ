@@ -1311,27 +1311,28 @@ def test_claim_verification_compacts_visible_excerpts_to_fit_assessment_budget(m
         attempted_passage_lengths.append(lengths)
         assert all(passage.text in visible_context for passage in passages)
 
-        if max(lengths) > 320:
-            diagnostics = SimpleNamespace(
-                status=AssessmentRunStatus.BUDGET_EXCEEDED,
-                error_code="assessment_input_character_budget_exceeded",
-                input_chars=9_000,
-                input_limit_chars=8_000,
-                passage_count=len(passages),
-                aspect_count=len(analysis.aspects),
-                request_count=0,
-            )
-            return SimpleNamespace(diagnostics=diagnostics, assessments=[])
-
+        input_limit = kwargs["max_input_chars"]
+        input_chars = 11_000 + sum(lengths)
+        over_budget = input_chars > input_limit
         diagnostics = SimpleNamespace(
-            status=AssessmentRunStatus.COMPLETED,
-            error_code=None,
-            input_chars=7_900,
-            input_limit_chars=8_000,
+            status=(
+                AssessmentRunStatus.BUDGET_EXCEEDED
+                if over_budget
+                else AssessmentRunStatus.COMPLETED
+            ),
+            error_code=(
+                "assessment_input_character_budget_exceeded"
+                if over_budget
+                else None
+            ),
+            input_chars=input_chars,
+            input_limit_chars=input_limit,
             passage_count=len(passages),
             aspect_count=len(analysis.aspects),
-            request_count=1,
+            request_count=0 if over_budget else 1,
         )
+        if over_budget:
+            return SimpleNamespace(diagnostics=diagnostics, assessments=[])
         assessments = [
             SimpleNamespace(
                 aspect_id=aspect.aspect_id,
@@ -1360,15 +1361,15 @@ def test_claim_verification_compacts_visible_excerpts_to_fit_assessment_budget(m
     )
 
     assert [max(lengths) for lengths in attempted_passage_lengths] == [
-        640, 560, 480, 400, 320
+        640, 560, 480
     ]
     assert result["status"] == "completed"
     assert result["claim_count"] == 2
     assert result["supported_claim_count"] == 2
-    assert result["assessment_compaction_attempts"] == 5
-    assert result["assessment_passage_excerpt_limit"] == 320
-    assert result["assessment_input_chars"] == 7_900
-    assert result["assessment_input_limit_chars"] == 8_000
+    assert result["assessment_compaction_attempts"] == 3
+    assert result["assessment_passage_excerpt_limit"] == 480
+    assert result["assessment_input_chars"] == 11_960
+    assert result["assessment_input_limit_chars"] == 12_000
     assert set(result["supported_chunk_ids"]) == {"1", "2"}
 
 
@@ -1405,10 +1406,11 @@ def test_claim_verification_compacts_eight_claim_overview_below_live_budget(monk
         assert len(analysis.aspects) == 8
         assert all(item.text in visible_context for item in passages)
 
-        # Reproduce the live 8,131-character failure at eight 160-character
-        # excerpts, keeping the assessor's fixed prompt/claim overhead constant.
+        # Eight full 640-character evidence excerpts fit beneath the
+        # enlarged 12,000-character claim-audit ceiling.
         input_chars = 6_851 + sum(lengths)
-        over_budget = input_chars > 8_000
+        input_limit = kwargs["max_input_chars"]
+        over_budget = input_chars > input_limit
         diagnostics = SimpleNamespace(
             status=(
                 AssessmentRunStatus.BUDGET_EXCEEDED
@@ -1421,7 +1423,7 @@ def test_claim_verification_compacts_eight_claim_overview_below_live_budget(monk
                 else None
             ),
             input_chars=input_chars,
-            input_limit_chars=8_000,
+            input_limit_chars=input_limit,
             passage_count=len(passages),
             aspect_count=len(analysis.aspects),
             request_count=0 if over_budget else 1,
@@ -1462,9 +1464,7 @@ def test_claim_verification_compacts_eight_claim_overview_below_live_budget(monk
         fallback_answer="I couldn't find enough information about that in the video.",
     )
 
-    assert [max(lengths) for lengths, _ in attempted] == [
-        640, 559, 480, 400, 320, 240, 192, 160, 128
-    ]
+    assert [max(lengths) for lengths, _ in attempted] == [640]
     assert all(aspect_count == 8 for _, aspect_count in attempted)
     assert result["status"] == "completed"
     assert result["claim_count"] == 8
@@ -1472,10 +1472,10 @@ def test_claim_verification_compacts_eight_claim_overview_below_live_budget(monk
     assert result["supported_claim_count"] == 8
     assert result["partial_claim_count"] == 0
     assert result["removed_claim_count"] == 0
-    assert result["assessment_input_chars"] == 7_875
-    assert result["assessment_input_limit_chars"] == 8_000
-    assert result["assessment_compaction_attempts"] == 9
-    assert result["assessment_passage_excerpt_limit"] == 128
+    assert result["assessment_input_chars"] == 11_971
+    assert result["assessment_input_limit_chars"] == 12_000
+    assert result["assessment_compaction_attempts"] == 1
+    assert result["assessment_passage_excerpt_limit"] == 640
     assert len(result["supported_chunk_ids"]) == 8
 
 
