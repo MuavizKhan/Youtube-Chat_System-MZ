@@ -21,6 +21,12 @@ MAX_PASSAGES = 12
 MAX_PASSAGE_CHARS = 640
 MAX_INPUT_CHARS = 12_000
 logger = logging.getLogger(__name__)
+
+
+class MultilingualEvidenceSelectionError(RuntimeError):
+    """Raised when a cross-language claim cannot be mapped to visible source text."""
+
+
 _STOP = set(
     "a an and are as at be been but by can did do does for from had has have "
     "he her his how i if in into is it its may might not of on or our she so "
@@ -311,7 +317,7 @@ def _select_relevant_excerpt(
                 selected.append(index)
                 used_chars += extra
         return " … ".join(windows[index] for index in sorted(selected)) or windows[ranked_indices[0]][:max_chars]
-    raise RuntimeError(
+    raise MultilingualEvidenceSelectionError(
         "Multilingual evidence-window selection was unavailable; refusing to "
         "substitute a lexical excerpt for a cross-language claim."
     )
@@ -676,13 +682,33 @@ def verify_answer_claims(
             if claim_evidence_ids is not None
             else None
         )
-        documents = _select_documents(
-            retrieved_results,
-            included_chunk_ids,
-            batch_claims,
-            prompt_visible_context,
-            claim_evidence_ids=batch_evidence_ids,
-        )
+        try:
+            documents = _select_documents(
+                retrieved_results,
+                included_chunk_ids,
+                batch_claims,
+                prompt_visible_context,
+                claim_evidence_ids=batch_evidence_ids,
+            )
+        except MultilingualEvidenceSelectionError:
+            logger.exception(
+                "Cross-language claim assessment stopped because multilingual "
+                "evidence-window selection was unavailable."
+            )
+            return {
+                "answer": answer,
+                "performed": True,
+                "status": AssessmentRunStatus.PROVIDER_ERROR.value,
+                "claim_count": len(claims),
+                "truncated_claim_count": truncated_claim_count,
+                "supported_claim_count": 0,
+                "partial_claim_count": 0,
+                "removed_claim_count": 0,
+                "supported_chunk_ids": [],
+                "assessment_selected_chunk_ids": [],
+                "candidate_claim_manifest": candidate_claim_manifest,
+                "error_code": "multilingual_evidence_selection_unavailable",
+            }
         if not batch_claims or not documents:
             return {
                 "answer": _append_answer_disclosures(fallback_answer, disclosures),

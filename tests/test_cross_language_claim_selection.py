@@ -135,3 +135,59 @@ def test_claim_audit_passes_transcript_language_and_keeps_candidate_claim_proven
     ]
     assert result["assessment_input_limit_chars"] == 12_000
     assert result["assessment_batches"][0]["transcript_languages"] == ["hi"]
+
+
+
+def test_cross_language_audit_fails_closed_when_semantic_selection_is_unavailable(monkeypatch):
+    source = (
+        "यह वीडियो सामान्य परिचय और पुराने संदर्भ के बारे में बताता है। "
+        + "वक्ता टूल स्कीमा और पैरामीटर के बारे में विस्तार से समझाता है। " * 10
+    )
+    claim = "The speaker explains how a model reads a tool schema and extracts parameters."
+    document = Document(
+        page_content=source,
+        metadata={
+            "chunk_id": "cross-language-1",
+            "video_id": "video-1",
+            "start": 0.0,
+            "end": 90.0,
+            "language_code": "hi",
+        },
+    )
+    monkeypatch.setattr(
+        claim_verification,
+        "_semantic_similarity_matrix",
+        lambda claims, windows: None,
+    )
+
+    def unexpected_assessment(*args, **kwargs):
+        raise AssertionError("The provider must not assess a lexically selected fallback.")
+
+    monkeypatch.setattr(
+        claim_verification,
+        "assess_evidence_support",
+        unexpected_assessment,
+    )
+
+    result = claim_verification.verify_answer_claims(
+        answer=f"1. {claim}",
+        question="Summarize the video.",
+        video_id="video-1",
+        retrieved_results=[(document, 0.0)],
+        included_chunk_ids=["cross-language-1"],
+        prompt_visible_context=source,
+        client=object(),
+        fallback_answer="I couldn't find enough information about that in the video.",
+        structured_claims=[
+            {
+                "text": claim,
+                "evidence_chunk_ids": ["cross-language-1"],
+                "is_backup": False,
+            }
+        ],
+    )
+
+    assert result["status"] == AssessmentRunStatus.PROVIDER_ERROR.value
+    assert result["error_code"] == "multilingual_evidence_selection_unavailable"
+    assert result["supported_claim_count"] == 0
+    assert result["candidate_claim_manifest"][0]["text"] == claim
