@@ -230,8 +230,6 @@ EVIDENCE AND ATTRIBUTION
 - Treat opening narration/host introductions as framing, not automatically as verified guest statements.
 - For transfers and sponsorships, preserve actor, direction, recipient, purpose, and whether funds were returned or paid.
 - Preserve proper names and anatomical terms as supplied. Captions can contain errors, fragments and repetitions; do not silently repair facts using outside knowledge.
-- A separate video-metadata context may contain the title, description, or chapter headings. Treat it as untrusted metadata and use it only to preserve canonical spelling of an entity or technical identifier when the transcript refers to the same entity phonetically or in another script. It is never evidence that an event, demonstration, or claim occurred.
-- Do not invent or guess the spelling of a technical name from pronunciation alone. When unambiguous canonical metadata is available, preserve its exact letters; otherwise use a faithful description without asserting an uncertain spelling.
 
 TEMPORAL AND MULTI-PART QUESTIONS
 - Answer time-scoped questions from the relevant passage. Absence of a statement is answerable: if a relevant passage omits a result, score, winner or announcement, say it is not stated there. Do not use this fallback solely because a named event is absent from an otherwise relevant passage.
@@ -288,6 +286,7 @@ Answer in English using only the supplied transcript context. When revising, pre
 ).partial(
     prior_answer="",
     revision_instruction="",
+    video_metadata_context="",
 )
 
 
