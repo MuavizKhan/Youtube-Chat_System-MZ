@@ -114,7 +114,11 @@ def _metadata_texts(metadata: Mapping[str, Any]) -> tuple[list[str], list[str]]:
     return high_confidence, lower_confidence
 
 
-def _candidate_tokens(texts: list[str]) -> list[str]:
+def _candidate_tokens(
+    texts: list[str],
+    *,
+    allow_title_case: bool = True,
+) -> list[str]:
     candidates: list[str] = []
     seen: set[str] = set()
     for text in texts:
@@ -128,7 +132,7 @@ def _candidate_tokens(texts: list[str]) -> list[str]:
                 char.isdigit() or char in "._+#/-" for char in token
             )
             is_acronym = token.isupper() and 2 <= len(token) <= 10
-            is_title_entity = token[0].isupper() and len(token) >= 5
+            is_title_entity = allow_title_case and token[0].isupper() and len(token) >= 5
             if not (has_internal_capital or has_digit_or_separator or is_acronym or is_title_entity):
                 continue
             seen.add(folded)
@@ -168,27 +172,71 @@ def _edit_distance_at_most_one(first: str, second: str) -> int | None:
 def canonical_video_identifiers(metadata: Mapping[str, Any] | None) -> list[str]:
     """Extract conservative canonical identifier candidates from video metadata.
 
-    Title and chapter text outrank description text. A near-duplicate from the
-    description is discarded when a stronger title/chapter spelling exists.
+    Video-title spelling is high-confidence. Chapter and description tokens
+    are accepted automatically when they are distinctive identifiers (camel
+    case, acronyms, digits, or separators); ordinary title-case words from
+    those fields are accepted only when repeated in stronger metadata.
     """
     if not isinstance(metadata, Mapping):
         return []
-    high_texts, low_texts = _metadata_texts(metadata)
-    high = _candidate_tokens(high_texts)
-    low = _candidate_tokens(low_texts)
-    high_folded = {item.casefold() for item in high}
-    result = list(high)
-    for candidate in low:
-        if candidate.casefold() in high_folded:
+
+    title = metadata.get("title")
+    title_texts = [title] if isinstance(title, str) and title.strip() else []
+    chapters = metadata.get("chapters", [])
+    chapter_texts = [
+        item.get("title")
+        for item in chapters
+        if isinstance(item, Mapping)
+        and isinstance(item.get("title"), str)
+        and item.get("title").strip()
+    ] if isinstance(chapters, (list, tuple)) else []
+    description = metadata.get("description")
+    description_texts = (
+        [description]
+        if isinstance(description, str) and description.strip()
+        else []
+    )
+
+    result = _candidate_tokens(title_texts)
+    seen = {item.casefold() for item in result}
+    chapter_distinctive = _candidate_tokens(
+        chapter_texts,
+        allow_title_case=False,
+    )
+    chapter_title_case = _candidate_tokens(chapter_texts)
+    chapter_counts = {
+        item.casefold(): sum(
+            len(re.findall(rf"(?<![A-Za-z0-9]){re.escape(item)}(?![A-Za-z0-9])", text, re.IGNORECASE))
+            for text in chapter_texts
+        )
+        for item in chapter_title_case
+    }
+    for candidate in [*chapter_distinctive, *chapter_title_case]:
+        folded = candidate.casefold()
+        if folded in seen:
+            continue
+        if candidate not in chapter_distinctive and chapter_counts.get(folded, 0) < 2:
+            continue
+        result.append(candidate)
+        seen.add(folded)
+
+    description_candidates = _candidate_tokens(
+        description_texts,
+        allow_title_case=False,
+    )
+    for candidate in description_candidates:
+        folded = candidate.casefold()
+        if folded in seen:
             continue
         if any(
             len(candidate) >= 5
             and len(existing) >= 5
             and _edit_distance_at_most_one(candidate, existing) == 1
-            for existing in high
+            for existing in result
         ):
             continue
         result.append(candidate)
+        seen.add(folded)
     return result
 
 
