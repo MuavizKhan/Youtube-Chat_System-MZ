@@ -48,6 +48,7 @@ The spelling check runs after transcript claim verification. It does not change 
 - The browser metadata object is optional and size-bounded.
 - Browser transcript fingerprints include metadata when present and retain the prior fingerprint representation when metadata is absent.
 - The index metadata field is additive; legacy vector stores without it remain valid.
+- The index-status API reports whether canonical metadata is present. The extension re-captures browser context for a ready legacy index that lacks metadata, uploads the metadata-bearing transcript revision, and rebuilds that index once. Once metadata is persisted, subsequent visits reuse the ready index without repeating caption acquisition.
 - Metadata is public page context, but remains untrusted input. Its content is not treated as instructions.
 - No provider request is added for the spelling check.
 
