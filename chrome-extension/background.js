@@ -1233,8 +1233,11 @@ async function handleIndexPreparation(videoId, tabId, sendResponse) {
         if (
             current &&
             (
+                (
                 current.ready === true ||
                 current.state === "ready"
+            ) &&
+            current.video_metadata_available === true
             )
         ) {
             sendResponse({

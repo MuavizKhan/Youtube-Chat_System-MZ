@@ -134,3 +134,12 @@ def test_browser_caption_capture_includes_video_title_description_and_chapters()
     assert "shortDescription" in background
     assert "chapterRenderer" in background
     assert "video_metadata: capture.video_metadata || undefined" in background
+
+
+def test_ready_index_without_video_metadata_is_upgraded_from_browser_context():
+    background = BACKGROUND.read_text(encoding="utf-8")
+    app = APP.read_text(encoding="utf-8")
+
+    assert "current.video_metadata_available === true" in background
+    assert "video_metadata_available" in app
+    assert "get_index_video_metadata(result.video_id)" in app

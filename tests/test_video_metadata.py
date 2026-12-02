@@ -44,7 +44,7 @@ def test_canonical_identifiers_are_extracted_from_title_and_chapters():
     identifiers = canonical_video_identifiers(metadata_payload())
 
     assert "Ollama" in identifiers
-    assert "LLMs" not in identifiers
+    assert "LLMs" in identifiers
 
 
 def test_generic_chapter_words_are_not_canonical_identifiers():

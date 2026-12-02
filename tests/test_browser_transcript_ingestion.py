@@ -336,3 +336,33 @@ def test_browser_transcript_provenance_is_propagated_to_documents_and_chunks():
     chunks = indexing.split_into_timestamped_chunks(documents)
     assert chunks[0].metadata["transcript_source"] == "youtube_browser_captions"
     assert chunks[0].metadata["transcript_fingerprint"] == "f" * 64
+
+
+
+@pytest.mark.unit
+def test_index_status_reports_video_metadata_availability(monkeypatch):
+    from fastapi.testclient import TestClient
+    from Backend import app as backend_app
+
+    ready = SimpleNamespace(
+        video_id=VIDEO_ID,
+        state="ready",
+        action="reuse",
+        ready=True,
+        job_id=None,
+        error_code=None,
+        error_message=None,
+    )
+    monkeypatch.setattr(backend_app, "get_index_status", lambda video_id: ready)
+    monkeypatch.setattr(
+        backend_app,
+        "get_index_video_metadata",
+        lambda video_id: {"title": "Ollama Masterclass"},
+    )
+
+    response = TestClient(backend_app.app).get(f"/index/{VIDEO_ID}")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["ready"] is True
+    assert payload["video_metadata_available"] is True
