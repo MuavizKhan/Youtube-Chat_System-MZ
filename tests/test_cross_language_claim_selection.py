@@ -257,7 +257,8 @@ def test_long_compound_claim_selects_multiple_hindi_evidence_windows(monkeypatch
     definition = "एलएलएम जटिल न्यूरल नेटवर्क हैं जिनमें बहुत सी परतें और कनेक्शन होते हैं।"
     classification = "उपलब्धता और नियंत्रण के आधार पर मॉडल प्रोपराइटरी या ओपन सोर्स होते हैं।"
     closing = "इसके बाद वक्ता अगले विषय पर आगे बढ़ता है।"
-    source = " ".join([opening, definition, closing, classification])
+    filler = "वक्ता इस हिस्से में एक अलग उदाहरण दिखाता है और प्रक्रिया का अगला चरण समझाता है।"
+    source = " ".join([opening, definition, *([filler] * 9), classification, closing])
     claim = (
         "The speaker explains that LLMs are complex neural networks, "
         "classifies models as proprietary or open-source, and explains why "
@@ -286,6 +287,7 @@ def test_long_compound_claim_selects_multiple_hindi_evidence_windows(monkeypatch
         fake_similarity,
     )
 
+    assert len(source) > 420
     excerpt = claim_verification._select_relevant_excerpt(
         source,
         [claim],
