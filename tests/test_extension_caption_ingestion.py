@@ -125,3 +125,12 @@ def test_extension_polls_durable_whole_video_chat_jobs():
     assert "const pollChatJob = (jobId, delayMs = 5000)" in content
     assert "statusResponse.pending" in content
     assert "handleChatResponse(statusResponse, runtimeError)" in content
+
+
+def test_browser_caption_capture_includes_video_title_description_and_chapters():
+    background = BACKGROUND.read_text(encoding="utf-8")
+
+    assert "extractVideoMetadata" in background
+    assert "shortDescription" in background
+    assert "chapterRenderer" in background
+    assert "video_metadata: capture.video_metadata || undefined" in background
