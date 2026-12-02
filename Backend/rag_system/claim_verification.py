@@ -190,6 +190,48 @@ def _candidate_text_windows(text: str, max_chars: int) -> list[str]:
     return list(dict.fromkeys(windows))
 
 
+def _claim_query_units(claims: Sequence[str]) -> list[str]:
+    """Split long compound claims into bounded semantic retrieval queries.
+
+    This changes only which prompt-visible transcript excerpts are selected;
+    the evidence assessor still judges the original, complete claim and keeps
+    the existing strict support threshold.
+    """
+    query_units = []
+    for claim in claims:
+        normalized = " ".join(str(claim).split())
+        if not normalized:
+            continue
+        if len(normalized) <= 180:
+            query_units.append(normalized)
+            continue
+
+        clauses = []
+        start = 0
+        parenthesis_depth = 0
+        for index, character in enumerate(normalized):
+            if character == "(":
+                parenthesis_depth += 1
+            elif character == ")":
+                parenthesis_depth = max(0, parenthesis_depth - 1)
+            elif character in ",;" and parenthesis_depth == 0:
+                clause = normalized[start:index].strip(" ,;")
+                if len(clause) >= 24 and len(_terms(clause)) >= 3:
+                    clauses.append(clause)
+                start = index + 1
+
+        final_clause = normalized[start:].strip(" ,;")
+        if len(final_clause) >= 24 and len(_terms(final_clause)) >= 3:
+            clauses.append(final_clause)
+
+        if len(clauses) >= 2:
+            query_units.extend(clauses[:4])
+        else:
+            query_units.append(normalized)
+
+    return list(dict.fromkeys(query_units))
+
+
 def _semantic_similarity_matrix(
     claims: Sequence[str],
     windows: Sequence[str],
@@ -269,11 +311,7 @@ def _select_relevant_excerpt(
     content = " ".join(text.split())
     if len(content) <= max_chars:
         return content
-    query_values = list(dict.fromkeys(
-        " ".join(str(claim).split())
-        for claim in claims
-        if isinstance(claim, str) and claim.strip()
-    ))
+    query_values = _claim_query_units(claims)
     per_claim_budget = max(1, max_chars // max(1, len(query_values)))
     windows = _candidate_text_windows(content, per_claim_budget)
     if not prefer_semantic:
@@ -997,6 +1035,11 @@ def verify_answer_claims(
         })
 
         by_id = {item.aspect_id: item for item in result.assessments}
+        notes_by_id = {
+            note.aspect_id: note
+            for note in getattr(result, "notes", ())
+            if isinstance(getattr(note, "aspect_id", None), str)
+        }
         for local_index, _claim in enumerate(batch_claims, start=1):
             global_index = batch_start + local_index
             item = by_id.get(f"claim_{local_index:02d}")
@@ -1005,6 +1048,8 @@ def verify_answer_claims(
                     "claim_index": global_index,
                     "status": "unknown",
                     "supporting_chunk_ids": [],
+                    "support_score": 0.0,
+                    "assessment_summary": None,
                 })
                 continue
             references = (
@@ -1017,10 +1062,19 @@ def verify_answer_claims(
                 for reference in references
                 if reference.video_id == video_id
             ))
+            note = notes_by_id.get(f"claim_{local_index:02d}")
+            support_score = getattr(item, "support_score", None)
             all_claim_evidence.append({
                 "claim_index": global_index,
                 "status": item.status.value,
                 "supporting_chunk_ids": claim_chunk_ids,
+                "support_score": (
+                    round(float(support_score), 4)
+                    if isinstance(support_score, (int, float))
+                    and not isinstance(support_score, bool)
+                    else None
+                ),
+                "assessment_summary": getattr(note, "summary", None),
             })
             all_supported_chunk_ids.extend(claim_chunk_ids)
 

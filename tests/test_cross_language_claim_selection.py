@@ -92,11 +92,16 @@ def test_claim_audit_passes_transcript_language_and_keeps_candidate_claim_proven
                 SimpleNamespace(
                     aspect_id="claim_01",
                     status=EvidenceSupportStatus.SUPPORTED,
+                    support_score=0.94,
                     supporting_evidence=(
                         EvidenceReference("video-1", "86", 4700.0, 4790.0),
                     ),
                 )
             ],
+            notes=(SimpleNamespace(
+                aspect_id="claim_01",
+                summary="The passage explains how a model reads a tool schema and extracts its parameters.",
+            ),),
         )
 
     monkeypatch.setattr(claim_verification, "_semantic_similarity_matrix", fake_similarity)
@@ -125,6 +130,10 @@ def test_claim_audit_passes_transcript_language_and_keeps_candidate_claim_proven
     assert opening not in observed["text"]
     assert observed["max_input_chars"] == 12_000
     assert result["supported_claim_count"] == 1
+    assert result["claim_evidence"][0]["support_score"] == 0.94
+    assert result["claim_evidence"][0]["assessment_summary"] == (
+        "The passage explains how a model reads a tool schema and extracts its parameters."
+    )
     assert result["candidate_claim_manifest"] == [
         {
             "claim_index": 1,
@@ -241,3 +250,69 @@ def test_many_claims_sharing_one_hindi_source_window_keep_full_context_budget(mo
     assert len(excerpt) <= 640
     assert "टूल स्कीमा" in excerpt
     assert excerpt in source
+
+
+def test_long_compound_claim_selects_multiple_hindi_evidence_windows(monkeypatch):
+    opening = "यह वीडियो सामान्य परिचय और पुराने संदर्भ के बारे में बताता है।"
+    definition = "एलएलएम जटिल न्यूरल नेटवर्क हैं जिनमें बहुत सी परतें और कनेक्शन होते हैं।"
+    classification = "उपलब्धता और नियंत्रण के आधार पर मॉडल प्रोपराइटरी या ओपन सोर्स होते हैं।"
+    closing = "इसके बाद वक्ता अगले विषय पर आगे बढ़ता है।"
+    source = " ".join([opening, definition, closing, classification])
+    claim = (
+        "The speaker explains that LLMs are complex neural networks, "
+        "classifies models as proprietary or open-source, and explains why "
+        "proprietary model access requires cloud hosting and subscription fees."
+    )
+    observed = {}
+
+    def fake_similarity(queries, windows):
+        observed["queries"] = list(queries)
+        rows = []
+        for query in queries:
+            target = (
+                definition if "neural networks" in query
+                else classification if "proprietary" in query or "open-source" in query
+                else closing
+            )
+            rows.append([
+                0.98 if target in window else 0.05
+                for window in windows
+            ])
+        return rows
+
+    monkeypatch.setattr(
+        claim_verification,
+        "_semantic_similarity_matrix",
+        fake_similarity,
+    )
+
+    excerpt = claim_verification._select_relevant_excerpt(
+        source,
+        [claim],
+        claim_verification._terms(claim),
+        max_chars=420,
+        prefer_semantic=True,
+    )
+
+    assert len(observed["queries"]) >= 2
+    assert any("neural networks" in query for query in observed["queries"])
+    assert any("proprietary" in query or "open-source" in query for query in observed["queries"])
+    assert definition in excerpt
+    assert classification in excerpt
+    assert len(excerpt) <= 420
+
+
+def test_overview_prompts_forbid_product_background_inference():
+    from Backend.rag_system.overview_prompts import (
+        OVERVIEW_FINAL_PROMPT,
+        OVERVIEW_MAP_PROMPT,
+        OVERVIEW_REDUCE_PROMPT,
+    )
+
+    map_prompt = OVERVIEW_MAP_PROMPT.messages[0].prompt.template
+    reduce_prompt = OVERVIEW_REDUCE_PROMPT.messages[0].prompt.template
+    final_prompt = OVERVIEW_FINAL_PROMPT.messages[0].prompt.template
+
+    assert "general industry" in map_prompt
+    assert "closed evidence boundary" in reduce_prompt
+    assert "product's features" in final_prompt
