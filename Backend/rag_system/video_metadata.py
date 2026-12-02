@@ -259,6 +259,10 @@ def correct_technical_identifier_spelling(
         original = match.group(1)
         if len(original) < 5:
             return original
+        # An exact metadata spelling is not a typo. Treat it as a competing
+        # canonical candidate rather than silently preferring a near-match.
+        if any(original.casefold() == candidate.casefold() for candidate in candidates):
+            return original
         possible = [
             candidate
             for candidate in candidates
