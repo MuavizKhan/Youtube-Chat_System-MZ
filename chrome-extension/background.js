@@ -558,6 +558,139 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId) {
                 return track.languageCode || "Unknown";
             };
 
+            const readMetadataText = (value) => {
+                if (typeof value === "string") {
+                    return value.trim();
+                }
+                if (value?.simpleText) {
+                    return String(value.simpleText).trim();
+                }
+                if (Array.isArray(value?.runs)) {
+                    return value.runs.map((run) => run?.text || "").join("").trim();
+                }
+                return "";
+            };
+
+            const extractVideoMetadata = () => {
+                const details = playerResponse?.videoDetails || {};
+                const title = String(
+                    details.title ||
+                    document.querySelector("h1.ytd-watch-metadata")?.textContent ||
+                    document.querySelector("h1")?.textContent ||
+                    ""
+                ).replace(/\s+/g, " ").trim().slice(0, 1000);
+                const description = String(
+                    details.shortDescription ||
+                    document.querySelector("#description-inline-expander")?.textContent ||
+                    ""
+                ).trim().slice(0, 50000);
+                const chaptersByStart = new Map();
+
+                const addChapter = (chapterTitle, startSeconds, source) => {
+                    const cleanedTitle = String(chapterTitle || "")
+                        .replace(/\s+/g, " ")
+                        .trim()
+                        .slice(0, 500);
+                    if (
+                        !cleanedTitle ||
+                        !Number.isFinite(startSeconds) ||
+                        startSeconds < 0 ||
+                        startSeconds > 86400
+                    ) {
+                        return;
+                    }
+                    const key = String(Math.round(startSeconds * 1000));
+                    const existing = chaptersByStart.get(key);
+                    if (!existing || source === "player_chapters") {
+                        chaptersByStart.set(key, {
+                            title: cleanedTitle,
+                            start_seconds: startSeconds,
+                            source
+                        });
+                    }
+                };
+
+                const visited = new WeakSet();
+                let visitedCount = 0;
+                const visitChapterData = (value, depth = 0) => {
+                    if (
+                        !value ||
+                        typeof value !== "object" ||
+                        depth > 24 ||
+                        visited.has(value) ||
+                        visitedCount >= 30000
+                    ) {
+                        return;
+                    }
+                    visited.add(value);
+                    visitedCount += 1;
+                    if (Array.isArray(value)) {
+                        for (const child of value) {
+                            visitChapterData(child, depth + 1);
+                        }
+                        return;
+                    }
+
+                    const chapterTitle = readMetadataText(value.title);
+                    const startValue = value.timeRangeStartMillis ??
+                        value.startMillis ??
+                        value.startTimeMillis;
+                    const startSeconds = Number.isFinite(Number(startValue))
+                        ? Number(startValue) / 1000
+                        : null;
+                    if (
+                        chapterTitle &&
+                        startSeconds !== null &&
+                        (value.chapterRenderer || value.timeRangeStartMillis !== undefined)
+                    ) {
+                        addChapter(chapterTitle, startSeconds, "player_chapters");
+                    }
+                    for (const child of Object.values(value)) {
+                        visitChapterData(child, depth + 1);
+                    }
+                };
+
+                visitChapterData(playerResponse?.playerOverlays);
+
+                const timestampPattern =
+                    /^\s*((?:\d{1,2}:)?\d{1,2}:\d{2})\s+(.+?)\s*$/;
+                const parseDescriptionTime = (value) => {
+                    const parts = value.split(":").map(Number);
+                    if (parts.length === 2) {
+                        return parts[0] * 60 + parts[1];
+                    }
+                    if (parts.length === 3) {
+                        return parts[0] * 3600 + parts[1] * 60 + parts[2];
+                    }
+                    return null;
+                };
+                for (const line of description.split(/\r?\n/)) {
+                    const match = line.match(timestampPattern);
+                    if (!match) {
+                        continue;
+                    }
+                    const seconds = parseDescriptionTime(match[1]);
+                    if (seconds !== null) {
+                        addChapter(match[2], seconds, "description_timestamps");
+                    }
+                }
+
+                const chapters = Array.from(chaptersByStart.values())
+                    .sort((first, second) => first.start_seconds - second.start_seconds)
+                    .slice(0, 500);
+                const metadata = {};
+                if (title) {
+                    metadata.title = title;
+                }
+                if (description) {
+                    metadata.description = description;
+                }
+                if (chapters.length) {
+                    metadata.chapters = chapters;
+                }
+                return Object.keys(metadata).length ? metadata : null;
+            };
+
             const parseJson3 = (payload) => {
                 if (!Array.isArray(payload?.events)) {
                     return [];
@@ -838,6 +971,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId) {
                             language_code: selectedTrack?.languageCode || "und",
                             is_generated: selectedTrack?.kind === "asr",
                             snippets,
+                            video_metadata: extractVideoMetadata(),
                             source: "youtube_transcript_panel"
                         };
                     }
@@ -936,7 +1070,8 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId) {
                         language: captionText(track),
                         language_code: track.languageCode || "und",
                         is_generated: track.kind === "asr",
-                        snippets
+                        snippets,
+                        video_metadata: extractVideoMetadata()
                     };
                 } catch (error) {
                     failures.push(error?.name === "AbortError"
@@ -999,7 +1134,8 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId) {
         language: capture.language,
         language_code: capture.language_code,
         is_generated: capture.is_generated,
-        snippets: capture.snippets
+        snippets: capture.snippets,
+        video_metadata: capture.video_metadata || undefined
     };
 }
 
@@ -1097,8 +1233,11 @@ async function handleIndexPreparation(videoId, tabId, sendResponse) {
         if (
             current &&
             (
+                (
                 current.ready === true ||
                 current.state === "ready"
+            ) &&
+            current.video_metadata_available === true
             )
         ) {
             sendResponse({
