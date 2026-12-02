@@ -1,7 +1,13 @@
+
+param(
+    [ValidatePattern('^[A-Za-z0-9_-]{11}$')]
+    [string]$VideoId = "VKrtiTgBeng"
+)
+
 $ErrorActionPreference = "Stop"
 
 $baseUrl = "http://127.0.0.1:8000"
-$videoId = "VKrtiTgBeng"
+$videoId = $VideoId
 $maxWaitSeconds = 3900
 
 $question = @'
@@ -29,6 +35,8 @@ $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 
 try {
     Write-Host "Submitting whole-video acceptance request..."
+    Write-Host "Target video ID: $videoId"
+
     $accepted = Invoke-RestMethod `
         -Method Post `
         -Uri "$baseUrl/chat" `
@@ -47,6 +55,7 @@ try {
 
         while ([DateTimeOffset]::UtcNow -lt $deadline) {
             Start-Sleep -Seconds $pollDelay
+
             $job = Invoke-RestMethod `
                 -Method Get `
                 -Uri $jobUri `
@@ -121,7 +130,9 @@ try {
     )
 
     Write-Host "`n===== ACCEPTANCE DIAGNOSTICS ====="
+
     [PSCustomObject]@{
+        VideoId                 = $videoId
         ElapsedSeconds          = [math]::Round($stopwatch.Elapsed.TotalSeconds, 2)
         IndexedChunks           = $overview.indexed_document_count
         SelectedChunks          = $overview.selected_document_count
@@ -167,6 +178,7 @@ try {
 }
 catch {
     $stopwatch.Stop()
+
     Write-Host "`nAcceptance run failed after $([math]::Round($stopwatch.Elapsed.TotalSeconds, 2)) seconds."
 
     if ($_.Exception.Response) {

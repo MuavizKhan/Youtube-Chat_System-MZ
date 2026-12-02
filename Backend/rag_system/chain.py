@@ -12561,9 +12561,24 @@ def _require_completed_overview_audit(
     error_code = verification.get("error_code")
     logger.error(
         "Whole-video overview withheld because claim verification did not complete "
-        "status=%s error_code=%s",
+        "status=%s error_code=%s assessment_batch_count=%s "
+        "assessment_finish_reason=%s assessment_validation_error_code=%s "
+        "assessment_input_tokens=%s assessment_output_tokens=%s "
+        "assessment_output_chars=%s assessment_passage_count=%s "
+        "assessment_aspect_count=%s assessment_passage_excerpt_limit=%s "
+        "assessment_compaction_attempts=%s",
         status,
         error_code,
+        verification.get("assessment_batch_count"),
+        verification.get("assessment_finish_reason"),
+        verification.get("assessment_validation_error_code"),
+        verification.get("assessment_input_tokens"),
+        verification.get("assessment_output_tokens"),
+        verification.get("assessment_output_chars"),
+        verification.get("assessment_passage_count"),
+        verification.get("assessment_aspect_count"),
+        verification.get("assessment_passage_excerpt_limit"),
+        verification.get("assessment_compaction_attempts"),
     )
     if error_code == "provider_rate_limited":
         raise ProviderRateLimitError(
