@@ -51,6 +51,7 @@ from Backend.rag_system.chat_jobs import (
 )
 from Backend.rag_system.retrieval import extract_video_id
 from Backend.rag_system.browser_transcripts import BrowserTranscriptSubmission
+from Backend.rag_system.video_metadata import get_index_video_metadata
 from Backend.rag_system.feedback import (
     FeedbackReceipt,
     FeedbackStore,
@@ -736,6 +737,7 @@ class IndexStatusResponse(BaseModel):
     state: str
     action: str
     ready: bool
+    video_metadata_available: bool = False
     job_id: str | None = None
     error_code: str | None = None
     error_message: str | None = None
@@ -1077,6 +1079,9 @@ def index_status(
             "state": result.state,
             "action": result.action,
             "ready": result.ready,
+            "video_metadata_available": bool(
+                get_index_video_metadata(result.video_id)
+            ),
             "job_id": result.job_id,
         }
         error_code = getattr(result, "error_code", None)

@@ -574,6 +574,7 @@ def test_index_status_endpoint_returns_state(client, monkeypatch):
         "state": "missing",
         "action": "create",
         "ready": False,
+        "video_metadata_available": False,
         "job_id": None,
     }
 
@@ -602,6 +603,7 @@ def test_index_status_endpoint_returns_actionable_failure_details(client, monkey
         "state": "failed",
         "action": "retry",
         "ready": False,
+        "video_metadata_available": False,
         "job_id": "job-failed-1",
         "error_code": "TRANSCRIPTS_DISABLED",
         "error_message": "Captions are disabled for this video. Try a video with captions enabled.",

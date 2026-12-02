@@ -18,6 +18,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .video_metadata import BrowserVideoMetadata
+
 
 VIDEO_ID_PATTERN = r"^[A-Za-z0-9_-]{11}$"
 LANGUAGE_CODE_PATTERN = r"^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$"
@@ -60,6 +62,7 @@ class BrowserTranscriptSubmission(BaseModel):
         pattern=LANGUAGE_CODE_PATTERN,
     )
     is_generated: bool
+    video_metadata: BrowserVideoMetadata | None = None
     snippets: list[BrowserTranscriptSnippet] = Field(
         min_length=1,
         max_length=MAX_BROWSER_TRANSCRIPT_SEGMENTS,
@@ -91,7 +94,7 @@ class BrowserTranscriptSubmission(BaseModel):
 def fingerprint_browser_transcript(submission: BrowserTranscriptSubmission) -> str:
     """Return a stable SHA-256 fingerprint for a validated browser transcript."""
     canonical_payload = json.dumps(
-        submission.model_dump(mode="json"),
+        submission.model_dump(mode="json", exclude_none=True),
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),
@@ -114,7 +117,7 @@ def stage_browser_transcript(submission: BrowserTranscriptSubmission) -> Path:
     )
 
     try:
-        payload = submission.model_dump(mode="json")
+        payload = submission.model_dump(mode="json", exclude_none=True)
         payload["fingerprint"] = fingerprint_browser_transcript(submission)
         with temporary.open("x", encoding="utf-8") as stream:
             json.dump(
@@ -175,6 +178,11 @@ def load_browser_transcript(video_id: str) -> Any | None:
         language=validated.language,
         language_code=validated.language_code,
         is_generated=validated.is_generated,
+        video_metadata=(
+            validated.video_metadata.model_dump(mode="json", exclude_none=True)
+            if validated.video_metadata is not None
+            else None
+        ),
         snippets=snippets,
         source="youtube_browser_captions",
         fingerprint=fingerprint,
