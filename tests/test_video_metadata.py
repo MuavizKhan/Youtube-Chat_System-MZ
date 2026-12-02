@@ -47,6 +47,14 @@ def test_canonical_identifiers_are_extracted_from_title_and_chapters():
     assert "LLMs" not in identifiers
 
 
+def test_generic_chapter_words_are_not_canonical_identifiers():
+    identifiers = canonical_video_identifiers(metadata_payload())
+
+    assert "Commands" not in identifiers
+    assert "Interaction" not in identifiers
+    assert "Ollama" in identifiers
+
+
 def test_one_character_identifier_error_is_corrected_from_metadata():
     corrected, changes = correct_technical_identifier_spelling(
         "The speaker demonstrates olama pull and olama rm.",
@@ -185,6 +193,12 @@ def test_index_metadata_retains_video_metadata_separately_from_caption_text():
     assert persisted["video_metadata"]["title"] == metadata_payload()["title"]
     assert "Ollama" not in " ".join(item.page_content for item in chunks)
     assert "ओलामा" in " ".join(item.page_content for item in chunks)
+
+
+def test_index_video_metadata_rejects_invalid_video_ids():
+    from Backend.rag_system.video_metadata import get_index_video_metadata
+
+    assert get_index_video_metadata("../outside") is None
 
 
 def test_normalize_video_metadata_returns_none_for_legacy_index():

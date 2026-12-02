@@ -334,7 +334,10 @@ def correct_technical_identifier_spelling(
 
 def get_index_video_metadata(video_id: str) -> dict[str, Any] | None:
     """Load validated metadata persisted alongside a video's FAISS index."""
-    if not isinstance(video_id, str) or not video_id.strip():
+    if (
+        not isinstance(video_id, str)
+        or re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id.strip()) is None
+    ):
         return None
     from .config import VECTOR_STORE_ROOT
 
