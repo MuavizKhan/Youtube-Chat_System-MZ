@@ -1637,7 +1637,6 @@ def summarize_video_overview(
                 recovery_response = generate_text(
                     OVERVIEW_MAP_RECOVERY_PROMPT.invoke({
                         "question": question,
-                        "video_metadata_context": video_metadata_context,
                         "bucket_number": bucket_number,
                         "bucket_count": requested,
                         "batch_number": batch_index + 1,
@@ -1704,7 +1703,6 @@ def summarize_video_overview(
         points = parse_points(
             generate_text(OVERVIEW_REDUCE_PROMPT.invoke({
                 "question": question,
-                "video_metadata_context": video_metadata_context,
                 "count": requested,
                 "exclude_points": exclude_points,
                 "notes": "\n".join(notes),
