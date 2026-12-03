@@ -41,7 +41,7 @@ The final answer receives a deterministic metadata-backed spelling check. The ch
 - preserves the generated token's case style, so a lowercase CLI command remains lowercase;
 - makes no correction without canonical metadata, for short tokens, for exact candidate spellings, or when multiple canonical candidates are plausible.
 
-The spelling check runs after transcript claim verification. It does not change the underlying evidence, timestamps, or whether a claim was supported. Ambiguous or ungrounded spellings are not guessed.
+The spelling check runs after transcript claim verification. The original one-edit rule remains unchanged. A two-edit match is allowed only when the canonical spelling is corroborated by title/chapter metadata, appears as a unique candidate, and the misspelled token occurs in a technical context (for example, CLI, library, package, API, model, or command) in the same sentence or clause. This covers compressed speech-to-text variants and common character transpositions without applying unrestricted fuzzy matching to ordinary prose. The check does not change the underlying evidence, timestamps, or whether a claim was supported. Ambiguous or weakly corroborated spellings are not guessed.
 
 ## Compatibility and constraints
 
@@ -54,7 +54,7 @@ The spelling check runs after transcript claim verification. It does not change 
 
 ## Regression and acceptance
 
-The automated tests cover schema validation, chronological chapters, browser staging and fingerprinting, index-metadata persistence, separation from transcript text, canonical candidate extraction, one-character correction, case preservation, false-positive avoidance, ambiguity handling, and absence-of-metadata behavior.
+The automated tests cover schema validation, chronological chapters, browser staging and fingerprinting, index-metadata persistence, separation from transcript text, canonical candidate extraction, one-edit correction, context-gated two-edit correction, transposition correction, case preservation, metadata-strength requirements, technical-context requirements, false-positive avoidance, ambiguity handling, absence-of-metadata behavior, and final-answer integration.
 
 Live acceptance should first rebuild \`YcAYmIFtA0o\` using the updated Chrome extension, then confirm that the generated answer uses \`ollama pull\` and \`ollama rm\` while evidence timestamps continue to come exclusively from the caption transcript. A second independent video with a different language and technical vocabulary is required before merge.
 
