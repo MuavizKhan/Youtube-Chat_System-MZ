@@ -177,6 +177,26 @@ def _edit_distance_at_most_one(first: str, second: str) -> int | None:
     return 1
 
 
+def _is_plural_form_pair(first: str, second: str) -> bool:
+    """Return whether two tokens differ only by a trailing plural s.
+
+    A grammatical plural is not a misspelling of a singular identifier.
+    Treat the relationship symmetrically so metadata cannot also pluralize
+    otherwise-correct singular prose.
+    """
+    first_folded = first.casefold()
+    second_folded = second.casefold()
+    return (
+        len(first_folded) > len(second_folded)
+        and first_folded.endswith("s")
+        and first_folded[:-1] == second_folded
+    ) or (
+        len(second_folded) > len(first_folded)
+        and second_folded.endswith("s")
+        and second_folded[:-1] == first_folded
+    )
+
+
 def _edit_distance_at_most_two(first: str, second: str) -> int | None:
     """Return Levenshtein distance when it is at most two, otherwise None."""
     first = first.casefold()
@@ -415,6 +435,7 @@ def correct_technical_identifier_spelling(
             for candidate in candidates
             if len(candidate) >= 5
             and len(original) >= 5
+            and not _is_plural_form_pair(original, candidate)
             and _edit_distance_at_most_one(original, candidate) == 1
         ]
         if len(one_edit_matches) == 1:
