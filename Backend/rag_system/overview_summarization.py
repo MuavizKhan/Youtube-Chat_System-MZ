@@ -1633,6 +1633,7 @@ def summarize_video_overview(
 
             for bucket_number, batch_index, batch, batch_count in recovery_plan:
                 context = "\n".join(item["line"] for item in batch)
+                prompt_context_parts.append(context)
                 allowed_ids = {item["id"] for item in batch}
                 recovery_response = generate_text(
                     OVERVIEW_MAP_RECOVERY_PROMPT.invoke({
