@@ -65,6 +65,22 @@ def test_one_character_identifier_error_is_corrected_from_metadata():
     assert [item["canonical"] for item in changes] == ["Ollama", "Ollama"]
 
 
+def test_identifier_correction_preserves_plural_forms_of_metadata_words():
+    metadata = {
+        "title": "I Got into Nawazuddin Siddiqui’s Mind",
+        "chapters": [
+            {"title": "Actor and Acting", "start_seconds": 10.0},
+            {"title": "Actor Journey", "start_seconds": 20.0},
+        ],
+    }
+    text = "The discussion covers actors and their experiences."
+
+    corrected, changes = correct_technical_identifier_spelling(text, metadata)
+
+    assert corrected == text
+    assert changes == []
+
+
 def test_contextual_two_edit_identifier_variants_are_corrected():
     text = (
         "Use Olam CLI and install the Olam library; "
