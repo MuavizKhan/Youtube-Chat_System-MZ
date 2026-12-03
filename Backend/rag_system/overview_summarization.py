@@ -1573,7 +1573,7 @@ def summarize_video_overview(
     # A map response can be valid JSON and still return an empty points array
     # for a substantive interval. Recover uncovered intervals from the complete
     # indexed document set, not only the stratified sample used by the first pass.
-    if not previous_points:
+    if not previous_points and len(sections) > 1:
         all_documents = list(documents)
         full_timeline_start = min(sort_key(document)[0] for document in all_documents)
         full_timeline_end = max(sort_key(document)[1] for document in all_documents)
