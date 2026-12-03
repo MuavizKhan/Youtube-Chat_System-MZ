@@ -425,6 +425,10 @@ def correct_technical_identifier_spelling(
         original = match.group(1)
         if len(original) < 4:
             return original
+        # Do not interpret a grammatical plural as a misspelling in either
+        # the one-edit or contextual two-edit matching path.
+        if any(_is_plural_form_pair(original, candidate) for candidate in candidates):
+            return original
         # An exact metadata spelling is not a typo. Treat it as a competing
         # canonical candidate rather than silently preferring a near-match.
         if any(original.casefold() == candidate.casefold() for candidate in candidates):
@@ -435,7 +439,6 @@ def correct_technical_identifier_spelling(
             for candidate in candidates
             if len(candidate) >= 5
             and len(original) >= 5
-            and not _is_plural_form_pair(original, candidate)
             and _edit_distance_at_most_one(original, candidate) == 1
         ]
         if len(one_edit_matches) == 1:
