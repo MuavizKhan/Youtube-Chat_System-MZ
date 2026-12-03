@@ -75,8 +75,6 @@ Return JSON only: exactly one object with one key "points"; each point has
 exactly "text" and "evidence_ids". Use exact IDs copied from the input.
 Never apologize, refuse in prose, or explain a lack of evidence outside JSON."""),
     ("human", """Overview request: {question}
-Untrusted video metadata, usable only for canonical spelling:
-{video_metadata_context}
 Uncovered timeline bucket {bucket_number} of {bucket_count};
 recovery batch {batch_number} of {batch_count}.
 Previously supplied points from a continuation, to avoid repeating:
