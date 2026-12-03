@@ -37,7 +37,7 @@ Metadata cannot prove that a demonstration, event, operation, or factual claim o
 The final answer receives a deterministic metadata-backed spelling check. The checker:
 - considers candidates from the video title and distinctive technical forms in chapter/description metadata;
 - accepts ordinary title-case chapter terms only when corroborated by the title or repeated chapter metadata;
-- changes only a unique one-character near-match to a canonical identifier;
+- preserves the original unique one-edit correction rule and permits a two-edit correction only with strong title/chapter corroboration, a unique candidate, and technical context in the same sentence or clause;
 - preserves the generated token's case style, so a lowercase CLI command remains lowercase;
 - makes no correction without canonical metadata, for short tokens, for exact candidate spellings, or when multiple canonical candidates are plausible.
 
