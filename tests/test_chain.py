@@ -3889,6 +3889,8 @@ def test_answer_question_corrects_identifiers_in_the_final_returned_text(monkeyp
         "description": None,
         "chapters": [
             {"title": "Using the Ollama CLI", "start_seconds": 100.0},
+            {"title": "Actor and Acting", "start_seconds": 120.0},
+            {"title": "Actor Journey", "start_seconds": 140.0},
         ],
     }
     monkeypatch.setattr(chain, "extract_video_id", lambda _reference: "Gfr50f6ZBvo")
@@ -3901,7 +3903,7 @@ def test_answer_question_corrects_identifiers_in_the_final_returned_text(monkeyp
         chain,
         "append_verified_response_timestamps",
         lambda **_kwargs: (
-            "Use Olam CLI and olama pull to download the model."
+            "The actors matter. Use Olam CLI and olama pull to download the model."
         ),
     )
 
@@ -3937,7 +3939,7 @@ def test_answer_question_corrects_identifiers_in_the_final_returned_text(monkeyp
     )
 
     assert result["answer"] == (
-        "Use Ollama CLI and ollama pull to download the model."
+        "The actors matter. Use Ollama CLI and ollama pull to download the model."
     )
     fidelity = result["observability"]["generation"]["technical_identifier_fidelity"]
     assert fidelity["status"] == "corrected_from_canonical_metadata"
