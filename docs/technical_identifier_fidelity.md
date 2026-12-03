@@ -37,7 +37,7 @@ Metadata cannot prove that a demonstration, event, operation, or factual claim o
 The final answer receives a deterministic metadata-backed spelling check. The checker:
 - considers candidates from the video title and distinctive technical forms in chapter/description metadata;
 - accepts ordinary title-case chapter terms only when corroborated by the title or repeated chapter metadata;
-- preserves the original unique one-edit correction rule and permits a two-edit correction only with strong title/chapter corroboration, a unique candidate, and technical context in the same sentence or clause;
+- preserves unique one-edit identifier corrections but rejects simple singular/plural pairs so ordinary grammatical forms are not rewritten (for example, `actors` must not become `actor`); permits a two-edit correction only with strong title/chapter corroboration, a unique candidate, and technical context in the same sentence or clause;
 - preserves the generated token's case style, so a lowercase CLI command remains lowercase;
 - makes no correction without canonical metadata, for short tokens, for exact candidate spellings, or when multiple canonical candidates are plausible.
 
@@ -54,7 +54,7 @@ The spelling check runs after transcript claim verification. The original one-ed
 
 ## Regression and acceptance
 
-The automated tests cover schema validation, chronological chapters, browser staging and fingerprinting, index-metadata persistence, separation from transcript text, canonical candidate extraction, one-edit correction, context-gated two-edit correction, transposition correction, case preservation, metadata-strength requirements, technical-context requirements, false-positive avoidance, ambiguity handling, absence-of-metadata behavior, and final-answer integration.
+The automated tests cover schema validation, chronological chapters, browser staging and fingerprinting, index-metadata persistence, separation from transcript text, canonical candidate extraction, one-edit correction, plural-form preservation, context-gated two-edit correction, transposition correction, case preservation, metadata-strength requirements, technical-context requirements, false-positive avoidance, ambiguity handling, absence-of-metadata behavior, and final-answer integration.
 
 Live acceptance should first rebuild \`YcAYmIFtA0o\` using the updated Chrome extension, then confirm that the generated answer uses \`ollama pull\` and \`ollama rm\` while evidence timestamps continue to come exclusively from the caption transcript. A second independent video with a different language and technical vocabulary is required before merge.
 
