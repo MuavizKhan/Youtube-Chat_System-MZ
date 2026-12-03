@@ -248,7 +248,7 @@ def _strong_contextual_identifier_candidates(
 
 def _has_technical_identifier_context(text: str, match: re.Match[str]) -> bool:
     """Require technical wording in the same sentence/clause as a fuzzy name."""
-    boundaries = ".!?;\\n"
+    boundaries = ".!?;\n"
     left = max((text.rfind(char, 0, match.start()) for char in boundaries), default=-1)
     right_positions = [
         position
