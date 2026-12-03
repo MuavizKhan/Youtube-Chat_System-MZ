@@ -70,6 +70,14 @@ _IDENTIFIER_TOKEN = re.compile(
 _OUTPUT_TOKEN = re.compile(
     r"(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9]*(?:[._+#/-][A-Za-z0-9]+)*)(?![A-Za-z0-9])"
 )
+_TECHNICAL_IDENTIFIER_CONTEXT = re.compile(
+    r"\b(?:cli|commands?|library|packages?|sdk|api|rest|python|javascript|"
+    r"modules?|frameworks?|models?|server|endpoint|repository|repo|"
+    r"install(?:ed|ing)?|download(?:ed|ing)?|pull|run(?:ning)?|tools?|"
+    r"llms?|agents?)\b",
+    re.IGNORECASE,
+)
+
 _COMMON_TITLE_WORDS = frozenset({
     "a", "about", "after", "all", "also", "an", "and", "are", "as", "at",
     "basic", "basics", "beginner", "best", "by", "chapter", "complete",
@@ -167,6 +175,92 @@ def _edit_distance_at_most_one(first: str, second: str) -> int | None:
         skipped = True
         long_index += 1
     return 1
+
+
+def _edit_distance_at_most_two(first: str, second: str) -> int | None:
+    """Return Levenshtein distance when it is at most two, otherwise None."""
+    first = first.casefold()
+    second = second.casefold()
+    if abs(len(first) - len(second)) > 2:
+        return None
+    if first == second:
+        return 0
+
+    previous = list(range(len(second) + 1))
+    for row_index, first_char in enumerate(first, start=1):
+        current = [row_index]
+        for column_index, second_char in enumerate(second, start=1):
+            substitution_cost = 0 if first_char == second_char else 1
+            current.append(min(
+                current[column_index - 1] + 1,
+                previous[column_index] + 1,
+                previous[column_index - 1] + substitution_cost,
+            ))
+        if min(current) > 2:
+            return None
+        previous = current
+
+    distance = previous[-1]
+    return distance if distance <= 2 else None
+
+
+def _strong_contextual_identifier_candidates(
+    metadata: Mapping[str, Any],
+    candidates: list[str],
+) -> list[str]:
+    """Return identifiers corroborated by title/chapter metadata.
+
+    A two-edit correction requires stronger metadata than the existing
+    one-edit path: a title identifier must also appear in a chapter, a
+    chapter identifier must recur across chapters, or a distinctive
+    technical form must appear in the title/chapter metadata.
+    """
+    title = metadata.get("title")
+    title_text = title if isinstance(title, str) else ""
+    raw_chapters = metadata.get("chapters", [])
+    chapter_texts = [
+        item.get("title", "")
+        for item in raw_chapters
+        if isinstance(item, Mapping) and isinstance(item.get("title"), str)
+    ] if isinstance(raw_chapters, (list, tuple)) else []
+
+    strong_candidates = []
+    for candidate in candidates:
+        pattern = re.compile(
+            rf"(?<![A-Za-z0-9]){re.escape(candidate)}(?![A-Za-z0-9])",
+            re.IGNORECASE,
+        )
+        in_title = bool(pattern.search(title_text))
+        chapter_count = sum(bool(pattern.search(text)) for text in chapter_texts)
+        distinctive = (
+            any(char.isupper() for char in candidate[1:])
+            or any(char.isdigit() or char in "._+#/-" for char in candidate)
+            or (candidate.isupper() and 2 <= len(candidate) <= 10)
+        )
+        if (
+            (in_title and chapter_count >= 1)
+            or chapter_count >= 2
+            or (distinctive and (in_title or chapter_count >= 1))
+        ):
+            strong_candidates.append(candidate)
+    return strong_candidates
+
+
+def _has_technical_identifier_context(text: str, match: re.Match[str]) -> bool:
+    """Require technical wording in the same sentence/clause as a fuzzy name."""
+    boundaries = ".!?;\\n"
+    left = max((text.rfind(char, 0, match.start()) for char in boundaries), default=-1)
+    right_positions = [
+        position
+        for char in boundaries
+        if (position := text.find(char, match.end())) >= 0
+    ]
+    right = min(right_positions, default=len(text))
+    clause = text[left + 1:right]
+    token_start = match.start() - left - 1
+    token_end = match.end() - left - 1
+    clause = clause[:token_start] + " " + clause[token_end:]
+    return bool(_TECHNICAL_IDENTIFIER_CONTEXT.search(clause))
 
 
 def canonical_video_identifiers(metadata: Mapping[str, Any] | None) -> list[str]:
@@ -290,36 +384,56 @@ def correct_technical_identifier_spelling(
     text: str,
     metadata: Mapping[str, Any] | None,
 ) -> tuple[str, list[dict[str, str]]]:
-    """Correct only unique one-character near-matches to metadata identifiers.
+    """Correct unique metadata-backed identifier errors conservatively.
 
-    No correction is attempted without canonical metadata, for short tokens,
-    or when multiple canonical identifiers are equally plausible.
+    The existing one-edit rule remains unchanged. A two-edit correction is
+    permitted only for a unique candidate corroborated by title/chapter
+    metadata and technical context in the same sentence or clause. No
+    correction is attempted without canonical metadata or when candidates
+    are ambiguous.
     """
     if not isinstance(text, str) or not text:
         return text, []
     candidates = canonical_video_identifiers(metadata)
-    if not candidates:
+    if not candidates or not isinstance(metadata, Mapping):
         return text, []
 
+    strong_candidates = _strong_contextual_identifier_candidates(metadata, candidates)
     corrections: list[dict[str, str]] = []
 
     def replace(match: re.Match[str]) -> str:
         original = match.group(1)
-        if len(original) < 5:
+        if len(original) < 4:
             return original
         # An exact metadata spelling is not a typo. Treat it as a competing
         # canonical candidate rather than silently preferring a near-match.
         if any(original.casefold() == candidate.casefold() for candidate in candidates):
             return original
-        possible = [
+
+        one_edit_matches = [
             candidate
             for candidate in candidates
             if len(candidate) >= 5
+            and len(original) >= 5
             and _edit_distance_at_most_one(original, candidate) == 1
         ]
-        if len(possible) != 1:
+        if len(one_edit_matches) == 1:
+            canonical = one_edit_matches[0]
+        elif one_edit_matches:
             return original
-        canonical = possible[0]
+        else:
+            if len(original) < 4 or not _has_technical_identifier_context(text, match):
+                return original
+            two_edit_matches = [
+                candidate
+                for candidate in strong_candidates
+                if len(candidate) >= 5
+                and _edit_distance_at_most_two(original, candidate) == 2
+            ]
+            if len(two_edit_matches) != 1:
+                return original
+            canonical = two_edit_matches[0]
+
         replacement = _preserve_case(original, canonical)
         corrections.append({
             "original": original,
