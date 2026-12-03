@@ -65,6 +65,64 @@ def test_one_character_identifier_error_is_corrected_from_metadata():
     assert [item["canonical"] for item in changes] == ["Ollama", "Ollama"]
 
 
+def test_contextual_two_edit_identifier_variants_are_corrected():
+    text = (
+        "Use Olam CLI and install the Olam library; "
+        "run OLAM CLI after correcting Ollmaa CLI."
+    )
+    corrected, changes = correct_technical_identifier_spelling(
+        text,
+        metadata_payload(),
+    )
+
+    assert corrected == (
+        "Use Ollama CLI and install the Ollama library; "
+        "run OLLAMA CLI after correcting Ollama CLI."
+    )
+    assert len(changes) == 4
+    assert [item["canonical"] for item in changes] == ["Ollama"] * 4
+
+
+def test_two_edit_identifier_match_requires_technical_context():
+    text = (
+        "The Olam group met yesterday. "
+        "A separate model was discussed afterward."
+    )
+    corrected, changes = correct_technical_identifier_spelling(
+        text,
+        metadata_payload(),
+    )
+
+    assert corrected == text
+    assert changes == []
+
+
+def test_two_edit_identifier_match_requires_strong_metadata_corroboration():
+    metadata = {"title": "Ollama Masterclass", "chapters": []}
+    text = "Use Olam CLI to run the model."
+
+    corrected, changes = correct_technical_identifier_spelling(text, metadata)
+
+    assert corrected == text
+    assert changes == []
+
+
+def test_two_edit_identifier_match_skips_ambiguous_canonical_candidates():
+    metadata = {
+        "title": "Ollama Olamia Developer Guide",
+        "chapters": [
+            {"title": "Using Ollama CLI", "start_seconds": 10},
+            {"title": "Using Olamia CLI", "start_seconds": 20},
+        ],
+    }
+    text = "Use Olam CLI."
+
+    corrected, changes = correct_technical_identifier_spelling(text, metadata)
+
+    assert corrected == text
+    assert changes == []
+
+
 def test_identifier_correction_preserves_case_style():
     corrected, changes = correct_technical_identifier_spelling(
         "Olama is discussed; OLAMA is also mentioned.",
