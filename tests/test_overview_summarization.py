@@ -1237,6 +1237,12 @@ def test_missing_timeline_bucket_recovers_from_all_indexed_transcript_chunks():
     assert recovery["buckets"]["6"]["source_document_count"] == 20
     assert recovery_calls == [6]
     assert recovered_chunk_ids == {str(value) for value in range(101, 121)}
+    visible_context = result["prompt_visible_context"]
+    assert all(
+        document.page_content in visible_context
+        for document in documents
+        if 101 <= document.metadata["chunk_id"] <= 120
+    )
     assert stats["timeline_coverage"]["coverage_fraction"] == 1.0
     assert stats["timeline_coverage"]["missing_buckets"] == []
     assert stats["returned_point_count"] == 7
