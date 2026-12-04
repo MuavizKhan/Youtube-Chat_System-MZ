@@ -1116,3 +1116,133 @@ def test_terminal_end_cap_eligibility_survives_when_final_docs_are_not_in_audit_
     assert coverage["end_cap_covered"] is False
     assert coverage["end_cap_chunk_ids"] == ["75", "76"]
     assert coverage["end_cap_supporting_chunk_ids"] == []
+
+
+def test_missing_timeline_bucket_recovers_from_all_indexed_transcript_chunks():
+    documents = []
+    for bucket in range(7):
+        for position in range(20):
+            start = bucket * 1_000.0 + 100.0 + position * 20.0
+            chunk_id = bucket * 20 + position + 1
+            documents.append(Document(
+                page_content=(
+                    f"Transcript event {position + 1} in timeline bucket "
+                    f"{bucket + 1}. The speaker explains a distinct event, "
+                    "its circumstances, and the implications for the discussion."
+                ),
+                metadata={
+                    "chunk_id": chunk_id,
+                    "video_id": "recovery-video",
+                    "start": start,
+                    "end": start + 10.0,
+                },
+            ))
+
+    documents.append(Document(
+        page_content="The speaker thanks the audience at the end.",
+        metadata={
+            "chunk_id": 141,
+            "video_id": "recovery-video",
+            "start": 6_990.0,
+            "end": 7_000.0,
+        },
+    ))
+
+    recovered_chunk_ids = set()
+    recovery_calls = []
+
+    def generate(prompt):
+        prompt_text = "\n".join(
+            message.content for message in prompt.to_messages()
+        )
+
+        if "Inspect only the closing portion" in prompt_text:
+            return json.dumps({"points": []})
+
+        if "Inspect only the final two transcript passages" in prompt_text:
+            return json.dumps({"points": []})
+
+        if "Recover transcript findings for an uncovered chronological interval" in prompt_text:
+            bucket_match = re.search(
+                r"Uncovered timeline bucket (\d+) of (\d+)",
+                prompt_text,
+            )
+            assert bucket_match
+            bucket_number = int(bucket_match.group(1))
+            recovery_calls.append(bucket_number)
+            recovered_chunk_ids.update(
+                re.findall(r"\(chunk (\d+)\)", prompt_text)
+            )
+            passage_ids = re.findall(r"\[(P\d{5})\]", prompt_text)
+            assert passage_ids
+            return json.dumps({
+                "points": [{
+                    "text": "A distinct development is recovered from the missing interval.",
+                    "evidence_ids": [passage_ids[0]],
+                }]
+            })
+
+        if "Synthesize the chronological section findings" in prompt_text:
+            note_ids = re.findall(
+                r"\[evidence_ids: (P\d{5})\]",
+                prompt_text,
+            )
+            assert len(note_ids) == 7
+            return json.dumps({
+                "points": [
+                    {
+                        "text": f"Chronological development {index} is discussed.",
+                        "evidence_ids": [evidence_id],
+                    }
+                    for index, evidence_id in enumerate(note_ids, start=1)
+                ]
+            })
+
+        section_match = re.search(
+            r"Chronological section (\d+) of (\d+)",
+            prompt_text,
+        )
+        assert section_match
+        section_number = int(section_match.group(1))
+        if section_number == 6:
+            return json.dumps({"points": []})
+
+        passage_ids = re.findall(r"\[(P\d{5})\]", prompt_text)
+        assert passage_ids
+        return json.dumps({
+            "points": [{
+                "text": f"A distinct development in section {section_number} is discussed.",
+                "evidence_ids": [passage_ids[0]],
+            }]
+        })
+
+    result = overview_summarization.summarize_video_overview(
+        documents=documents,
+        question="Summarize the entire video chronologically in 7 points.",
+        requested_points=7,
+        generate_text=generate,
+    )
+
+    stats = result["retrieval_trace"]["overview"]
+    recovery = stats["uncovered_bucket_recovery"]
+
+    assert stats["coverage_mode"] == "timeline_stratified"
+    assert stats["indexed_document_count"] == 141
+    assert stats["selected_document_count"] == 100
+    assert stats["map_section_point_counts"][5] == 0
+    assert recovery["status"] == "completed"
+    assert recovery["missing_buckets_before_recovery"] == [6]
+    assert recovery["recovered_buckets"] == [6]
+    assert recovery["unrecovered_buckets"] == []
+    assert recovery["buckets"]["6"]["source_document_count"] == 20
+    assert recovery_calls == [6]
+    assert recovered_chunk_ids == {str(value) for value in range(101, 121)}
+    visible_context = result["prompt_visible_context"]
+    assert all(
+        document.page_content in visible_context
+        for document in documents
+        if 101 <= document.metadata["chunk_id"] <= 120
+    )
+    assert stats["timeline_coverage"]["coverage_fraction"] == 1.0
+    assert stats["timeline_coverage"]["missing_buckets"] == []
+    assert stats["returned_point_count"] == 7
