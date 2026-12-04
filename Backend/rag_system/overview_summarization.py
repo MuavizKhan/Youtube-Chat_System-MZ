@@ -7,6 +7,8 @@ from difflib import SequenceMatcher
 from typing import Any, Callable, Sequence
 
 from .overview_core import (
+    MAX_SECTION_CHARS,
+    MAX_SECTIONS,
     OverviewError,
     build_sections,
     parse_points,
@@ -17,6 +19,7 @@ from .video_metadata import format_video_metadata_context
 from .overview_prompts import (
     OVERVIEW_FINAL_PROMPT,
     OVERVIEW_MAP_PROMPT,
+    OVERVIEW_MAP_RECOVERY_PROMPT,
     OVERVIEW_REDUCE_PROMPT,
     OVERVIEW_TERMINAL_END_CAP_PROMPT,
     OVERVIEW_TERMINAL_PROMPT,
@@ -32,6 +35,7 @@ MAX_BACKUP_POINTS_PER_BUCKET = 2
 MAX_TERMINAL_TAIL_CONTEXT_CHARS = 9_000
 MAX_TERMINAL_TAIL_FINDINGS = 3
 MAX_TERMINAL_END_CAP_FINDINGS = 1
+MAX_OVERVIEW_BUCKET_RECOVERY_CALLS = MAX_SECTIONS
 
 
 OVERVIEW_SAMPLING_DISCLOSURE = (
@@ -120,6 +124,124 @@ def _duplicate_point(candidate: str | dict, existing: Sequence[dict]) -> bool:
             return True
     return False
 
+
+
+
+
+def _format_overview_timestamp(seconds: float) -> str:
+    value = max(0, int(seconds))
+    hours, remainder = divmod(value, 3600)
+    minutes, secs = divmod(remainder, 60)
+    return (
+        f"{hours:02d}:{minutes:02d}:{secs:02d}"
+        if hours
+        else f"{minutes:02d}:{secs:02d}"
+    )
+
+
+def _build_bucket_recovery_batches(
+    documents: Sequence[Any],
+    lookup: dict,
+    *,
+    bucket_index: int,
+    bucket_count: int,
+    timeline_start: float,
+    timeline_end: float,
+) -> tuple[list[list[dict]], int]:
+    """Build bounded recovery batches from every indexed chunk in one missing interval."""
+    if (
+        bucket_count < 1
+        or timeline_end <= timeline_start
+        or bucket_index < 0
+        or bucket_index >= bucket_count
+    ):
+        return [], 0
+
+    duration = timeline_end - timeline_start
+    bucket_start = timeline_start + duration * bucket_index / bucket_count
+    bucket_end = (
+        timeline_end
+        if bucket_index == bucket_count - 1
+        else timeline_start + duration * (bucket_index + 1) / bucket_count
+    )
+
+    bucket_documents = []
+    seen_chunk_ids = set()
+    for document in sorted(documents, key=sort_key):
+        document_metadata = getattr(document, "metadata", {})
+        if not isinstance(document_metadata, dict):
+            continue
+        chunk_id = document_metadata.get("chunk_id")
+        if chunk_id is None:
+            continue
+        chunk_key = str(chunk_id)
+        if chunk_key in seen_chunk_ids:
+            continue
+        start, end, _ = sort_key(document)
+        midpoint = (start + end) / 2.0
+        if not (bucket_start <= midpoint < bucket_end or (
+            bucket_index == bucket_count - 1 and midpoint == bucket_end
+        )):
+            continue
+        seen_chunk_ids.add(chunk_key)
+        bucket_documents.append(document)
+
+    if not bucket_documents:
+        return [], 0
+
+    chunk_to_passage_id = {}
+    passage_numbers = []
+    for passage_id, document in lookup.items():
+        document_metadata = getattr(document, "metadata", {})
+        if (
+            isinstance(document_metadata, dict)
+            and document_metadata.get("chunk_id") is not None
+        ):
+            chunk_to_passage_id[str(document_metadata["chunk_id"])] = str(passage_id)
+        match = re.fullmatch(r"P(\d+)", str(passage_id))
+        if match:
+            passage_numbers.append(int(match.group(1)))
+    next_passage_number = max(passage_numbers, default=0) + 1
+
+    passages = []
+    for document in bucket_documents:
+        chunk_id = str(document.metadata["chunk_id"])
+        passage_id = chunk_to_passage_id.get(chunk_id)
+        if passage_id is None:
+            passage_id = f"P{next_passage_number:05d}"
+            next_passage_number += 1
+            lookup[passage_id] = document
+            chunk_to_passage_id[chunk_id] = passage_id
+
+        start, end, _ = sort_key(document)
+        prefix = (
+            f"[{passage_id}] "
+            f"[{_format_overview_timestamp(start)}–{_format_overview_timestamp(end)}] "
+            f"(chunk {chunk_id}) "
+        )
+        content_limit = max(0, MAX_SECTION_CHARS - len(prefix))
+        line = prefix + str(document.page_content)[:content_limit]
+        passages.append({
+            "id": passage_id,
+            "document": document,
+            "line": line,
+        })
+
+    batches = []
+    current = []
+    current_chars = 0
+    for passage in passages:
+        line_length = len(passage["line"])
+        if current and current_chars + line_length > MAX_SECTION_CHARS:
+            batches.append(current)
+            current = []
+            current_chars = 0
+        current.append(passage)
+        current_chars += line_length
+    if current:
+        batches.append(current)
+
+    return batches, len(bucket_documents)
 
 
 def _timeline_bucket_index(
@@ -1445,6 +1567,144 @@ def summarize_video_overview(
                 },
             }
 
+    bucket_recovery = {
+        "status": "not_needed",
+        "attempted": False,
+        "max_calls": MAX_OVERVIEW_BUCKET_RECOVERY_CALLS,
+        "calls": 0,
+        "missing_buckets_before_recovery": [],
+        "recovered_buckets": [],
+        "unrecovered_buckets": [],
+        "buckets": {},
+    }
+    # A map response can be valid JSON and still return an empty points array
+    # for a substantive interval. Recover uncovered intervals from the complete
+    # indexed document set, not only the stratified sample used by the first pass.
+    if not previous_points and len(sections) > 1:
+        all_documents = list(documents)
+        full_timeline_start = min(sort_key(document)[0] for document in all_documents)
+        full_timeline_end = max(sort_key(document)[1] for document in all_documents)
+        initial_map_coverage = _timeline_coverage_stats(
+            map_findings,
+            lookup,
+            requested,
+        )
+        missing_buckets = list(initial_map_coverage.get("missing_buckets", []))
+        if missing_buckets:
+            bucket_recovery["status"] = "attempted"
+            bucket_recovery["attempted"] = True
+            bucket_recovery["missing_buckets_before_recovery"] = missing_buckets
+            recovery_plan = []
+            batches_by_bucket = {}
+            for bucket_number in missing_buckets:
+                batches, source_document_count = _build_bucket_recovery_batches(
+                    all_documents,
+                    lookup,
+                    bucket_index=bucket_number - 1,
+                    bucket_count=requested,
+                    timeline_start=full_timeline_start,
+                    timeline_end=full_timeline_end,
+                )
+                batches_by_bucket[bucket_number] = batches
+                bucket_recovery["buckets"][str(bucket_number)] = {
+                    "source_document_count": source_document_count,
+                    "available_batch_count": len(batches),
+                    "attempted_batch_count": 0,
+                    "finding_count": 0,
+                    "source_chunk_ids": list(dict.fromkeys(
+                        str(sort_key(item["document"])[2])
+                        for batch in batches
+                        for item in batch
+                    )),
+                }
+
+            # Give every missing bucket its first recovery pass before spending
+            # the remaining bounded budget on extra batches from larger intervals.
+            maximum_rounds = max(
+                (len(batches) for batches in batches_by_bucket.values()),
+                default=0,
+            )
+            for batch_index in range(maximum_rounds):
+                for bucket_number in missing_buckets:
+                    batches = batches_by_bucket[bucket_number]
+                    if (
+                        batch_index < len(batches)
+                        and len(recovery_plan) < MAX_OVERVIEW_BUCKET_RECOVERY_CALLS
+                    ):
+                        recovery_plan.append((
+                            bucket_number,
+                            batch_index,
+                            batches[batch_index],
+                            len(batches),
+                        ))
+
+            for bucket_number, batch_index, batch, batch_count in recovery_plan:
+                context = "\n".join(item["line"] for item in batch)
+                prompt_context_parts.append(context)
+                allowed_ids = {item["id"] for item in batch}
+                recovery_response = generate_text(
+                    OVERVIEW_MAP_RECOVERY_PROMPT.invoke({
+                        "question": question,
+                        "bucket_number": bucket_number,
+                        "bucket_count": requested,
+                        "batch_number": batch_index + 1,
+                        "batch_count": batch_count,
+                        "exclude_points": exclude_points,
+                        "context": context,
+                    })
+                )
+                recovery_findings = parse_points(
+                    recovery_response,
+                    allowed_ids,
+                    3,
+                    allow_empty=True,
+                )
+                map_calls += 1
+                bucket_recovery["calls"] += 1
+                bucket_diagnostics = bucket_recovery["buckets"][str(bucket_number)]
+                bucket_diagnostics["attempted_batch_count"] += 1
+                for finding in recovery_findings:
+                    if _duplicate_point(finding, map_findings):
+                        continue
+                    map_findings.append(finding)
+                    bucket_diagnostics["finding_count"] += 1
+                    note_evidence_ids.update(finding["evidence_ids"])
+                    notes.append(
+                        f"Recovered timeline bucket {bucket_number}: "
+                        f"{finding['text']} "
+                        f"[evidence_ids: {', '.join(finding['evidence_ids'])}]"
+                    )
+
+            recovered_coverage = _timeline_coverage_stats(
+                map_findings,
+                lookup,
+                requested,
+            )
+            recovered_buckets = [
+                bucket for bucket in missing_buckets
+                if bucket not in recovered_coverage.get("missing_buckets", [])
+            ]
+            bucket_recovery["recovered_buckets"] = recovered_buckets
+            bucket_recovery["unrecovered_buckets"] = [
+                bucket for bucket in missing_buckets
+                if bucket not in recovered_buckets
+            ]
+            bucket_recovery["status"] = (
+                "completed"
+                if not bucket_recovery["unrecovered_buckets"]
+                else "incomplete"
+            )
+            for bucket_number in missing_buckets:
+                bucket_diagnostics = bucket_recovery["buckets"][str(bucket_number)]
+                bucket_diagnostics["unprocessed_batch_count"] = max(
+                    0,
+                    bucket_diagnostics["available_batch_count"]
+                    - bucket_diagnostics["attempted_batch_count"],
+                )
+                bucket_diagnostics["recovered"] = (
+                    bucket_number in recovered_buckets
+                )
+
     if len(sections) > 1:
         if not notes:
             raise OverviewError("No section or terminal findings were generated.")
@@ -1522,6 +1782,8 @@ def summarize_video_overview(
     ))
     stats.update({
         "map_calls": map_calls,
+        "map_recovery_calls": bucket_recovery["calls"],
+        "uncovered_bucket_recovery": bucket_recovery,
         "map_finding_count": len(map_findings) - len(terminal_points),
         "terminal_tail_scan": terminal_tail_scan,
         "terminal_tail_finding_timeline_coverage": _timeline_coverage_stats(

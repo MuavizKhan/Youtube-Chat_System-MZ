@@ -799,9 +799,11 @@ def test_overview_can_skip_empty_timeline_section_without_fabricating_points():
 
     def generate(prompt):
         calls.append(prompt)
+        prompt_text = "\n".join(message.content for message in prompt.to_messages())
+        if "Recover transcript findings for an uncovered chronological interval" in prompt_text:
+            return json.dumps({"points": []})
         if len(calls) == 1:
             return json.dumps({"points": []})
-        prompt_text = "\n".join(message.content for message in prompt.to_messages())
         identifiers = re.findall(r"\bP\d{5}\b", prompt_text)
         return json.dumps({
             "points": [{
@@ -816,9 +818,14 @@ def test_overview_can_skip_empty_timeline_section_without_fabricating_points():
         generate_text=generate,
     )
 
-    assert len(calls) == 4
+    assert len(calls) == 5
     assert "later section" in result["answer"]
     assert [pair[0].metadata["chunk_id"] for pair in result["retrieved_results"]] == [2]
+    recovery = result["retrieval_trace"]["overview"]["uncovered_bucket_recovery"]
+    assert recovery["status"] == "incomplete"
+    assert recovery["buckets"]["1"]["finding_count"] == 0
+    assert recovery["buckets"]["1"]["attempted_batch_count"] == 1
+    assert recovery["buckets"]["1"]["source_chunk_ids"] == ["1"]
 
 
 def test_claim_audit_fails_open_with_explicit_diagnostic_on_provider_error(monkeypatch):
