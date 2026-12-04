@@ -3882,6 +3882,75 @@ def test_answer_question_uses_index_lifecycle(monkeypatch):
 
 
 @pytest.mark.regression
+def test_answer_question_corrects_identifiers_in_the_final_returned_text(monkeypatch):
+    source_doc = doc(1, 10, 20, "transcript evidence")
+    metadata = {
+        "title": "Ollama Masterclass",
+        "description": None,
+        "chapters": [
+            {"title": "Using the Ollama CLI", "start_seconds": 100.0},
+            {"title": "Actor and Acting", "start_seconds": 120.0},
+            {"title": "Actor Journey", "start_seconds": 140.0},
+        ],
+    }
+    monkeypatch.setattr(chain, "extract_video_id", lambda _reference: "Gfr50f6ZBvo")
+    monkeypatch.setattr(chain, "load_ready_index", lambda _video_id: object())
+    monkeypatch.setattr(chain, "get_index_video_metadata", lambda _video_id: metadata)
+    monkeypatch.setattr(chain, "format_video_metadata_context", lambda _metadata: "")
+    monkeypatch.setattr(chain, "create_llm_client", lambda: object())
+    monkeypatch.setattr(chain, "LLM_PROVIDER", "huggingface")
+    monkeypatch.setattr(
+        chain,
+        "append_verified_response_timestamps",
+        lambda **_kwargs: (
+            "The actors matter. Use Olam CLI and olama pull to download the model."
+        ),
+    )
+
+    class FakeRagChain:
+        def invoke(self, _inputs):
+            return {
+                "answer": "Use a command to download the model.",
+                "retrieved_results": [(source_doc, 0.2)],
+                "source_groups": [{
+                    "documents": [source_doc],
+                    "start": 10.0,
+                    "end": 20.0,
+                    "distance": 0.2,
+                }],
+                "retrieval_trace": {
+                    "final_chunk_ids": ["1"],
+                    "citation_chunk_ids": ["1"],
+                },
+                "generation_trace": {
+                    "context_budget": {"included_chunk_ids": ["1"]},
+                },
+            }
+
+    monkeypatch.setattr(
+        chain,
+        "build_rag_chain",
+        lambda **_kwargs: FakeRagChain(),
+    )
+
+    result = chain.answer_question(
+        video_reference="Gfr50f6ZBvo",
+        question="What command does the speaker use?",
+    )
+
+    assert result["answer"] == (
+        "The actors matter. Use Ollama CLI and ollama pull to download the model."
+    )
+    fidelity = result["observability"]["generation"]["technical_identifier_fidelity"]
+    assert fidelity["status"] == "corrected_from_canonical_metadata"
+    assert fidelity["correction_count"] == 2
+    assert [item["canonical"] for item in fidelity["corrections"]] == [
+        "Ollama",
+        "Ollama",
+    ]
+
+
+@pytest.mark.regression
 def test_answer_question_propagates_overview_provider_rate_limit_without_rag_fallback(
     monkeypatch,
 ):

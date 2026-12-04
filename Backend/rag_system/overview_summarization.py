@@ -15,6 +15,7 @@ from .overview_core import (
     requested_count,
     sort_key,
 )
+from .video_metadata import format_video_metadata_context
 from .overview_prompts import (
     OVERVIEW_FINAL_PROMPT,
     OVERVIEW_MAP_PROMPT,
@@ -1199,6 +1200,7 @@ def summarize_video_overview(
     exclude_points: str = "",
     requested_points: int | None = None,
     start_index: int = 1,
+    video_metadata: dict | None = None,
 ) -> dict:
     """Summarize the full indexed timeline, or sample it evenly under a hard budget."""
     if requested_points is None:
@@ -1214,6 +1216,7 @@ def summarize_video_overview(
     if isinstance(start_index, bool) or not isinstance(start_index, int) or start_index < 1:
         raise ValueError("start_index must be a positive integer.")
     exclude_points = str(exclude_points or "")[:4_000]
+    video_metadata_context = format_video_metadata_context(video_metadata)
     previous_points = _numbered_previous_points(exclude_points)
     notes = []
     map_findings = []
@@ -1232,6 +1235,7 @@ def summarize_video_overview(
             single_section_candidates = parse_points(
                 generate_text(OVERVIEW_FINAL_PROMPT.invoke({
                     "question": question,
+                    "video_metadata_context": video_metadata_context,
                     "count": requested + min(
                         MAX_BACKUP_POINTS_PER_BUCKET * requested,
                         MAX_OVERVIEW_VERIFICATION_CLAIMS - requested,
@@ -1252,6 +1256,7 @@ def summarize_video_overview(
         findings = parse_points(
             generate_text(OVERVIEW_MAP_PROMPT.invoke({
                 "question": question,
+                "video_metadata_context": video_metadata_context,
                 "number": number,
                 "total": len(sections),
                 "exclude_points": exclude_points,
@@ -1338,6 +1343,7 @@ def summarize_video_overview(
                 terminal_response = generate_text(
                     OVERVIEW_TERMINAL_PROMPT.invoke({
                         "question": question,
+                        "video_metadata_context": video_metadata_context,
                         "exclude_points": (
                             exclude_points
                             + "\n"
@@ -1462,6 +1468,7 @@ def summarize_video_overview(
                         end_cap_response = generate_text(
                             OVERVIEW_TERMINAL_END_CAP_PROMPT.invoke({
                                 "question": question,
+                                "video_metadata_context": video_metadata_context,
                                 "exclude_points": (
                                     exclude_points
                                     + "\n"
@@ -1704,6 +1711,7 @@ def summarize_video_overview(
         points = parse_points(
             generate_text(OVERVIEW_REDUCE_PROMPT.invoke({
                 "question": question,
+                "video_metadata_context": video_metadata_context,
                 "count": requested,
                 "exclude_points": exclude_points,
                 "notes": "\n".join(notes),

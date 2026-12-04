@@ -47,6 +47,7 @@ from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from .browser_transcripts import load_browser_transcript
+from .video_metadata import normalize_video_metadata
 
 from .config import (
     CHUNK_OVERLAP,
@@ -289,6 +290,12 @@ def transcript_to_documents(
 
                 "segment_id":
                     segment_id,
+
+                "video_metadata": (
+                    getattr(transcript, "video_metadata", None)
+                    if not documents
+                    else None
+                ),
 
             },
         )
@@ -759,6 +766,9 @@ def split_into_timestamped_chunks(
 
             "transcript_fingerprint":
                 first_document.metadata.get("transcript_fingerprint"),
+
+            "video_metadata":
+                first_document.metadata.get("video_metadata"),
         }
 
 
@@ -988,6 +998,10 @@ def build_index_metadata(
         ),
     }
 
+    video_metadata = normalize_video_metadata(metadata.get("video_metadata"))
+    if video_metadata is not None:
+        metadata_result["video_metadata"] = video_metadata
+
     transcript_sources = {
         chunk.metadata.get("transcript_source")
         for chunk in chunks
@@ -1077,6 +1091,16 @@ def _validate_vector_store_contents(
 
     if not isinstance(metadata, dict):
         return False, False
+
+    if "video_metadata" in metadata:
+        try:
+            normalized_video_metadata = normalize_video_metadata(
+                metadata["video_metadata"]
+            )
+        except (TypeError, ValueError):
+            return False, False
+        if normalized_video_metadata != metadata["video_metadata"]:
+            return False, False
 
     required_metadata = {
         "metadata_version",
