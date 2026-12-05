@@ -12862,6 +12862,22 @@ def answer_question(
     verification_chunk_ids = context_budget.get("verification_chunk_ids")
     if not isinstance(verification_chunk_ids, (list, tuple, set)):
         verification_chunk_ids = context_budget.get("included_chunk_ids")
+    if not isinstance(verification_chunk_ids, (list, tuple, set)):
+        verification_chunk_ids = []
+
+    prompt_included_chunk_ids = context_budget.get("included_chunk_ids")
+    if not isinstance(prompt_included_chunk_ids, (list, tuple, set)):
+        prompt_included_chunk_ids = []
+    context_budget["prompt_included_chunk_ids"] = list(dict.fromkeys(
+        str(value)
+        for value in prompt_included_chunk_ids
+        if value is not None
+    ))
+    context_budget["verification_input_chunk_ids"] = list(dict.fromkeys(
+        str(value)
+        for value in verification_chunk_ids
+        if value is not None
+    ))
 
     overview_retrieval_trace = result.get("retrieval_trace", {})
     is_video_wide_overview = (
@@ -13080,6 +13096,7 @@ def answer_question(
             supported_chunk_ids = {
                 str(value) for value in verification.get("supported_chunk_ids", [])
             }
+            context_budget["verified_chunk_ids"] = sorted(supported_chunk_ids)
             filtered_results = [
                 pair
                 for pair in verification_results
