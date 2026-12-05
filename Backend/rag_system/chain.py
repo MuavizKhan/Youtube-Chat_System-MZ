@@ -12634,7 +12634,7 @@ def _require_completed_answer_verification(verification: dict) -> None:
 def _require_completed_overview_audit(
     retrieval_trace: dict,
     verification: dict,
-) -> None
+) -> None:
     """Never return a whole-video overview draft as a successful verified answer."""
     if retrieval_trace.get("route") != "video_wide_overview":
         return
