@@ -643,6 +643,25 @@ ARABIC_SILENCE_GOLD = (
         question_id="AR09",
         groups=(("الصوت هو بوصلة مهمة",),),
         min_group_coverage=1.0,
+        min_generation_context_group_coverage=1.0,
+        generation_answer_aliases=(
+            (
+                "sound is an important compass for our perception of the world",
+                "sound acts as an important compass for our perception of the world",
+                "sound guides our perception of the world",
+            ),
+        ),
+        min_generation_answer_group_coverage=1.0,
+        generation_semantic_source_groups=(
+            ("الصوت هو بوصلة مهمة",),
+            ("الصوت بيشيل إشارات عن العالم مكناش هنعرفها بالرؤية لوحدها",),
+            ("كأن الصوت فعلاً بيغير شكل إللي بنشوفه قدامنا",),
+        ),
+        generation_semantic_answer_groups=(
+            ("Sound is an important compass for our perception of the world",),
+            ("Sound carries information about the world that vision alone cannot provide",),
+            ("Sound can change what we see and influence visual perception",),
+        ),
     ),
 )
 
