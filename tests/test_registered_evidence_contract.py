@@ -1,0 +1,242 @@
+from types import SimpleNamespace
+import json
+
+import pytest
+from langchain_core.documents import Document
+
+from Backend.rag_system import chain, claim_verification, evidence_assessment
+from Backend.rag_system.evidence_assessment import AssessmentRunStatus, EvidencePassage
+from Backend.rag_system.evidence_contracts import (
+    EvidenceAspect,
+    EvidenceReference,
+    EvidenceSupportStatus,
+    QuestionAnalysis,
+    QuestionIntent,
+)
+
+
+Q03_VIDEO_ID = "MdeQMVBuGgY"
+Q03_QUESTION = "What businesses or companies does Vijay Mallya discuss in the interview?"
+FALLBACK_ANSWER = "I couldn't find enough information about that in the video."
+
+
+def make_document(chunk_id, text, *, start=10.0):
+    return Document(
+        page_content=text,
+        metadata={
+            "chunk_id": chunk_id,
+            "video_id": Q03_VIDEO_ID,
+            "start": start,
+            "end": start + 20.0,
+            "language_code": "en",
+        },
+    )
+
+
+def completed_diagnostics(passages, analysis):
+    return SimpleNamespace(
+        status=AssessmentRunStatus.COMPLETED,
+        error_code=None,
+        input_chars=sum(len(item.text) for item in passages),
+        input_limit_chars=12_000,
+        passage_count=len(passages),
+        aspect_count=len(analysis.aspects),
+        request_count=1,
+        elapsed_ms=1.0,
+        input_tokens=100,
+        output_tokens=50,
+        output_chars=100,
+        finish_reason="stop",
+        validation_error_code=None,
+    )
+
+
+def test_q03_registry_exposes_the_reviewed_asr_alias_for_air_deccan_acquisition():
+    mappings = chain._registered_source_interpretations_for_question(
+        Q03_VIDEO_ID,
+        Q03_QUESTION,
+    )
+
+    assert any(
+        "I acquired Eden" in mapping["source_phrases"]
+        and mapping["canonical_claim"] == "Mallya says he acquired Air Deccan"
+        for mapping in mappings
+    )
+
+
+def test_claim_verifier_uses_a_registered_alias_only_when_exact_phrase_is_visible(monkeypatch):
+    source_text = "I acquired Eden, which everybody says was a big mistake."
+    document = make_document(71, source_text)
+    mappings = chain._registered_source_interpretations_for_question(
+        Q03_VIDEO_ID,
+        Q03_QUESTION,
+    )
+    observed = {}
+
+    def fake_assessment(analysis, passages, client, **kwargs):
+        observed["passages"] = passages
+        assert len(passages) == 1
+        assert any(
+            "I acquired Eden" in item
+            and "Mallya says he acquired Air Deccan" in item
+            for item in passages[0].registered_interpretations
+        )
+        return SimpleNamespace(
+            diagnostics=completed_diagnostics(passages, analysis),
+            assessments=[
+                SimpleNamespace(
+                    aspect_id="claim_01",
+                    status=EvidenceSupportStatus.SUPPORTED,
+                    supporting_evidence=(passages[0].references[0],),
+                ),
+            ],
+            notes=(),
+        )
+
+    monkeypatch.setattr(
+        claim_verification,
+        "assess_evidence_support",
+        fake_assessment,
+    )
+    result = claim_verification.verify_answer_claims(
+        answer="Mallya acquired Air Deccan.",
+        question=Q03_QUESTION,
+        video_id=Q03_VIDEO_ID,
+        retrieved_results=[(document, 0.1)],
+        included_chunk_ids=["71"],
+        prompt_visible_context=source_text,
+        client=object(),
+        fallback_answer=FALLBACK_ANSWER,
+        registered_source_interpretations=mappings,
+    )
+
+    assert result["status"] == "completed"
+    assert result["supported_claim_count"] == 1
+    assert result["removed_claim_count"] == 0
+    assert result["supported_chunk_ids"] == ["71"]
+    assert observed["passages"][0].text == source_text
+
+
+def test_claim_verifier_does_not_apply_alias_from_a_non_visible_chunk(monkeypatch):
+    hidden_alias_document = make_document(
+        71,
+        "I acquired Eden, which everybody says was a big mistake.",
+    )
+    visible_document = make_document(
+        72,
+        "The Air Deccan operation was rebranded as Kingfisher Red.",
+        start=40.0,
+    )
+    visible_context = visible_document.page_content
+    mappings = chain._registered_source_interpretations_for_question(
+        Q03_VIDEO_ID,
+        Q03_QUESTION,
+    )
+    observed = {}
+
+    def fake_assessment(analysis, passages, client, **kwargs):
+        observed["passages"] = passages
+        assert all(not item.registered_interpretations for item in passages)
+        assert all(
+            reference.chunk_id != "71"
+            for item in passages
+            for reference in item.references
+        )
+        return SimpleNamespace(
+            diagnostics=completed_diagnostics(passages, analysis),
+            assessments=[
+                SimpleNamespace(
+                    aspect_id="claim_01",
+                    status=EvidenceSupportStatus.MISSING,
+                    supporting_evidence=(),
+                ),
+            ],
+            notes=(),
+        )
+
+    monkeypatch.setattr(
+        claim_verification,
+        "assess_evidence_support",
+        fake_assessment,
+    )
+    result = claim_verification.verify_answer_claims(
+        answer="Mallya acquired Air Deccan.",
+        question=Q03_QUESTION,
+        video_id=Q03_VIDEO_ID,
+        retrieved_results=[
+            (hidden_alias_document, 0.1),
+            (visible_document, 0.2),
+        ],
+        included_chunk_ids=["71", "72"],
+        prompt_visible_context=visible_context,
+        client=object(),
+        fallback_answer=FALLBACK_ANSWER,
+        registered_source_interpretations=mappings,
+    )
+
+    assert result["status"] == "completed"
+    assert result["removed_claim_count"] == 1
+    assert result["answer"] == FALLBACK_ANSWER
+    assert len(observed["passages"]) == 1
+
+
+def test_registered_interpretations_are_serialized_separately_from_transcript_text():
+    note = (
+        "The exact transcript phrase 'I acquired Eden' is a curated, "
+        "video-scoped caption alias for 'Mallya says he acquired Air Deccan'."
+    )
+    passage = EvidencePassage(
+        passage_id="A01",
+        text="I acquired Eden, which everybody says was a big mistake.",
+        references=(EvidenceReference(Q03_VIDEO_ID, "71", 10.0, 30.0),),
+        transcript_language="en",
+        registered_interpretations=(note,),
+    )
+    analysis = QuestionAnalysis(
+        intent=QuestionIntent.DIRECT_FACT,
+        language="en",
+        video_id=Q03_VIDEO_ID,
+        subject=Q03_QUESTION,
+        aspects=(
+            EvidenceAspect(
+                aspect_id="claim_01",
+                description="Mallya acquired Air Deccan.",
+            ),
+        ),
+    )
+
+    payload = json.loads(
+        evidence_assessment._build_compact_prompt_payload(
+            analysis,
+            (passage,),
+            0.75,
+        )
+    )
+
+    assert payload["passages"][0][3] == passage.text
+    assert payload["passages"][0][4] == [note]
+    assert "registered_interpretations" in evidence_assessment._passage_payload(passage)
+    assert "exact source phrase" in evidence_assessment.COMPACT_SYSTEM_PROMPT
+    assert "exact source phrase" in evidence_assessment.SYSTEM_PROMPT
+
+
+def test_ordinary_answer_is_withheld_when_evidence_verification_does_not_complete():
+    with pytest.raises(chain.ProviderRateLimitError) as rate_limited:
+        chain._require_completed_answer_verification({
+            "status": "provider_error",
+            "error_code": "provider_rate_limited",
+            "retry_after_seconds": 38.7,
+        })
+
+    assert rate_limited.value.retry_after_seconds == 38.7
+
+    with pytest.raises(RuntimeError, match="verification did not complete"):
+        chain._require_completed_answer_verification({
+            "status": "invalid_response",
+            "error_code": "invalid_assessment_response",
+        })
+
+    chain._require_completed_answer_verification({"status": "completed"})
+    chain._require_completed_answer_verification({
+        "status": "no_prompt_visible_evidence",
+    })
