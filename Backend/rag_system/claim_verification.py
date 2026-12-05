@@ -13,7 +13,6 @@ from .overview_summarization import (
     MAX_OVERVIEW_VERIFICATION_CLAIMS,
     OVERVIEW_SAMPLING_DISCLOSURE,
 )
-from .timestamp_utils import parse_timestamp_range
 
 MAX_CLAIMS = 8
 MAX_TOTAL_CLAIMS = 14
