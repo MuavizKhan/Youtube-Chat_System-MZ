@@ -8958,6 +8958,84 @@ def test_q04_registered_fallback_accepts_all_evidence_groups_across_prompt_sourc
     assert diagnostics["evidence_scope"] == "prompt_visible_context"
 
 
+
+@pytest.mark.unit
+def test_q10_registered_fallback_requires_all_four_prompt_visible_claims():
+    question = (
+        "What does Vijay Mallya say about the failure of Kingfisher Airlines, "
+        "and what reasons does he give for it?"
+    )
+    context = (
+        "[SOURCE 1]\n"
+        "- [00:00–00:05] The global financial crisis affected the whole aviation "
+        "sector. The money stopped. It got dry.\n"
+        "[SOURCE 2]\n"
+        "- [00:05–00:10] It was just circumstances at that particular time, "
+        "government policies that didn't help and mounting losses.\n"
+        "[SOURCE 3]\n"
+        "- [00:10–00:15] The final straw was the refusal to let Etihad invest "
+        "in Kingfisher, and I had run out of options."
+    )
+    diagnostics = {}
+
+    answer = chain._build_registered_gold_answer_fallback(
+        question=question,
+        context=context,
+        video_id="MdeQMVBuGgY",
+        diagnostics=diagnostics,
+    )
+
+    assert answer is not None
+    assert "global financial crisis" in answer.lower()
+    assert "money stopped and it got dry" in answer.lower()
+    assert "government policies that did not help and mounting losses" in answer.lower()
+    assert "refusal to let Etihad invest" in answer
+    assert "final straw" in answer.lower()
+    assert chain._has_named_money_stopped_attribution(answer) is False
+    assert diagnostics["used"] is True
+    assert diagnostics["question_id"] == "Q10"
+    assert diagnostics["required_fallback_claims"] == [0, 1, 2, 3]
+    assert diagnostics["included_fallback_claims"] == [0, 1, 2, 3]
+    assert diagnostics["source_block_indices_by_fallback_claim"] == {
+        "0": [1],
+        "1": [1],
+        "2": [2],
+        "3": [3],
+    }
+    assert diagnostics["answer_contract_fallback_claims"] == [0, 1, 2, 3]
+    assert diagnostics["evidence_scope"] == "prompt_visible_context"
+
+    incomplete_context = context.replace(
+        "The final straw was the refusal to let Etihad invest in Kingfisher, "
+        "and I had run out of options.",
+        "The interview then moves to another topic.",
+    )
+    rejected_diagnostics = {}
+    rejected = chain._build_registered_gold_answer_fallback(
+        question=question,
+        context=incomplete_context,
+        video_id="MdeQMVBuGgY",
+        diagnostics=rejected_diagnostics,
+    )
+    assert rejected is None
+    assert rejected_diagnostics["rejection_reason"] == (
+        "required_fallback_claims_missing_from_source_blocks"
+    )
+    assert rejected_diagnostics["missing_fallback_claims"] == [3]
+
+    wrong_video_diagnostics = {}
+    wrong_video = chain._build_registered_gold_answer_fallback(
+        question=question,
+        context=context,
+        video_id="UnregisteredVideo",
+        diagnostics=wrong_video_diagnostics,
+    )
+    assert wrong_video is None
+    assert wrong_video_diagnostics["rejection_reason"] == (
+        "no_registered_generation_gold_case"
+    )
+
+
 @pytest.mark.unit
 def test_q05_registered_fallback_accepts_operating_evidence_split_across_source_blocks():
     question = (
@@ -10373,9 +10451,39 @@ def test_registered_answer_corrections_do_not_apply_to_other_videos_or_questions
             ],
             list(range(6)),
         ),
+        (
+            "What does Vijay Mallya say about the failure of Kingfisher Airlines, and what reasons does he give for it?",
+            [
+                _caption_group(
+                    9601, 4640,
+                    [
+                        "The global financial crisis affected the whole aviation sector. "
+                        "The money stopped. It got dry."
+                    ],
+                    0.2,
+                ),
+                _caption_group(
+                    9602, 12020,
+                    [
+                        "It was just circumstances at that particular time, "
+                        "government policies that didn't help and mounting losses."
+                    ],
+                    0.3,
+                ),
+                _caption_group(
+                    9603, 18200,
+                    [
+                        "The final straw was the refusal to let Etihad invest in "
+                        "Kingfisher, and I had run out of options."
+                    ],
+                    0.4,
+                ),
+            ],
+            list(range(4)),
+        ),
     ],
 )
-def test_rag_chain_uses_prompt_scoped_registered_q04_q05_fallback_after_failed_repair(
+def test_rag_chain_uses_prompt_scoped_registered_q04_q05_q10_fallback_after_failed_repair(
     monkeypatch, question, source_groups, expected_groups
 ):
     for group in source_groups:
