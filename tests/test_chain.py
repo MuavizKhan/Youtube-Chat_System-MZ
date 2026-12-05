@@ -9315,8 +9315,8 @@ def test_registered_multigroup_fallback_rejects_missing_required_prompt_evidence
 
 
 @pytest.mark.regression
-@pytest.mark.parametrize("missing_semantic_claim", [0, 1, 2])
-def test_q03_fallback_rejects_each_missing_airline_relationship_claim(
+@pytest.mark.parametrize("missing_semantic_claim", [0, 1, 2, 3])
+def test_q03_fallback_rejects_each_missing_semantic_relationship_claim(
     missing_semantic_claim,
 ):
     question = (
@@ -9327,6 +9327,7 @@ def test_q03_fallback_rejects_each_missing_airline_relationship_claim(
         "The interviewer asked whether it was the wrong decision to rebrand it to King Fisher Red. "
         "So we just called it King Fisher Red.",
         "King Fisher Red stood for low cost.",
+        "Because the whiskey was Royal Challenge and that's how RCB was born.",
     )
     source_blocks = (
         "[SOURCE 1]\nUnited Breweries Limited and United Spirits.",
@@ -9809,15 +9810,18 @@ def test_q03_acquisition_probe_fails_closed_without_exact_in_range_source(
 
 
 @pytest.mark.unit
-def test_q03_gold_contract_keeps_six_entities_and_three_semantic_relations_separate():
+def test_q03_gold_contract_keeps_six_entities_and_four_semantic_relations_separate():
     from Backend.rag_system.gold_evidence import get_gold_evidence_case
     case = get_gold_evidence_case("Q03")
     assert len(case.generation_claim_source_groups) == 6
     assert len(case.generation_claim_answer_groups) == 6
     assert len(case.generation_fallback_source_groups) == 6
     assert len(case.generation_fallback_answer_groups) == 6
-    assert len(case.generation_semantic_source_groups) == 3
-    assert len(case.generation_semantic_answer_groups) == 3
+    assert len(case.generation_semantic_source_groups) == 4
+    assert len(case.generation_semantic_answer_groups) == 4
+    assert "because the whiskey was Royal Challenge and that's how RCB was born" in (
+        case.generation_semantic_source_groups[3]
+    )
 
 
 @pytest.mark.regression
@@ -12185,7 +12189,8 @@ def test_q03_registered_fallback_accepts_all_six_entities_across_source_blocks()
         "Mallya replied, so we just called it Kingfisher Red. "
         "Kingfisher Red stood for low cost.\n"
         "[SOURCE 3]\n"
-        "Royal Challenges Bangalore was selected to promote Royal Challenge whisky."
+        "Royal Challenges Bangalore was selected to promote Royal Challenge whisky. "
+        "Because the whiskey was Royal Challenge and that's how RCB was born."
     )
     diagnostics = {}
 
@@ -12211,9 +12216,9 @@ def test_q03_registered_fallback_accepts_all_six_entities_across_source_blocks()
     assert "Air Deccan was rebranded as Kingfisher Red" in answer
     assert "Kingfisher Red, the low-cost airline offering" in answer
     assert "Kingfisher First" not in answer
-    assert diagnostics["required_semantic_fallback_claims"] == [0, 1, 2]
-    assert diagnostics["included_semantic_fallback_claims"] == [0, 1, 2]
-    assert diagnostics["answer_contract_semantic_fallback_claims"] == [0, 1, 2]
+    assert diagnostics["required_semantic_fallback_claims"] == [0, 1, 2, 3]
+    assert diagnostics["included_semantic_fallback_claims"] == [0, 1, 2, 3]
+    assert diagnostics["answer_contract_semantic_fallback_claims"] == [0, 1, 2, 3]
     assert diagnostics["used"] is True
     assert diagnostics["question_id"] == "Q03"
     assert diagnostics["fallback_contract"] == (
@@ -12294,6 +12299,7 @@ def test_q03_context_packing_reserves_all_six_atomic_fallback_claims():
         ["I acquired Eden as part of industry consolidation."],
         ["We just called it King Fisher Red."],
         ["King Fisher Red stood for low cost."],
+        ["Because the whiskey was Royal Challenge and that's how RCB was born."],
     ]
     evidence_groups = []
     for index, captions in enumerate(evidence_captions):
@@ -12338,9 +12344,9 @@ def test_q03_context_packing_reserves_all_six_atomic_fallback_claims():
     assert diagnostics["registered_fallback_groups_missing_from_retrieval"] == []
     assert diagnostics["registered_fallback_groups_missing_from_prompt"] == []
     assert diagnostics["registered_fallback_context_complete"] is True
-    assert diagnostics["generation_semantic_groups_required"] == [0, 1, 2]
-    assert diagnostics["generation_semantic_groups_available"] == [0, 1, 2]
-    assert diagnostics["generation_semantic_groups_included"] == [0, 1, 2]
+    assert diagnostics["generation_semantic_groups_required"] == [0, 1, 2, 3]
+    assert diagnostics["generation_semantic_groups_available"] == [0, 1, 2, 3]
+    assert diagnostics["generation_semantic_groups_included"] == [0, 1, 2, 3]
     assert diagnostics["generation_semantic_groups_missing_from_retrieval"] == []
     assert diagnostics["generation_semantic_groups_missing_from_prompt"] == []
     assert diagnostics["generation_semantic_context_complete"] is True
@@ -12354,6 +12360,7 @@ def test_q03_context_packing_reserves_all_six_atomic_fallback_claims():
         "I acquired Eden",
         "We just called it King Fisher Red",
         "King Fisher Red stood for low cost",
+        "Because the whiskey was Royal Challenge and that's how RCB was born",
     ):
         assert phrase in packed["context"]
 
@@ -12373,7 +12380,8 @@ def test_q03_generation_is_suppressed_when_rebranding_evidence_is_not_prompt_vis
         ["Air Deccan and Kingfisher Red are discussed."],
         [
             "Royal Challenges Bangalore was selected to promote "
-            "Royal Challenge whisky. King Fisher Red stood for low cost."
+            "Royal Challenge whisky. King Fisher Red stood for low cost. "
+            "Because the whiskey was Royal Challenge and that's how RCB was born."
         ],
     ]
     source_groups = []
@@ -12435,8 +12443,8 @@ def test_q03_generation_is_suppressed_when_rebranding_evidence_is_not_prompt_vis
     trace = result["generation_trace"]
     assert trace["generated"] is False
     assert trace["generation_semantic_context_complete"] is False
-    assert trace["generation_semantic_groups_required"] == [0, 1, 2]
-    assert trace["generation_semantic_groups_included"] == [0, 2]
+    assert trace["generation_semantic_groups_required"] == [0, 1, 2, 3]
+    assert trace["generation_semantic_groups_included"] == [0, 2, 3]
     assert (
         "generation_not_attempted_incomplete_semantic_evidence"
         in trace["generation_repair_diagnostics"]["failure_reasons"]
@@ -12463,7 +12471,8 @@ def test_q03_uses_source_bound_fallback_after_model_repair_remains_incomplete(mo
         ],
         [
             "Royal Challenges Bangalore was selected to promote "
-            "Royal Challenge whisky."
+            "Royal Challenge whisky. "
+            "Because the whiskey was Royal Challenge and that's how RCB was born."
         ],
     ]
     source_groups = []
@@ -12578,7 +12587,7 @@ def test_q03_registered_fallback_selection_requires_all_airline_relationships():
     assert reason == "q03_registered_answer_semantic_contract_incomplete"
     assert diagnostics["required_answer_claim_indices"] == list(range(6))
     assert diagnostics["missing_answer_claim_indices"] == []
-    assert diagnostics["required_semantic_answer_indices"] == [0, 1, 2]
+    assert diagnostics["required_semantic_answer_indices"] == [0, 1, 2, 3]
     assert diagnostics["missing_semantic_answer_indices"] == [0, 1, 2]
     assert diagnostics["entity_distinction_passed"] is True
     assert diagnostics["airline_relationship_passed"] is False
