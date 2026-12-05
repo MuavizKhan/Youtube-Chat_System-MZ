@@ -4034,12 +4034,13 @@ def _normalize_registered_transcript_answer(
 
             if _has_named_q05_operational_attribution(sentence):
                 neutralized_sentence, neutralized_count = re.subn(
-                    r"^\s*(?:(?:Vijay\s+)?Mallya|Raj\s+Shamani|the interviewer|"
+                    r"^(\s*(?:\d+[.)]\s*|[-*]\s*)?)"
+                    r"(?:(?:Vijay\s+)?Mallya|Raj\s+Shamani|the interviewer|"
                     r"interviewer|he|she|they|the speaker)\s+"
                     r"(?:(?:also|then)\s+)?"
                     r"(?:says?|notes?|states?|explains?|describes?|mentions?|adds?|claims?)"
                     r"\s+(?:that\s+)?",
-                    "The discussion describes how ",
+                    r"\1The discussion describes how ",
                     sentence,
                     count=1,
                     flags=re.IGNORECASE,
