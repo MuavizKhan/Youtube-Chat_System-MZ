@@ -712,6 +712,27 @@ GOLD_EVIDENCE_CASES = (
             ("government policies that did not help", "mounting losses"),
             ("refusal to let Etihad invest", "final straw"),
         ),
+        generation_fallback_answer=(
+            "The discussion places Kingfisher Airlines’ difficulties after 2008 "
+            "in the context of the global financial crisis. It describes how "
+            "money stopped and it got dry. Mallya also points to government "
+            "policies that did not help and mounting losses. He identifies the "
+            "refusal to let Etihad invest as the final straw and says he had run "
+            "out of options."
+        ),
+        generation_fallback_requires_all_groups=True,
+        generation_fallback_source_groups=(
+            ("global financial crisis",),
+            ("money stopped", "it got dry"),
+            ("government policies that didn't help", "mounting losses"),
+            ("refusal to let Etihad invest", "final straw"),
+        ),
+        generation_fallback_answer_groups=(
+            ("global financial crisis",),
+            ("money stopped", "it got dry", "money dried up", "money stopped flowing"),
+            ("government policies that did not help", "mounting losses"),
+            ("refusal to let Etihad invest", "final straw"),
+        ),
     ),
 )
 
