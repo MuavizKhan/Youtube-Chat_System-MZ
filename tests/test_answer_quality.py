@@ -417,6 +417,126 @@ def test_claim_audit_uses_only_exact_text_visible_in_prompt(monkeypatch):
 
 
 
+def test_claim_audit_uses_exact_prompt_visible_caption_metadata_when_chunk_text_differs(monkeypatch):
+    caption_text = (
+        "Kingfisher Airlines offered premium seating and in-flight dining."
+    )
+    document = Document(
+        page_content="The flattened indexed chunk has a different text representation.",
+        metadata={
+            "chunk_id": 52,
+            "video_id": "video-1",
+            "start": 10.0,
+            "end": 14.0,
+            "language_code": "en",
+            "transcript_segments": [
+                {
+                    "segment_id": 7,
+                    "start": 10.0,
+                    "end": 14.0,
+                    "text": caption_text,
+                }
+            ],
+        },
+    )
+    prompt_context = (
+        "[SOURCE 1]\n"
+        "Video ID: video-1\n"
+        "Transcript caption segments in chronological order:\n"
+        f"- [00:10–00:14] {caption_text}"
+    )
+    observed = {}
+
+    def fake_assessment(analysis, passages, client, **kwargs):
+        observed["passages"] = passages
+        return SimpleNamespace(
+            diagnostics=SimpleNamespace(
+                status=AssessmentRunStatus.COMPLETED,
+                error_code=None,
+            ),
+            assessments=[
+                SimpleNamespace(
+                    aspect_id="claim_01",
+                    status=EvidenceSupportStatus.SUPPORTED,
+                    supporting_evidence=(
+                        EvidenceReference("video-1", "52", 10, 14),
+                    ),
+                ),
+            ],
+        )
+
+    monkeypatch.setattr(
+        claim_verification,
+        "assess_evidence_support",
+        fake_assessment,
+    )
+    result = claim_verification.verify_answer_claims(
+        answer=caption_text,
+        question="What amenities did the airline offer?",
+        video_id="video-1",
+        retrieved_results=[(document, 0.1)],
+        included_chunk_ids=["52"],
+        prompt_visible_context=prompt_context,
+        client=object(),
+        fallback_answer="I couldn't find enough information about that in the video.",
+    )
+
+    assert len(observed["passages"]) == 1
+    assert caption_text in observed["passages"][0].text
+    assert [
+        reference.chunk_id
+        for reference in observed["passages"][0].references
+    ] == ["52"]
+    assert result["status"] == "completed"
+    assert result["supported_chunk_ids"] == ["52"]
+
+
+def test_claim_audit_does_not_trust_caption_metadata_without_visible_timestamp_row(monkeypatch):
+    caption_text = (
+        "Kingfisher Airlines offered premium seating and in-flight dining."
+    )
+    document = Document(
+        page_content="The flattened indexed chunk has a different text representation.",
+        metadata={
+            "chunk_id": 53,
+            "video_id": "video-1",
+            "start": 10.0,
+            "end": 14.0,
+            "language_code": "en",
+            "transcript_segments": [
+                {
+                    "segment_id": 8,
+                    "start": 10.0,
+                    "end": 14.0,
+                    "text": caption_text,
+                }
+            ],
+        },
+    )
+
+    def unexpected_assessment(*args, **kwargs):
+        raise AssertionError("Unshown caption metadata must not reach evidence assessment.")
+
+    monkeypatch.setattr(
+        claim_verification,
+        "assess_evidence_support",
+        unexpected_assessment,
+    )
+    result = claim_verification.verify_answer_claims(
+        answer=caption_text,
+        question="What amenities did the airline offer?",
+        video_id="video-1",
+        retrieved_results=[(document, 0.1)],
+        included_chunk_ids=["53"],
+        prompt_visible_context=caption_text,
+        client=object(),
+        fallback_answer="I couldn't find enough information about that in the video.",
+    )
+
+    assert result["status"] == "no_prompt_visible_evidence"
+    assert result["supported_chunk_ids"] == []
+
+
 def test_claim_audit_verifies_twenty_one_overview_candidates_in_three_bounded_batches(monkeypatch):
     documents = [
         make_doc(
