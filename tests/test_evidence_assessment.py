@@ -1020,7 +1020,7 @@ def test_registered_source_interpretations_are_serialized_as_scoped_passage_meta
         "Use a mapping only when its exact source phrase appears in the text of that same passage"
         in system
     )
-    assert payload["passages"][0]["registered_interpretations"] == [interpretation]
-    assert payload["passages"][0]["text"] == source.text
+    assert payload["passages"][0][4] == [interpretation]
+    assert payload["passages"][0][3] == source.text
 
 
