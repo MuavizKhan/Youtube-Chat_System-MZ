@@ -65,7 +65,11 @@ def test_q03_registry_exposes_the_reviewed_asr_alias_for_air_deccan_acquisition(
 
 
 def test_claim_verifier_uses_a_registered_alias_only_when_exact_phrase_is_visible(monkeypatch):
-    source_text = "I acquired Eden, which everybody says was a big mistake."
+    source_text = (
+        "The interviewer asks Mallya to explain the airline's history. " * 18
+        + "I acquired Eden, which everybody says was a big mistake. "
+        + "The discussion continues with other details about the airline. " * 18
+    )
     document = make_document(71, source_text)
     mappings = chain._registered_source_interpretations_for_question(
         Q03_VIDEO_ID,
