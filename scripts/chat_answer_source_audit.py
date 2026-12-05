@@ -303,7 +303,7 @@ PHASE11_0_ADDITIONAL_CASES: tuple[dict[str, Any], ...] = (
         answer_requirements=(
             {"name": "global_financial_crisis", "pattern": r"\bglobal financial crisis\b"},
             {"name": "working_capital_cycle", "pattern": r"\bworking[- ]capital\b"},
-            {"name": "oil_bill_nonpayment", "pattern": r"\b(?:non[- ]?payment of (?:the )?oil bills?|unpaid bills?[^.!?]{0,45}oil bills?|unpaid bills?[^.!?]{0,45}oil invoices?|unpaid oil invoices?|oil invoices?[^.!?]{0,45}(?:were|remained) unpaid|oil bills?(?:(?!\b(?:but|although|however|whereas|while|yet|except|paid|settled|cleared)\b)[^.!?]){0,80}\b(?:went|were|remained|stayed) unpaid)\b"},
+            {"name": "oil_bill_nonpayment", "pattern": r"\b(?:non[- ]?payment of (?:the )?oil bills?|unpaid bills?[^.!?]{0,45}oil bills?|unpaid bills?[^.!?]{0,45}oil invoices?|unpaid oil invoices?|(?:could\s+not|couldn't|was\s+unable\s+to|were\s+unable\s+to|was\s+not\s+able\s+to|were\s+not\s+able\s+to)\s+pay\s+(?:the\s+)?oil bills?|oil invoices?[^.!?]{0,45}(?:were|remained) unpaid|oil bills?(?:(?!\b(?:but|although|however|whereas|while|yet|except|paid|settled|cleared)\b)[^.!?]){0,80}\b(?:went|were|remained|stayed) unpaid)\b"},
             {"name": "airport_fees", "pattern": r"\bairport fees\b"},
             {"name": "landing_charges", "pattern": r"\blanding charges\b"},
             {"name": "cash_flow_challenge", "pattern": r"\bcash[- ]flow\b"},
@@ -1775,12 +1775,15 @@ def analyze_response(case: dict[str, Any], response: dict[str, Any]) -> dict[str
 
     generation_used_fallback = generation.get("grounded_financial_fallback_used") is True
     if str(case.get("id", "")) == "Q07" and generation_used_fallback:
+        # The deterministic fallback starts as bullets, but the independent
+        # claim verifier emits supported claims as a numbered list. Both forms
+        # preserve the same required topic labels and must pass this structure check.
         required_fallback_labels = (
-            ("Investment", r"(?im)^\s*-\s*Investment:"),
-            ("DRT debt", r"(?im)^\s*-\s*DRT debt:"),
-            ("Debt certificate", r"(?im)^\s*-\s*Debt certificate:"),
+            ("Investment", r"(?im)^\s*(?:[-*]\s*|\d+[.)]\s*)Investment:"),
+            ("DRT debt", r"(?im)^\s*(?:[-*]\s*|\d+[.)]\s*)DRT debt:"),
+            ("Debt certificate", r"(?im)^\s*(?:[-*]\s*|\d+[.)]\s*)Debt certificate:"),
             ("Ministry of Finance recovery report",
-             r"(?im)^\s*-\s*Ministry of Finance recovery report:"),
+             r"(?im)^\s*(?:[-*]\s*|\d+[.)]\s*)Ministry of Finance recovery report:"),
         )
         missing_fallback_labels = [
             label for label, pattern in required_fallback_labels
