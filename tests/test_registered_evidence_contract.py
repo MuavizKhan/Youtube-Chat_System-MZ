@@ -514,6 +514,120 @@ def test_q03_full_answer_verifier_receives_all_six_entity_and_four_relationship_
     assert len(observed["passages"]) == 4
 
 
+def test_claim_verifier_reserves_registered_acquisition_alias_under_passage_cap(monkeypatch):
+    documents = [
+        make_document(
+            29,
+            "United Breweries, United Spirits, Air Deccan, Kingfisher Red, "
+            "Royal Challengers Bangalore and Royal Challenge are discussed.",
+        ),
+        make_document(
+            70,
+            "I acquired Eden, which everybody says was a big mistake.",
+            start=40.0,
+        ),
+        make_document(
+            77,
+            "So we just called it King Fisher Red. "
+            "King Fisher Red stood for low cost.",
+            start=70.0,
+        ),
+        make_document(
+            87,
+            "Because the whiskey was Royal Challenge and that's how RCB was born. "
+            "Royal Challengers Bangalore is the cricket franchise; "
+            "Royal Challenge is the whisky brand.",
+            start=100.0,
+        ),
+    ]
+    decoy_text = (
+        "Mallya discusses the businesses United Breweries, United Spirits, "
+        "Air Deccan, Kingfisher Red, Royal Challengers Bangalore and Royal Challenge."
+    )
+    documents.extend(
+        make_document(200 + index, decoy_text, start=200.0 + index * 20.0)
+        for index in range(13)
+    )
+    answer = (
+        "The businesses, brands, and teams discussed are United Breweries, "
+        "United Spirits, Air Deccan, Kingfisher Red, Royal Challengers Bangalore "
+        "(RCB), and Royal Challenge. "
+        "Mallya says he acquired Air Deccan. "
+        "Air Deccan was rebranded as Kingfisher Red, the low-cost airline offering. "
+        "Royal Challengers Bangalore is the cricket franchise; Royal Challenge "
+        "is the whisky brand."
+    )
+    mappings = chain._registered_source_interpretations_for_question(
+        Q03_VIDEO_ID,
+        Q03_QUESTION,
+    )
+    observed = {}
+
+    def fake_assessment(analysis, passages, client, **kwargs):
+        observed["passages"] = passages
+        assert len(passages) == claim_verification.MAX_PASSAGES
+        acquisition_passages = [
+            passage
+            for passage in passages
+            if any(reference.chunk_id == "70" for reference in passage.references)
+        ]
+        assert len(acquisition_passages) == 1
+        acquisition_passage = acquisition_passages[0]
+        assert "I acquired Eden" in acquisition_passage.text
+        assert any(
+            "Mallya says he acquired Air Deccan" in interpretation
+            for interpretation in acquisition_passage.registered_interpretations
+        )
+        references = tuple(
+            passage.references[0]
+            for passage in passages
+        )
+        return SimpleNamespace(
+            diagnostics=completed_diagnostics(passages, analysis),
+            assessments=[
+                SimpleNamespace(
+                    aspect_id=aspect.aspect_id,
+                    status=EvidenceSupportStatus.SUPPORTED,
+                    supporting_evidence=references,
+                )
+                for aspect in analysis.aspects
+            ],
+            notes=(),
+        )
+
+    monkeypatch.setattr(
+        claim_verification,
+        "assess_evidence_support",
+        fake_assessment,
+    )
+    result = claim_verification.verify_answer_claims(
+        answer=answer,
+        question=Q03_QUESTION,
+        video_id=Q03_VIDEO_ID,
+        retrieved_results=[
+            (document, 0.1 + index * 0.01)
+            for index, document in enumerate(documents)
+        ],
+        included_chunk_ids=[
+            str(document.metadata["chunk_id"])
+            for document in documents
+        ],
+        prompt_visible_context="\n".join(
+            document.page_content for document in documents
+        ),
+        client=object(),
+        fallback_answer=FALLBACK_ANSWER,
+        registered_source_interpretations=mappings,
+    )
+
+    assert result["status"] == "completed"
+    assert result["claim_count"] == 4
+    assert result["supported_claim_count"] == 4
+    assert result["removed_claim_count"] == 0
+    assert "70" in result["assessment_registered_interpretation_chunk_ids"]
+    assert len(observed["passages"]) == claim_verification.MAX_PASSAGES
+
+
 def test_ordinary_answer_is_withheld_when_evidence_verification_does_not_complete():
     with pytest.raises(chain.ProviderRateLimitError) as rate_limited:
         chain._require_completed_answer_verification({
