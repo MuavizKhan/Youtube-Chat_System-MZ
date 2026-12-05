@@ -1017,7 +1017,7 @@ def test_registered_source_interpretations_are_serialized_as_scoped_passage_meta
     system = completions.calls[0]["messages"][0]["content"]
     payload = json.loads(completions.calls[0]["messages"][1]["content"].split("\n", 1)[1])
     assert (
-        "Use it only when its exact source phrase appears in the text of that same passage"
+        "Use a mapping only when its exact source phrase appears in the text of that same passage"
         in system
     )
     assert payload["passages"][0]["registered_interpretations"] == [interpretation]
