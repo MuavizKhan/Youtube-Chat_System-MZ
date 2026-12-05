@@ -9704,6 +9704,17 @@ def test_q03_retrieval_probes_exact_acquisition_caption_when_semantic_group_is_m
         ),
     )
 
+    monkeypatch.setattr(
+        chain,
+        "_probe_missing_registered_semantic_evidence",
+        lambda **kwargs: (
+            kwargs["retrieved_results"],
+            kwargs["citation_results"],
+            [],
+            False,
+        ),
+    )
+
     results, trace = chain._retrieve_with_query_recovery_trace(
         vector_store=object(),
         question=question,
@@ -9785,6 +9796,17 @@ def test_q03_acquisition_probe_fails_closed_without_exact_in_range_source(
         "expand_question_context",
         lambda *_args, **_kwargs: pytest.fail(
             "Rejected acquisition evidence must not be expanded or added."
+        ),
+    )
+
+    monkeypatch.setattr(
+        chain,
+        "_probe_missing_registered_semantic_evidence",
+        lambda **kwargs: (
+            kwargs["retrieved_results"],
+            kwargs["citation_results"],
+            [],
+            False,
         ),
     )
 
