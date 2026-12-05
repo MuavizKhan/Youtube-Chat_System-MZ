@@ -2303,6 +2303,52 @@ def test_q04_q10_claim_contract_requires_speaker_neutral_money_stopped_phrase(ca
     )
     assert fallback_checks[0]["passed"] is True, fallback_checks
 
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("missing_text", "missing_check"),
+    [
+        ("the global financial crisis", "answer_requirement_global_financial_crisis"),
+        ("money stopped and it got dry", "answer_requirement_liquidity_event"),
+        (
+            "government policies that did not help and mounting losses",
+            "answer_requirement_policy_and_losses",
+        ),
+        (
+            "the refusal to let Etihad invest as the final straw",
+            "answer_requirement_etihad_final_straw",
+        ),
+    ],
+)
+def test_q10_answer_quality_requires_each_registered_failure_claim(
+    missing_text, missing_check
+):
+    case = next(
+        item for item in PHASE11_0_AUDIT_CASES if item["id"] == "Q10"
+    )
+    answer = (
+        "The discussion places Kingfisher Airlines' difficulties after 2008 "
+        "in the context of the global financial crisis. It describes how "
+        "money stopped and it got dry. Mallya also points to government "
+        "policies that did not help and mounting losses. He identifies the "
+        "refusal to let Etihad invest as the final straw and says he had run "
+        "out of options."
+    )
+    complete_checks = {
+        check["name"]: check["passed"]
+        for check in _answer_quality_checks(case, answer)
+    }
+    assert complete_checks["answer_requirement_global_financial_crisis"] is True
+    assert complete_checks["answer_requirement_liquidity_event"] is True
+    assert complete_checks["answer_requirement_policy_and_losses"] is True
+    assert complete_checks["answer_requirement_etihad_final_straw"] is True
+
+    incomplete_answer = answer.replace(missing_text, "other circumstances")
+    incomplete_checks = {
+        check["name"]: check["passed"]
+        for check in _answer_quality_checks(case, incomplete_answer)
+    }
+    assert incomplete_checks[missing_check] is False
+
 
 def test_q06_claim_contract_requires_personality_surrogate_and_water_business():
     unsupported = (
