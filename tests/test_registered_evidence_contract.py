@@ -218,10 +218,8 @@ def test_claim_verifier_uses_a_registered_alias_only_when_exact_phrase_is_visibl
 
 
 def test_claim_verifier_preserves_aliases_split_across_visible_caption_rows(monkeypatch):
-    document = make_document(
-        77,
-        "Unrelated flattened transcript text. " * 35,
-    )
+    flattened_text = "Unrelated flattened transcript text. " * 35
+    document = make_document(77, flattened_text)
     document.metadata["transcript_segments"] = [
         {"start": 0.0, "end": 2.0, "text": "So we just called it King Fisher"},
         {"start": 2.0, "end": 4.0, "text": "Red"},
@@ -230,6 +228,7 @@ def test_claim_verifier_preserves_aliases_split_across_visible_caption_rows(monk
         {"start": 20.0, "end": 22.0, "text": "I acquired Eden, which was a mistake"},
     ]
     visible_context = "\\n".join((
+        flattened_text[:claim_verification.MAX_PASSAGE_CHARS],
         "- [00:00–00:02] So we just called it King Fisher",
         "- [00:02–00:04] Red",
         "- [00:10–00:11] Kingfisher red stood for",
