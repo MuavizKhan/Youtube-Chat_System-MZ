@@ -571,6 +571,73 @@ def _caption_group(chunk_id, start, captions, distance):
     }
 
 
+
+@pytest.mark.unit
+def test_ar09_generation_context_reserves_arabic_perception_claims():
+    question = "How does the speaker describe the role of sound in guiding perception?"
+    captions = [
+        "الصوت هو بوصلة مهمة جداً لإدراكنا للعالم.",
+        "الصوت بيشيل إشارات عن العالم مكناش هنعرفها بالرؤية لوحدها.",
+        "كأن الصوت فعلاً بيغير شكل إللي بنشوفه قدامنا.",
+    ]
+    filler = [
+        "يتناول المتحدث أمثلة أخرى عن طبيعة الصوت وانتقال الموجات في الهواء."
+        for _ in range(28)
+    ]
+    group = _caption_group(910, 900, [*filler, *captions], 0.49)
+
+    result = chain.build_generation_context(
+        [group],
+        question=question,
+        max_chars=1800,
+        video_id="fAd2nKfrDB8",
+    )
+
+    diagnostics = result["diagnostics"]
+    assert len(result["context"]) <= 1800
+    assert diagnostics["reduced"] is True
+    assert diagnostics["gold_evidence_question_id"] == "AR09"
+    assert diagnostics["gold_evidence_groups_required"] == 1
+    assert diagnostics["gold_evidence_groups_available"] == [0]
+    assert diagnostics["gold_evidence_groups_included"] == [0]
+    assert diagnostics["gold_evidence_groups_missing_from_prompt"] == []
+    assert diagnostics["gold_evidence_context_coverage"] == 1.0
+    for caption in captions:
+        assert caption in result["context"]
+
+
+@pytest.mark.unit
+def test_ar09_registered_source_interpretations_are_exact_video_question_scoped():
+    question = "How does the speaker describe the role of sound in guiding perception?"
+    video_id = "fAd2nKfrDB8"
+
+    question_id, gold_case = chain._registered_generation_gold_case(video_id, question)
+    mappings = chain._registered_source_interpretations_for_question(video_id, question)
+
+    assert question_id == "AR09"
+    assert gold_case is not None
+    assert gold_case.min_generation_context_group_coverage == 1.0
+    assert len(mappings) == 3
+    assert mappings[0]["source_phrases"] == ("الصوت هو بوصلة مهمة",)
+    assert mappings[0]["canonical_claim"] == (
+        "Sound is an important compass for our perception of the world"
+    )
+    assert mappings[1]["source_phrases"] == (
+        "الصوت بيشيل إشارات عن العالم مكناش هنعرفها بالرؤية لوحدها",
+    )
+    assert mappings[2]["source_phrases"] == (
+        "كأن الصوت فعلاً بيغير شكل إللي بنشوفه قدامنا",
+    )
+    assert chain._registered_source_interpretations_for_question(
+        "another-video",
+        question,
+    ) == ()
+    assert chain._registered_source_interpretations_for_question(
+        video_id,
+        "What does silence do to perception?",
+    ) == ()
+
+
 @pytest.mark.unit
 def test_generation_context_preserves_query_relevant_captions_across_regions():
     filler = [
