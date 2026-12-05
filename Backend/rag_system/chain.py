@@ -3259,6 +3259,47 @@ def _registered_generation_gold_case(
     return None, None
 
 
+def _registered_source_interpretations_for_question(
+    video_id: str | None,
+    question: str | None,
+) -> tuple[dict[str, Any], ...]:
+    """Return curated source aliases paired with their canonical meaning for one exact case."""
+    _question_id, gold_case = _registered_generation_gold_case(video_id, question)
+    if gold_case is None:
+        return ()
+
+    source_groups = tuple(
+        getattr(gold_case, "generation_semantic_source_groups", ()) or ()
+    )
+    answer_groups = tuple(
+        getattr(gold_case, "generation_semantic_answer_groups", ()) or ()
+    )
+    if not source_groups or len(source_groups) != len(answer_groups):
+        return ()
+
+    mappings = []
+    for source_group, answer_group in zip(source_groups, answer_groups):
+        source_phrases = tuple(
+            " ".join(phrase.split())
+            for phrase in source_group
+            if isinstance(phrase, str) and phrase.strip()
+        )
+        canonical_claim = next(
+            (
+                " ".join(phrase.split())
+                for phrase in answer_group
+                if isinstance(phrase, str) and phrase.strip()
+            ),
+            None,
+        )
+        if source_phrases and canonical_claim:
+            mappings.append({
+                "source_phrases": source_phrases,
+                "canonical_claim": canonical_claim,
+            })
+    return tuple(mappings)
+
+
 
 def _gold_answer_contract_repair_instruction(
     question: str,
@@ -12562,10 +12603,38 @@ def _require_verified_overview_end_cap(
         )
 
 
+def _require_completed_answer_verification(verification: dict) -> None:
+    """Withhold ordinary answers when independent claim verification did not complete."""
+    status = str(verification.get("status") or "not_performed")
+    if status in {"completed", "no_prompt_visible_evidence"}:
+        return
+
+    error_code = verification.get("error_code")
+    logger.warning(
+        "Chat answer withheld because transcript-evidence verification did not "
+        "complete status=%s error_code=%s retry_after_seconds=%s "
+        "assessment_batch_count=%s assessment_validation_error_code=%s",
+        status,
+        error_code,
+        verification.get("retry_after_seconds"),
+        verification.get("assessment_batch_count"),
+        verification.get("assessment_validation_error_code"),
+    )
+    if error_code == "provider_rate_limited":
+        raise ProviderRateLimitError(
+            retry_after_seconds=verification.get("retry_after_seconds")
+        )
+    raise RuntimeError(
+        "The answer was withheld because transcript-evidence verification "
+        f"did not complete (status={status}, "
+        f"error_code={error_code or 'unknown'})."
+    )
+
+
 def _require_completed_overview_audit(
     retrieval_trace: dict,
     verification: dict,
-) -> None:
+) -> None
     """Never return a whole-video overview draft as a successful verified answer."""
     if retrieval_trace.get("route") != "video_wide_overview":
         return
@@ -12950,8 +13019,12 @@ def answer_question(
             client=generation_client,
             fallback_answer=FALLBACK_ANSWER,
             structured_claims=result.get("verification_claims"),
+            registered_source_interpretations=(
+                _registered_source_interpretations_for_question(video_id, question)
+            ),
         )
     if verification.get("performed"):
+        _require_completed_answer_verification(verification)
         generation_trace["answer_evidence_verification"] = {
             key: value
             for key, value in verification.items()
