@@ -217,6 +217,81 @@ def test_claim_verifier_uses_a_registered_alias_only_when_exact_phrase_is_visibl
     assert len(observed["passages"][0].text) <= claim_verification.MAX_PASSAGE_CHARS
 
 
+def test_claim_verifier_preserves_aliases_split_across_visible_caption_rows(monkeypatch):
+    document = make_document(
+        77,
+        "Unrelated flattened transcript text. " * 35,
+    )
+    document.metadata["transcript_segments"] = [
+        {"start": 0.0, "end": 2.0, "text": "So we just called it King Fisher"},
+        {"start": 2.0, "end": 4.0, "text": "Red"},
+        {"start": 10.0, "end": 11.0, "text": "Kingfisher red stood for"},
+        {"start": 11.0, "end": 12.0, "text": "low cost"},
+        {"start": 20.0, "end": 22.0, "text": "I acquired Eden, which was a mistake"},
+    ]
+    visible_context = "\\n".join((
+        "- [00:00–00:02] So we just called it King Fisher",
+        "- [00:02–00:04] Red",
+        "- [00:10–00:11] Kingfisher red stood for",
+        "- [00:11–00:12] low cost",
+    ))
+    mappings = chain._registered_source_interpretations_for_question(
+        Q03_VIDEO_ID,
+        Q03_QUESTION,
+    )
+
+    def fake_assessment(analysis, passages, client, **kwargs):
+        assert len(passages) == 1
+        passage = passages[0]
+        attached = "\\n".join(passage.registered_interpretations)
+        assert "Air Deccan was rebranded as Kingfisher Red" in attached
+        assert "Kingfisher Red was the low-cost airline offering" in attached
+        assert "I acquired Eden" not in attached
+        assert "So we just called it King Fisher Red" in passage.text
+        assert "Kingfisher red stood for low cost" in passage.text
+        assert "I acquired Eden" not in passage.text
+        return SimpleNamespace(
+            diagnostics=completed_diagnostics(passages, analysis),
+            assessments=[
+                SimpleNamespace(
+                    aspect_id="claim_01",
+                    status=EvidenceSupportStatus.SUPPORTED,
+                    supporting_evidence=(passage.references[0],),
+                ),
+                SimpleNamespace(
+                    aspect_id="claim_02",
+                    status=EvidenceSupportStatus.SUPPORTED,
+                    supporting_evidence=(passage.references[0],),
+                ),
+            ],
+            notes=(),
+        )
+
+    monkeypatch.setattr(
+        claim_verification,
+        "assess_evidence_support",
+        fake_assessment,
+    )
+    result = claim_verification.verify_answer_claims(
+        answer=(
+            "Air Deccan was rebranded as Kingfisher Red. "
+            "Kingfisher Red was the low-cost airline offering."
+        ),
+        question=Q03_QUESTION,
+        video_id=Q03_VIDEO_ID,
+        retrieved_results=[(document, 0.1)],
+        included_chunk_ids=["77"],
+        prompt_visible_context=visible_context,
+        client=object(),
+        fallback_answer=FALLBACK_ANSWER,
+        registered_source_interpretations=mappings,
+    )
+
+    assert result["status"] == "completed"
+    assert result["supported_claim_count"] == 2
+    assert result["removed_claim_count"] == 0
+
+
 def test_claim_verifier_does_not_apply_alias_from_a_non_visible_chunk(monkeypatch):
     hidden_alias_document = make_document(
         71,
