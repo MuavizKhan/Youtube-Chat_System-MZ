@@ -43,6 +43,7 @@ from Backend.rag_system.chain import (
     _has_q03_air_deccan_launch_misattribution,
     _has_q03_kingfisher_red_beer_misclassification,
     _has_named_money_stopped_attribution as _chain_has_named_money_stopped_attribution,
+    _has_named_q05_operational_attribution as _chain_has_named_q05_operational_attribution,
     _text_assigns_black_gold_to_kingfisher,
     is_temporal_location_question,
 )
@@ -961,24 +962,8 @@ def _has_named_money_stopped_attribution(text: str) -> bool:
 
 
 def _has_named_q05_operational_attribution(text: str) -> bool:
-    """Detect named-speaker attribution of Q05 oil-bill/airport-fee claims."""
-    operational_claim = (
-        r"\b(?:oil bills?|oil invoices?|airport fees?|landing charges?)\b"
-    )
-    speaker = r"\b(?:Vijay Mallya|Mallya|Raj Shamani|the interviewer|interviewer)\b"
-    return any(
-        re.search(
-            speaker + r"[^.!?]{0,220}" + operational_claim,
-            sentence,
-            re.IGNORECASE,
-        )
-        or re.search(
-            operational_claim + r"[^.!?]{0,120}" + speaker,
-            sentence,
-            re.IGNORECASE,
-        )
-        for sentence in re.split(r"(?<=[.!?])\s+|[\r\n]+", text or "")
-    )
+    """Use the generation module's canonical Q05 attribution contract."""
+    return _chain_has_named_q05_operational_attribution(text)
 
 
 def _claim_level_semantic_checks(case_id: str, answer: str) -> list[dict[str, Any]]:
