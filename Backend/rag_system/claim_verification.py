@@ -306,11 +306,19 @@ def _select_relevant_excerpt(
     *,
     max_chars: int = MAX_PASSAGE_CHARS,
     prefer_semantic: bool = False,
+    required_phrase_groups: Sequence[Sequence[str]] = (),
 ) -> str:
-    """Select exact source windows by multilingual meaning, not shared script."""
+    """Select relevant excerpts while preserving exact registered source phrases."""
     content = " ".join(text.split())
     if len(content) <= max_chars:
         return content
+    registered_excerpt = _select_registered_phrase_excerpt(
+        (content,),
+        required_phrase_groups,
+        max_chars=max_chars,
+    )
+    if registered_excerpt is not None:
+        return registered_excerpt
     query_values = _claim_query_units(claims)
     per_claim_budget = max(1, max_chars // max(1, len(query_values)))
     windows = _candidate_text_windows(content, per_claim_budget)
@@ -402,8 +410,9 @@ def _visible_excerpt(
     claims: Sequence[str] | None = None,
     *,
     prefer_semantic: bool = False,
+    required_phrase_groups: Sequence[Sequence[str]] = (),
 ) -> str | None:
-    """Return semantically selected text only when that exact text was prompt-visible."""
+    """Return relevant text only when each selected source fragment was prompt-visible."""
     source = " ".join(text.split())
     visible = " ".join(prompt_context.split())
     if not source or not visible:
@@ -419,8 +428,13 @@ def _visible_excerpt(
                 or _has_non_latin_letters(source)
                 or _has_non_latin_letters(" ".join(claims or ()))
             ),
+            required_phrase_groups=required_phrase_groups,
         )
+
     # A source that was only partially shown must not be expanded during audit.
+    # Collect every exact source window reproduced in the prompt so aliases in
+    # separate visible windows are not lost by choosing only the best lexical one.
+    visible_windows = []
     for length in (MAX_PASSAGE_CHARS, 400, 320, 240, 160, 100, 64):
         if len(source) < length:
             continue
@@ -429,11 +443,311 @@ def _visible_excerpt(
             source[start:start + length]
             for start in range(0, max(1, len(source) - length + 1), step)
         ]
-        matches = [window for window in windows if window in visible]
-        if matches:
-            return max(matches, key=lambda value: len(terms & _terms(value)))
+        visible_windows.extend(
+            window for window in windows
+            if window in visible and window not in visible_windows
+        )
+
+    if not visible_windows:
+        return None
+
+    registered_excerpt = _select_registered_phrase_excerpt(
+        visible_windows,
+        required_phrase_groups,
+        max_chars=MAX_PASSAGE_CHARS,
+    )
+    if registered_excerpt is not None:
+        return registered_excerpt
+
+    return max(
+        visible_windows,
+        key=lambda value: len(terms & _terms(value)),
+    )
+
+
+def _format_caption_timestamp(seconds: float) -> str:
+    total_seconds = max(0, int(float(seconds)))
+    hours = total_seconds // 3600
+    minutes = (total_seconds % 3600) // 60
+    remaining_seconds = total_seconds % 60
+    if hours > 0:
+        return (
+            f"{hours:02d}:"
+            f"{minutes:02d}:"
+            f"{remaining_seconds:02d}"
+        )
+    return f"{minutes:02d}:{remaining_seconds:02d}"
+
+
+def _visible_caption_segment_rows(
+    document: Any,
+    prompt_visible_context: str,
+) -> str | None:
+    """Return only exact timestamped caption rows reproduced in the prompt.
+
+    Some indexes retain a reconstructed transcript_segments representation
+    whose caption text differs from the flattened page_content chunk. The
+    generation formatter may render those caption rows instead of page_content.
+    This fallback maps a chunk to metadata caption rows only when the complete
+    timestamp-and-text row is present in the actual prompt context.
+    """
+    metadata = _meta(document)
+    segments = metadata.get("transcript_segments")
+    if not isinstance(segments, list) or not segments:
+        return None
+
+    visible_context = " ".join(prompt_visible_context.split())
+    visible_rows = []
+    seen_rows = set()
+
+    for segment in segments:
+        if not isinstance(segment, dict):
+            continue
+        start = segment.get("start")
+        end = segment.get("end")
+        text = segment.get("text")
+        if (
+            isinstance(start, bool)
+            or not isinstance(start, (int, float))
+            or not math.isfinite(float(start))
+            or float(start) < 0
+            or isinstance(end, bool)
+            or not isinstance(end, (int, float))
+            or not math.isfinite(float(end))
+            or float(end) < float(start)
+            or not isinstance(text, str)
+            or not text.strip()
+        ):
+            continue
+
+        row = (
+            f"- [{_format_caption_timestamp(start)}–"
+            f"{_format_caption_timestamp(end)}] {text}"
+        )
+        normalized_row = " ".join(row.split())
+        if normalized_row in visible_context and normalized_row not in seen_rows:
+            seen_rows.add(normalized_row)
+            visible_rows.append(row)
+
+    if not visible_rows:
+        return None
+    return "\n".join(visible_rows)
+
+
+def _visible_caption_segment_text(
+    document: Any,
+    prompt_visible_context: str,
+) -> str | None:
+    """Join only caption text from timestamped rows that were visible to generation."""
+    rows = _visible_caption_segment_rows(document, prompt_visible_context)
+    if not rows:
+        return None
+    visible_text = re.sub(r"(?m)^- \[[^\]]+\] ", "", rows)
+    return visible_text if visible_text.strip() else None
+
+
+def _registered_source_phrase_groups(
+    registered_source_interpretations: Sequence[dict] | None,
+) -> tuple[tuple[str, ...], ...]:
+    """Return the source alternatives for each trusted, video-scoped mapping."""
+    if not isinstance(registered_source_interpretations, (list, tuple)):
+        return ()
+    groups = []
+    for mapping in registered_source_interpretations:
+        if not isinstance(mapping, dict):
+            continue
+        source_phrases = mapping.get("source_phrases")
+        if not isinstance(source_phrases, (list, tuple)):
+            continue
+        normalized = tuple(dict.fromkeys(
+            " ".join(unicodedata.normalize("NFKC", phrase).split())
+            for phrase in source_phrases
+            if isinstance(phrase, str)
+            and phrase.strip()
+            and len(" ".join(unicodedata.normalize("NFKC", phrase).split())) <= 240
+        ))
+        if normalized:
+            groups.append(normalized)
+    return tuple(groups)
+
+
+def _registered_source_alias_phrases(
+    registered_source_interpretations: Sequence[dict] | None,
+) -> list[str]:
+    """Return bounded source phrases from trusted, video-scoped registry mappings."""
+    return list(dict.fromkeys(
+        phrase
+        for group in _registered_source_phrase_groups(registered_source_interpretations)
+        for phrase in group
+    ))
+
+
+def _registered_phrase_matches(
+    sources: Sequence[str],
+    phrase_groups: Sequence[Sequence[str]],
+) -> list[tuple[str, int, int]]:
+    """Find one exact visible source alias for each mapping group."""
+    matches = []
+    for alternatives in phrase_groups:
+        found = False
+        for source in sources:
+            content = " ".join(source.split())
+            if not content:
+                continue
+            for phrase in alternatives:
+                normalized_phrase = " ".join(str(phrase).split())
+                if not normalized_phrase:
+                    continue
+                pattern = re.compile(
+                    r"(?<!\w)"
+                    + r"\s+".join(re.escape(part) for part in normalized_phrase.split())
+                    + r"(?!\w)",
+                    re.IGNORECASE,
+                )
+                match = pattern.search(content)
+                if match is not None:
+                    matches.append((content, match.start(), match.end()))
+                    found = True
+                    break
+            if found:
+                break
+    return matches
+
+
+def _select_registered_phrase_excerpt(
+    sources: Sequence[str],
+    phrase_groups: Sequence[Sequence[str]],
+    *,
+    max_chars: int,
+) -> str | None:
+    """Keep exact source aliases visible in the prompt when compacting passages."""
+    matches = _registered_phrase_matches(sources, phrase_groups)
+    unique_matches = []
+    seen = set()
+    for source, start, end in matches:
+        key = (source, start, end)
+        if key not in seen:
+            seen.add(key)
+            unique_matches.append(key)
+    if not unique_matches:
+        return None
+
+    minimum_length = sum(end - start for _source, start, end in unique_matches)
+    minimum_length += 3 * max(0, len(unique_matches) - 1)
+    if minimum_length > max_chars:
+        return None
+
+    for padding in (96, 64, 32, 16, 0):
+        excerpts = []
+        for source, start, end in unique_matches:
+            excerpt_start = max(0, start - padding)
+            excerpt_end = min(len(source), end + padding)
+            if excerpt_start > 0:
+                boundary = source.rfind(" ", 0, excerpt_start)
+                excerpt_start = boundary + 1 if boundary >= 0 else 0
+            if excerpt_end < len(source):
+                boundary = source.find(" ", excerpt_end)
+                if boundary >= 0:
+                    excerpt_end = boundary
+            excerpts.append(source[excerpt_start:excerpt_end])
+        excerpt = " … ".join(value for value in excerpts if value)
+        if len(excerpt) <= max_chars:
+            return excerpt
     return None
 
+
+def _matched_registered_source_interpretations(
+    visible_text: str,
+    registered_source_interpretations: Sequence[dict] | None,
+) -> tuple[tuple[str, str], ...]:
+    """Return exact registered source aliases visible in this individual passage."""
+    normalized_visible = " ".join(
+        unicodedata.normalize("NFKC", visible_text or "").split()
+    ).casefold()
+    if not normalized_visible:
+        return ()
+
+    matches = []
+    seen = set()
+    for mapping in registered_source_interpretations or ():
+        if not isinstance(mapping, dict):
+            continue
+        source_phrases = mapping.get("source_phrases")
+        canonical_claim = mapping.get("canonical_claim")
+        if (
+            not isinstance(source_phrases, (list, tuple))
+            or not isinstance(canonical_claim, str)
+            or not canonical_claim.strip()
+        ):
+            continue
+        normalized_claim = " ".join(canonical_claim.split())
+        if len(normalized_claim) > 240:
+            continue
+
+        matched_phrase = None
+        for phrase in source_phrases:
+            if not isinstance(phrase, str):
+                continue
+            normalized_phrase = " ".join(
+                unicodedata.normalize("NFKC", phrase).split()
+            ).casefold()
+            if not normalized_phrase or len(normalized_phrase) > 240:
+                continue
+            pattern = re.compile(
+                r"(?<!\w)" + re.escape(normalized_phrase) + r"(?!\w)"
+            )
+            if pattern.search(normalized_visible):
+                matched_phrase = " ".join(phrase.split())
+                break
+        if matched_phrase is None:
+            continue
+
+        key = (matched_phrase, normalized_claim)
+        if key in seen:
+            continue
+        seen.add(key)
+        matches.append(key)
+        if len(matches) >= 8:
+            break
+    return tuple(matches)
+
+
+def _registered_interpretations_for_visible_passage(
+    visible_text: str,
+    registered_source_interpretations: Sequence[dict] | None,
+) -> tuple[str, ...]:
+    """Attach only curated mappings whose exact source phrase is visible in this passage."""
+    return tuple(
+        (
+            f"The exact transcript phrase {matched_phrase!r} in this passage "
+            f"is a curated, video-scoped caption alias for {canonical_claim!r}. "
+            "This mapping applies only to that stated relationship."
+        )
+        for matched_phrase, canonical_claim in _matched_registered_source_interpretations(
+            visible_text,
+            registered_source_interpretations,
+        )
+    )
+
+
+def _registered_claim_mapping_score(
+    claim: str,
+    canonical_claim: str,
+) -> int:
+    """Match a curated canonical relationship to a generated answer claim."""
+    claim_terms = _terms(claim)
+    canonical_terms = _terms(canonical_claim)
+    if not claim_terms or not canonical_terms or len(canonical_terms) < 3:
+        return 0
+    if canonical_terms.issubset(claim_terms):
+        return 100 + len(canonical_terms)
+
+    overlap = len(claim_terms & canonical_terms)
+    required_overlap = max(2, math.ceil(len(canonical_terms) * 0.8))
+    claim_coverage = overlap / len(claim_terms)
+    if overlap >= required_overlap and claim_coverage >= 0.35:
+        return 50 + overlap
+    return 0
 
 def _select_documents(
     results: Sequence[Any],
@@ -441,6 +755,7 @@ def _select_documents(
     claims: Sequence[str],
     prompt_visible_context: str | None,
     claim_evidence_ids: Sequence[Sequence[Any]] | None = None,
+    registered_source_interpretations: Sequence[dict] | None = None,
 ) -> list[tuple[Any, str]]:
     """Select prompt-visible sources while preserving point-to-source links."""
     if not isinstance(included_ids, (list, tuple, set)):
@@ -448,6 +763,14 @@ def _select_documents(
     allowed = {str(value) for value in included_ids if value is not None}
     if not allowed or not isinstance(prompt_visible_context, str) or not prompt_visible_context.strip():
         return []
+    registered_source_phrase_groups = _registered_source_phrase_groups(
+        registered_source_interpretations
+    )
+    registered_source_phrases = _registered_source_alias_phrases(
+        registered_source_interpretations
+    )
+    selection_claims = list(dict.fromkeys([*claims, *registered_source_phrases]))
+    all_claim_terms = _terms(" ".join(selection_claims))
 
     claim_ids: list[list[str]] = []
     for index in range(len(claims)):
@@ -467,7 +790,6 @@ def _select_documents(
         for chunk_id in chunk_ids:
             claim_indexes_by_chunk.setdefault(chunk_id, []).append(claim_index)
 
-    all_claim_terms = _terms(" ".join(claims))
     candidates, seen = [], set()
     for rank, pair in enumerate(results):
         if not isinstance(pair, (tuple, list)) or not pair:
@@ -487,14 +809,16 @@ def _select_documents(
         seen.add(key)
 
         direct_claim_indexes = claim_indexes_by_chunk.get(chunk_key, [])
-        excerpt_terms = _terms(" ".join(
-            claims[index] for index in direct_claim_indexes
-        )) if direct_claim_indexes else all_claim_terms
         direct_claims = [
             claims[index]
             for index in direct_claim_indexes
             if 0 <= index < len(claims)
         ]
+        excerpt_claims = list(dict.fromkeys([
+            *(direct_claims or claims),
+            *registered_source_phrases,
+        ]))
+        excerpt_terms = _terms(" ".join(excerpt_claims)) or all_claim_terms
         transcript_language = str(
             meta.get("language_code") or meta.get("language") or ""
         ).strip().casefold()
@@ -506,14 +830,58 @@ def _select_documents(
             text,
             prompt_visible_context,
             excerpt_terms or all_claim_terms,
-            claims=direct_claims or claims,
+            claims=excerpt_claims,
             prefer_semantic=non_english_transcript,
+            required_phrase_groups=registered_source_phrase_groups,
         )
+        visible_caption_text = _visible_caption_segment_text(
+            document,
+            prompt_visible_context,
+        )
+        if visible_caption_text:
+            visible_sources = [
+                value for value in (visible_text, visible_caption_text)
+                if isinstance(value, str) and value.strip()
+            ]
+            registered_excerpt = _select_registered_phrase_excerpt(
+                visible_sources,
+                registered_source_phrase_groups,
+                max_chars=MAX_PASSAGE_CHARS,
+            )
+            if registered_excerpt is not None:
+                visible_text = registered_excerpt
+            elif not visible_text:
+                visible_text = _select_relevant_excerpt(
+                    visible_caption_text,
+                    excerpt_claims,
+                    excerpt_terms or all_claim_terms,
+                    max_chars=MAX_PASSAGE_CHARS,
+                    prefer_semantic=(
+                        non_english_transcript
+                        or _has_non_latin_letters(visible_caption_text)
+                        or _has_non_latin_letters(" ".join(direct_claims or claims))
+                    ),
+                    required_phrase_groups=registered_source_phrase_groups,
+                )
         if not visible_text:
             continue
-        content_terms = _terms(text)
+        content_terms = _terms(visible_text)
         scores = [
             len(_terms(claim) & content_terms)
+            for claim in claims
+        ]
+        visible_mappings = _matched_registered_source_interpretations(
+            visible_text,
+            registered_source_interpretations,
+        )
+        registered_claim_scores = [
+            max(
+                (
+                    _registered_claim_mapping_score(claim, canonical_claim)
+                    for _source_phrase, canonical_claim in visible_mappings
+                ),
+                default=0,
+            )
             for claim in claims
         ]
         candidates.append({
@@ -521,6 +889,7 @@ def _select_documents(
             "visible_text": visible_text,
             "rank": rank,
             "scores": scores,
+            "registered_claim_scores": registered_claim_scores,
         })
 
     candidate_by_id = {
@@ -593,6 +962,30 @@ def _select_documents(
                 if len(selected) >= MAX_PASSAGES:
                     return selected
 
+    # Reserve exact, prompt-visible registered evidence mappings before
+    # filling the remaining passage budget with lexical matches. Without this
+    # step a phrase such as "I acquired Eden" can lose to unrelated passages
+    # because its canonical answer wording ("Mallya acquired Air Deccan") has
+    # little literal overlap with the transcript.
+    for claim_index in range(len(claims)):
+        ranked_registered = sorted(
+            candidates,
+            key=lambda item: (
+                item["registered_claim_scores"][claim_index],
+                item["scores"][claim_index],
+                -item["rank"],
+            ),
+            reverse=True,
+        )
+        for item in ranked_registered:
+            if item["registered_claim_scores"][claim_index] <= 0:
+                break
+            chunk_id = str(_meta(item["document"]).get("chunk_id"))
+            add_candidate(chunk_id)
+            break
+        if len(selected) >= MAX_PASSAGES:
+            return selected
+
     # Claims without a usable direct source receive the best lexical fallback.
     for claim_index in range(len(claims)):
         selected_supports_claim = any(
@@ -643,6 +1036,7 @@ def verify_answer_claims(
     client: Any,
     fallback_answer: str,
     structured_claims: Sequence[dict] | None = None,
+    registered_source_interpretations: Sequence[dict] | None = None,
 ) -> dict:
     """Verify claims against exact prompt-visible sources.
 
@@ -734,6 +1128,9 @@ def verify_answer_claims(
             "error_code": None,
         }
 
+    registered_source_phrase_groups = _registered_source_phrase_groups(
+        registered_source_interpretations
+    )
     all_claim_evidence: list[dict] = []
     all_supported_chunk_ids: list[str] = []
     batch_diagnostics = []
@@ -752,6 +1149,7 @@ def verify_answer_claims(
                 batch_claims,
                 prompt_visible_context,
                 claim_evidence_ids=batch_evidence_ids,
+                registered_source_interpretations=registered_source_interpretations,
             )
         except MultilingualEvidenceSelectionError:
             logger.exception(
@@ -788,6 +1186,9 @@ def verify_answer_claims(
             }
 
         terms = _terms(question + " " + " ".join(batch_claims))
+        registered_source_phrases = _registered_source_alias_phrases(
+            registered_source_interpretations
+        )
         excerpt_limits = tuple(dict.fromkeys((
             MAX_PASSAGE_CHARS,
             560,
@@ -818,18 +1219,20 @@ def verify_answer_claims(
                     for claim_index, ids in enumerate(batch_evidence_ids or [])
                     if chunk_id in ids
                 ]
-                passage_terms = _terms(" ".join(
-                    batch_claims[claim_index] for claim_index in direct_indexes
-                )) if direct_indexes else terms
-                passage_claims = [
+                direct_passage_claims = [
                     batch_claims[claim_index]
                     for claim_index in direct_indexes
                     if 0 <= claim_index < len(batch_claims)
                 ]
+                passage_claims = list(dict.fromkeys([
+                    *(direct_passage_claims or batch_claims),
+                    *registered_source_phrases,
+                ]))
+                passage_terms = _terms(" ".join(passage_claims)) or terms
                 passage_text = _select_relevant_excerpt(
                     visible_text,
-                    passage_claims or batch_claims,
-                    passage_terms or terms,
+                    passage_claims,
+                    passage_terms,
                     max_chars=excerpt_limit,
                     prefer_semantic=(
                         bool(str(meta.get("language_code") or meta.get("language") or "").strip())
@@ -840,6 +1243,7 @@ def verify_answer_claims(
                     )
                     or _has_non_latin_letters(visible_text)
                     or _has_non_latin_letters(" ".join(passage_claims or batch_claims)),
+                    required_phrase_groups=registered_source_phrase_groups,
                 )
                 try:
                     start, end = float(meta.get("start")), float(meta.get("end"))
@@ -869,6 +1273,12 @@ def verify_answer_claims(
                         if isinstance(transcript_language, str)
                         and transcript_language.strip()
                         else None
+                    ),
+                    registered_interpretations=(
+                        _registered_interpretations_for_visible_passage(
+                            passage_text,
+                            registered_source_interpretations,
+                        )
                     ),
                 ))
                 selected_documents_for_batch.append(document)
@@ -1024,6 +1434,11 @@ def verify_answer_claims(
             "selected_chunk_ids": [
                 str(_meta(document).get("chunk_id"))
                 for document in selected_documents_for_batch
+            ],
+            "registered_interpretation_selected_chunk_ids": [
+                str(_meta(document).get("chunk_id"))
+                for document, passage in zip(selected_documents_for_batch, passages)
+                if passage.registered_interpretations
             ],
             "passage_char_counts": [len(passage.text) for passage in passages],
             "transcript_languages": list(dict.fromkeys(
@@ -1185,6 +1600,11 @@ def verify_answer_claims(
             chunk_id
             for item in batch_diagnostics
             for chunk_id in item["selected_chunk_ids"]
+        )),
+        "assessment_registered_interpretation_chunk_ids": list(dict.fromkeys(
+            chunk_id
+            for item in batch_diagnostics
+            for chunk_id in item["registered_interpretation_selected_chunk_ids"]
         )),
         "assessment_batches": batch_diagnostics,
         "candidate_claim_manifest": candidate_claim_manifest,

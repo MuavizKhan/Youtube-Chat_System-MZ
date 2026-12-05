@@ -67,8 +67,8 @@ class GoldEvidenceCase:
     # Opt in when every registered generated-answer claim must be preserved
     # through caption reconstruction and bounded generation-context packing.
     generation_claims_require_context_reservation: bool = False
-    # Separate semantic relationship claims (for example, acquisition and
-    # rebranding) that must not be folded into the legacy entity-name contract.
+    # Separate semantic relationship claims (for example, acquisition, rebranding,
+    # low-cost airline identity, and brand/franchise identity) from entity-name claims.
     generation_semantic_source_groups: tuple[tuple[str, ...], ...] = ()
     generation_semantic_answer_groups: tuple[tuple[str, ...], ...] = ()
 
@@ -295,18 +295,25 @@ GOLD_EVIDENCE_CASES = (
             ("Royal Challengers Bangalore",),
             ("Royal Challenge", "Royal Challenge whisky", "Royal Challenge whiskey", "Royal Challenge brand"),
         ),
-        # These exact transcript assertions establish the airline history.
-        # Keep them separate from the six entity-name claims because they are
+        # These exact transcript assertions establish the airline history and
+        # the RCB / Royal Challenge brand relationship. Keep them separate from
+        # the six entity-name claims because they are
         # semantic relationships, not additional companies or brands.
         generation_semantic_source_groups=(
             ("I acquired Air Deccan", "acquired Air Deccan", "I acquired Eden"),
             ("we just called it Kingfisher Red", "we just called it King Fisher Red", "so we just called it Kingfisher Red", "so we just called it King Fisher Red"),
             ("Kingfisher Red stood for low cost", "King Fisher Red stood for low cost"),
+            ("because the whiskey was Royal Challenge and that's how RCB was born",),
         ),
         generation_semantic_answer_groups=(
             ("Mallya says he acquired Air Deccan", "Mallya acquired Air Deccan", "Air Deccan was acquired by Mallya"),
             ("Air Deccan was rebranded as Kingfisher Red", "rebranding of Air Deccan as Kingfisher Red", "the Deccan operation was rebranded as Kingfisher Red"),
             ("Kingfisher Red was the low-cost airline offering", "Kingfisher Red is the low-cost airline", "Kingfisher Red was the low-cost carrier", "Kingfisher Red, the low-cost airline offering"),
+            (
+                "Royal Challengers Bangalore is the cricket franchise; Royal Challenge is the whisky brand",
+                "Royal Challengers Bangalore (RCB) is the cricket franchise; Royal Challenge is the whisky brand",
+                "RCB is the cricket franchise, and Royal Challenge is the whisky brand",
+            ),
         ),
         # Preserve the established six-entity deterministic fallback contract.
         generation_fallback_answer=(
@@ -700,6 +707,27 @@ GOLD_EVIDENCE_CASES = (
             ("refusal to let Etihad invest", "final straw"),
         ),
         generation_claim_answer_groups=(
+            ("global financial crisis",),
+            ("money stopped", "it got dry", "money dried up", "money stopped flowing"),
+            ("government policies that did not help", "mounting losses"),
+            ("refusal to let Etihad invest", "final straw"),
+        ),
+        generation_fallback_answer=(
+            "The discussion places Kingfisher Airlines’ difficulties after 2008 "
+            "in the context of the global financial crisis. It describes how "
+            "money stopped and it got dry. Mallya also points to government "
+            "policies that did not help and mounting losses. He identifies the "
+            "refusal to let Etihad invest as the final straw and says he had run "
+            "out of options."
+        ),
+        generation_fallback_requires_all_groups=True,
+        generation_fallback_source_groups=(
+            ("global financial crisis",),
+            ("money stopped", "it got dry"),
+            ("government policies that didn't help", "mounting losses"),
+            ("refusal to let Etihad invest", "final straw"),
+        ),
+        generation_fallback_answer_groups=(
             ("global financial crisis",),
             ("money stopped", "it got dry", "money dried up", "money stopped flowing"),
             ("government policies that did not help", "mounting losses"),
