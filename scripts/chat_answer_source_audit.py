@@ -359,7 +359,12 @@ PHASE11_0_ADDITIONAL_CASES: tuple[dict[str, Any], ...] = (
     _make_audit_case(
         "Q10", "MdeQMVBuGgY",
         expected_behavior="answerable", answer_language="en",
-        answer_requirements=({"name": "failure_explanation", "pattern": r"\b(?:financial crisis|government polic|etihad|mounting losses|run out of options)\b"},),
+        answer_requirements=(
+            {"name": "global_financial_crisis", "pattern": r"\bglobal financial crisis\b"},
+            {"name": "liquidity_event", "pattern": r"\bmoney stopped\b|\bit got dry\b|\bmoney dried up\b|\bmoney stopped flowing\b"},
+            {"name": "policy_and_losses", "pattern": r"\bgovernment polic(?:y|ies)\b.{0,50}\b(?:did not|didn't) help\b|\bmounting losses\b"},
+            {"name": "etihad_final_straw", "pattern": r"\brefusal to let Etihad invest\b|\bfinal straw\b"},
+        ),
     ),
     _make_audit_case(
         "Q11", "MdeQMVBuGgY",
