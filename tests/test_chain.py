@@ -7663,6 +7663,129 @@ def test_ar07_successful_planner_recovery_uses_price_alias_after_rewrite_rejecti
     assert all(call.get("allow_overview", False) is False for call in calls)
 
 
+
+@pytest.mark.regression
+@pytest.mark.parametrize("alias_contains_price", [True, False])
+def test_ar07_accepted_semantic_rewrite_requires_price_evidence_before_generation(
+    monkeypatch, alias_contains_price
+):
+    question = "How much might one hour inside the Orfield room cost?"
+    rewritten_question = "What is the hourly cost for using the Orfield room?"
+    alias_question = "How much might one hour in the world's quietest room cost?"
+    unrelated_anchor = (
+        doc(720, 120, 180, "The room is unusual and can make visitors uncomfortable."),
+        1.243,
+    )
+    accepted_rewrite_anchor = (
+        doc(721, 150, 220, "Visitors may hear themselves breathing."),
+        1.243,
+    )
+    price_anchor = (
+        doc(722, 13, 121, "وقد تصل تكلفة الساعة الواحدة إلى 600 دولار."),
+        0.86,
+    )
+    for anchor, _distance in (
+        unrelated_anchor,
+        accepted_rewrite_anchor,
+        price_anchor,
+    ):
+        anchor.metadata["video_id"] = "fAd2nKfrDB8"
+
+    calls = []
+    semantic_gate_calls = []
+
+    def fake_retrieve(**kwargs):
+        calls.append(kwargs)
+        query = kwargs["query"]
+        if kwargs.get("return_status"):
+            assert query == question
+            return [], [], {"weak_native_query_rejected": False}
+        if kwargs.get("return_anchors"):
+            if query == question:
+                return [unrelated_anchor], [unrelated_anchor]
+            if query == alias_question:
+                candidate = price_anchor if alias_contains_price else unrelated_anchor
+                return [candidate], [candidate]
+            pytest.fail("unexpected deterministic alias query: " + query)
+        if query == rewritten_question and kwargs["k"] == chain.TOP_K:
+            return []
+        if query == rewritten_question and kwargs["k"] == chain.RECOVERY_TOP_K:
+            return [accepted_rewrite_anchor]
+        pytest.fail("unexpected planner retrieval query: " + query)
+
+    def semantic_gate(results, max_distance, **kwargs):
+        semantic_gate_calls.append((results, max_distance, kwargs))
+        return bool(results)
+
+    def expand(_vector_store, query, anchors):
+        if query == alias_question and alias_contains_price:
+            return [price_anchor]
+        if query == alias_question:
+            return [unrelated_anchor]
+        return [accepted_rewrite_anchor if query == rewritten_question else unrelated_anchor]
+
+    monkeypatch.setattr(chain, "retrieve_temporal_context", lambda **_kwargs: None)
+    monkeypatch.setattr(chain, "retrieve_question_context", fake_retrieve)
+    monkeypatch.setattr(chain, "passes_strong_semantic_gate", semantic_gate)
+    monkeypatch.setattr(
+        chain,
+        "understand_query",
+        lambda **_kwargs: SimpleNamespace(
+            intent="factual",
+            standalone_question=rewritten_question,
+            search_queries=[],
+        ),
+    )
+    monkeypatch.setattr(chain, "expand_question_context", expand)
+
+    results, trace = chain._retrieve_with_query_recovery_trace(
+        object(),
+        question,
+        object(),
+        video_id="fAd2nKfrDB8",
+    )
+
+    relaxed_attempt = next(
+        item for item in trace["attempts"] if item["stage"] == "rewritten_relaxed"
+    )
+    assert relaxed_attempt["accepted_for_generation"] is True
+    assert relaxed_attempt["best_distance"] == 1.243
+    assert trace["deterministic_fallback_attempted"] is True
+    assert trace["deterministic_fallback_trigger_reason"] == (
+        "accepted_semantic_context_missing_registered_gold_evidence"
+    )
+    assert any(
+        max_distance == chain.RECOVERY_MAX_DISTANCE
+        and kwargs.get("absolute_distance_ceiling") == chain.MAX_DISTANCE
+        for _results, max_distance, kwargs in semantic_gate_calls
+    )
+
+    if alias_contains_price:
+        assert results == [price_anchor]
+        assert trace["final_stage"] == "deterministic_alias_evidence_recovery"
+        assert trace["deterministic_fallback_accepted"] is True
+        assert trace["deterministic_fallback_query"] == alias_question
+        assert trace["deterministic_fallback_query_alias_used"] is True
+        assert trace["deterministic_fallback_evidence_gate_passed"] is True
+        assert trace["final_chunk_ids"] == [722]
+        assert trace["citation_chunk_ids"] == [722]
+    else:
+        assert results == []
+        assert trace["final_stage"] == "no_evidence_required_gold_missing"
+        assert trace["deterministic_fallback_accepted"] is False
+        assert trace["deterministic_fallback_evidence_gate_passed"] is False
+        assert trace["deterministic_fallback_rejection_reason"] == (
+            "required_generation_evidence_not_retrieved"
+        )
+        assert trace["final_chunk_ids"] == []
+        assert trace["citation_chunk_ids"] == []
+
+    alias_call = next(
+        call for call in calls if call.get("query") == alias_question
+    )
+    assert alias_call["max_distance"] == chain.RECOVERY_MAX_DISTANCE
+    assert alias_call["allow_overview"] is False
+
 @pytest.mark.unit
 def test_ar07_room_cost_fallback_quotes_verified_hourly_price_caption():
     question = "How much might one hour inside the Orfield room cost?"
