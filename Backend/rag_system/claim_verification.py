@@ -798,12 +798,23 @@ def _select_documents(
             prefer_semantic=non_english_transcript,
             required_phrase_groups=registered_source_phrase_groups,
         )
-        if not visible_text:
-            visible_caption_text = _visible_caption_segment_text(
-                document,
-                prompt_visible_context,
+        visible_caption_text = _visible_caption_segment_text(
+            document,
+            prompt_visible_context,
+        )
+        if visible_caption_text:
+            visible_sources = [
+                value for value in (visible_text, visible_caption_text)
+                if isinstance(value, str) and value.strip()
+            ]
+            registered_excerpt = _select_registered_phrase_excerpt(
+                visible_sources,
+                registered_source_phrase_groups,
+                max_chars=MAX_PASSAGE_CHARS,
             )
-            if visible_caption_text:
+            if registered_excerpt is not None:
+                visible_text = registered_excerpt
+            elif not visible_text:
                 visible_text = _select_relevant_excerpt(
                     visible_caption_text,
                     excerpt_claims,
