@@ -9810,6 +9810,232 @@ def test_q03_acquisition_probe_fails_closed_without_exact_in_range_source(
 
 
 @pytest.mark.unit
+def test_registered_semantic_probe_recovers_q03_relationship_split_across_chunks(
+    monkeypatch,
+):
+    question = (
+        "What businesses or companies does Vijay Mallya discuss in the interview?"
+    )
+    video_id = "MdeQMVBuGgY"
+    base = doc(
+        30101,
+        100.0,
+        140.0,
+        "I acquired Eden which everybody says was a big mistake. "
+        "So we just called it King Fisher Red. "
+        "King Fisher Red stood for low cost.",
+    )
+    first = doc(
+        30102,
+        600.0,
+        620.0,
+        "because the whiskey was Royal Challenge",
+    )
+    second = doc(
+        30103,
+        619.0,
+        640.0,
+        "and that's how RCB was born.",
+    )
+    for document in (base, first, second):
+        document.metadata["video_id"] = video_id
+
+    base_pair = (base, 0.2)
+    first_pair = (first, 0.25)
+    second_pair = (second, 0.3)
+    retrieval_calls = []
+    expansion_calls = []
+
+    def fake_retrieve(**kwargs):
+        retrieval_calls.append(kwargs)
+        return [first_pair, second_pair], [first_pair, second_pair]
+
+    def fake_expand(_store, query, anchors):
+        expansion_calls.append((query, anchors))
+        return list(anchors)
+
+    monkeypatch.setattr(chain, "retrieve_question_context", fake_retrieve)
+    monkeypatch.setattr(chain, "expand_question_context", fake_expand)
+
+    retrieved, citations, attempts, accepted = (
+        chain._probe_missing_registered_semantic_evidence(
+            vector_store=object(),
+            question=question,
+            video_id=video_id,
+            retrieved_results=[base_pair],
+            citation_results=[base_pair],
+        )
+    )
+
+    expected_phrase = (
+        "because the whiskey was Royal Challenge and that's how RCB was born"
+    )
+    assert accepted is True
+    assert len(attempts) == 1
+    assert attempts[0]["required_semantic_group"] == 3
+    assert attempts[0]["exact_registered_source_phrase_found"] is True
+    assert attempts[0]["accepted_for_generation"] is True
+    assert attempts[0]["matched_source_chunks"] == [30102, 30103]
+    assert retrieval_calls[0]["query"] == expected_phrase
+    assert retrieval_calls[0]["return_anchors"] is True
+    assert retrieval_calls[0]["expand_context"] is False
+    assert expansion_calls[0][0] == expected_phrase
+    assert expected_phrase not in base.page_content
+    assert {pair[0].metadata["chunk_id"] for pair in retrieved} == {
+        30101,
+        30102,
+        30103,
+    }
+    assert {pair[0].metadata["chunk_id"] for pair in citations} == {
+        30101,
+        30102,
+        30103,
+    }
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("probe_video_id", "distance", "expected_rejection"),
+    [
+        (
+            "a-different-video",
+            0.25,
+            "registered_semantic_phrase_not_retrieved",
+        ),
+        (
+            "MdeQMVBuGgY",
+            chain.MAX_DISTANCE + 0.01,
+            "exact_registered_semantic_source_not_found_within_distance",
+        ),
+    ],
+)
+def test_registered_semantic_probe_rejects_wrong_video_and_over_distance_sources(
+    monkeypatch,
+    probe_video_id,
+    distance,
+    expected_rejection,
+):
+    question = (
+        "What businesses or companies does Vijay Mallya discuss in the interview?"
+    )
+    video_id = "MdeQMVBuGgY"
+    base = doc(
+        30201,
+        100.0,
+        140.0,
+        "I acquired Eden which everybody says was a big mistake. "
+        "So we just called it King Fisher Red. "
+        "King Fisher Red stood for low cost.",
+    )
+    probe = doc(
+        30202,
+        600.0,
+        620.0,
+        "because the whiskey was Royal Challenge and that's how RCB was born.",
+    )
+    base.metadata["video_id"] = video_id
+    probe.metadata["video_id"] = probe_video_id
+    base_pair = (base, 0.2)
+    probe_pair = (probe, distance)
+
+    monkeypatch.setattr(
+        chain,
+        "retrieve_question_context",
+        lambda **_kwargs: ([probe_pair], [probe_pair]),
+    )
+    monkeypatch.setattr(
+        chain,
+        "expand_question_context",
+        lambda *_args, **_kwargs: pytest.fail(
+            "Unverified semantic evidence must not be expanded."
+        ),
+    )
+
+    retrieved, citations, attempts, accepted = (
+        chain._probe_missing_registered_semantic_evidence(
+            vector_store=object(),
+            question=question,
+            video_id=video_id,
+            retrieved_results=[base_pair],
+            citation_results=[base_pair],
+        )
+    )
+
+    assert accepted is False
+    assert len(attempts) == 1
+    assert attempts[0]["accepted_for_generation"] is False
+    assert attempts[0]["rejection_reason"] == expected_rejection
+    assert retrieved == [base_pair]
+    assert citations == [base_pair]
+    if probe_video_id != video_id:
+        assert attempts[0]["rejected_wrong_video_chunks"] == [30202]
+    else:
+        assert attempts[0]["rejected_over_distance_chunks"] == [30202]
+
+
+@pytest.mark.unit
+def test_registered_semantic_probe_does_not_join_distant_source_regions(
+    monkeypatch,
+):
+    question = (
+        "What businesses or companies does Vijay Mallya discuss in the interview?"
+    )
+    video_id = "MdeQMVBuGgY"
+    base = doc(
+        30301,
+        100.0,
+        140.0,
+        "I acquired Eden which everybody says was a big mistake. "
+        "So we just called it King Fisher Red. "
+        "King Fisher Red stood for low cost.",
+    )
+    first = doc(
+        30302,
+        600.0,
+        605.0,
+        "because the whiskey was Royal Challenge",
+    )
+    second = doc(
+        30303,
+        1200.0,
+        1205.0,
+        "and that's how RCB was born.",
+    )
+    for document in (base, first, second):
+        document.metadata["video_id"] = video_id
+    base_pair = (base, 0.2)
+    probe_pairs = [(first, 0.25), (second, 0.3)]
+
+    monkeypatch.setattr(
+        chain,
+        "retrieve_question_context",
+        lambda **_kwargs: (probe_pairs, probe_pairs),
+    )
+    monkeypatch.setattr(
+        chain,
+        "expand_question_context",
+        lambda *_args, **_kwargs: pytest.fail(
+            "Non-contiguous source fragments must not be treated as one claim."
+        ),
+    )
+
+    retrieved, citations, attempts, accepted = (
+        chain._probe_missing_registered_semantic_evidence(
+            vector_store=object(),
+            question=question,
+            video_id=video_id,
+            retrieved_results=[base_pair],
+            citation_results=[base_pair],
+        )
+    )
+
+    assert accepted is False
+    assert attempts[0]["rejection_reason"] == "registered_semantic_phrase_not_retrieved"
+    assert retrieved == [base_pair]
+    assert citations == [base_pair]
+
+
+@pytest.mark.unit
 def test_q03_gold_contract_keeps_six_entities_and_four_semantic_relations_separate():
     from Backend.rag_system.gold_evidence import get_gold_evidence_case
     case = get_gold_evidence_case("Q03")

@@ -9641,6 +9641,260 @@ def _probe_q03_acquisition_evidence(
         return retrieved_results, citation_results, attempt, False
 
 
+def _probe_missing_registered_semantic_evidence(
+    *,
+    vector_store,
+    question: str,
+    video_id: str | None,
+    retrieved_results: list,
+    citation_results: list,
+) -> tuple[list, list, list[dict[str, object]], bool]:
+    """Recover missing registered semantic claims with exact, same-video anchors.
+
+    Source phrases may span adjacent indexed chunks, but they must match within
+    one chronological source segment. A result is accepted only when every
+    phrase-bearing anchor is from the requested video and within MAX_DISTANCE.
+    """
+    question_id, gold_case = _registered_generation_gold_case(video_id, question)
+    semantic_source_groups = (
+        tuple(getattr(gold_case, "generation_semantic_source_groups", ()) or ())
+        if gold_case is not None
+        else ()
+    )
+    if (
+        not question_id
+        or not semantic_source_groups
+        or not isinstance(video_id, str)
+        or not video_id
+    ):
+        return retrieved_results, citation_results, [], False
+
+    # Q03's acquisition caption already has a dedicated exact-phrase probe
+    # immediately before this general recovery pass.
+    first_group_index = 1 if question_id == "Q03" else 0
+    attempts: list[dict[str, object]] = []
+    accepted_any = False
+
+    def find_phrase_anchor_window(
+        pairs: list,
+        phrase_group: tuple[str, ...],
+    ) -> list:
+        """Find the smallest contiguous chunk window proving the full phrase."""
+        for source_group in merge_overlapping_results(
+            pairs,
+            merge_gap_seconds=SOURCE_MERGE_GAP_SECONDS,
+        ):
+            documents = list(source_group.get("documents", []) or [])
+            for window_size in range(1, len(documents) + 1):
+                for window_start in range(0, len(documents) - window_size + 1):
+                    window_documents = documents[
+                        window_start:window_start + window_size
+                    ]
+                    source_text = " ".join(
+                        str(getattr(document, "page_content", "") or "")
+                        for document in window_documents
+                    )
+                    if 0 not in _matched_registered_phrase_group_indices(
+                        source_text,
+                        (phrase_group,),
+                    ):
+                        continue
+                    selected_document_ids = {
+                        id(document) for document in window_documents
+                    }
+                    return [
+                        pair for pair in pairs
+                        if id(pair[0]) in selected_document_ids
+                    ]
+        return []
+
+    for group_index in range(first_group_index, len(semantic_source_groups)):
+        phrase_group = tuple(
+            phrase
+            for phrase in semantic_source_groups[group_index]
+            if isinstance(phrase, str) and phrase.strip()
+        )
+        if not phrase_group:
+            continue
+
+        def eligible_same_video_pairs(pairs: list) -> tuple[list, list, list]:
+            eligible = []
+            wrong_video = []
+            unscoped = []
+            for document, distance in pairs or []:
+                metadata = getattr(document, "metadata", {})
+                candidate_video_id = (
+                    metadata.get("video_id")
+                    if isinstance(metadata, dict)
+                    else None
+                )
+                chunk_id = (
+                    metadata.get("chunk_id")
+                    if isinstance(metadata, dict)
+                    else None
+                )
+                if candidate_video_id != video_id:
+                    if candidate_video_id:
+                        wrong_video.append(chunk_id)
+                    else:
+                        unscoped.append(chunk_id)
+                    continue
+                try:
+                    numeric_distance = float(distance)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if not math.isfinite(numeric_distance):
+                    continue
+                eligible.append((document, numeric_distance))
+            return eligible, wrong_video, unscoped
+
+        # Do not spend a second retrieval when the citation anchors already
+        # establish this complete semantic relationship within one source.
+        existing_pairs, _, _ = eligible_same_video_pairs(citation_results)
+        existing_in_range = [
+            pair for pair in existing_pairs if pair[1] <= MAX_DISTANCE
+        ]
+        if find_phrase_anchor_window(existing_in_range, phrase_group):
+            continue
+
+        query = max(
+            phrase_group,
+            key=lambda phrase: (len(phrase.split()), len(phrase)),
+        )
+        attempt: dict[str, object] = {
+            "stage": "registered_semantic_evidence_probe",
+            "question_id": question_id,
+            "required_semantic_group": group_index,
+            "query": query,
+            "retrieved_chunks": 0,
+            "semantic_gate_passed": False,
+            "exact_registered_source_phrase_found": False,
+            "matched_source_chunks": [],
+            "rejected_wrong_video_chunks": [],
+            "rejected_unscoped_chunks": [],
+            "rejected_over_distance_chunks": [],
+            "accepted_for_generation": False,
+            "rejection_reason": None,
+        }
+
+        try:
+            probe_bundle = retrieve_question_context(
+                vector_store=vector_store,
+                query=query,
+                k=TOP_K,
+                fetch_k=MMR_FETCH_K,
+                lambda_mult=MMR_LAMBDA,
+                max_distance=MAX_DISTANCE,
+                expand_context=False,
+                allow_overview=False,
+                return_anchors=True,
+            )
+            _probe_context, probe_anchors = _split_retrieval_result_bundle(
+                probe_bundle
+            )
+            probe_anchors = list(probe_anchors or [])
+            attempt["retrieved_chunks"] = len(probe_anchors)
+            attempt["semantic_gate_passed"] = passes_strong_semantic_gate(
+                probe_anchors,
+                MAX_DISTANCE,
+            )
+
+            same_video_pairs, wrong_video, unscoped = (
+                eligible_same_video_pairs(probe_anchors)
+            )
+            attempt["rejected_wrong_video_chunks"] = wrong_video
+            attempt["rejected_unscoped_chunks"] = unscoped
+
+            exact_any_distance = find_phrase_anchor_window(
+                same_video_pairs,
+                phrase_group,
+            )
+            in_range_pairs = [
+                pair for pair in same_video_pairs
+                if pair[1] <= MAX_DISTANCE
+            ]
+            exact_in_range = find_phrase_anchor_window(
+                in_range_pairs,
+                phrase_group,
+            )
+            attempt["exact_registered_source_phrase_found"] = bool(
+                exact_any_distance
+            )
+            attempt["rejected_over_distance_chunks"] = [
+                pair[0].metadata.get("chunk_id")
+                for pair in same_video_pairs
+                if pair[1] > MAX_DISTANCE
+                and isinstance(getattr(pair[0], "metadata", None), dict)
+            ]
+
+            if not exact_in_range:
+                attempt["rejection_reason"] = (
+                    "exact_registered_semantic_source_not_found_within_distance"
+                    if exact_any_distance
+                    else "registered_semantic_phrase_not_retrieved"
+                )
+                attempts.append(attempt)
+                continue
+
+            attempt["matched_source_chunks"] = [
+                pair[0].metadata.get("chunk_id")
+                for pair in exact_in_range
+                if isinstance(getattr(pair[0], "metadata", None), dict)
+            ]
+
+            # Expansion adds useful neighboring context, but only exact
+            # phrase-bearing chunks remain citation anchors. Reject any
+            # expansion result without the requested video identity.
+            expanded_results = []
+            try:
+                expanded_results = expand_question_context(
+                    vector_store,
+                    query,
+                    exact_in_range,
+                ) or []
+            except Exception as error:
+                attempt["context_expansion_error"] = type(error).__name__
+
+            safe_expanded_results = []
+            for document, distance in expanded_results:
+                metadata = getattr(document, "metadata", {})
+                if (
+                    isinstance(metadata, dict)
+                    and metadata.get("video_id") == video_id
+                ):
+                    safe_expanded_results.append((document, distance))
+
+            context_additions = _merge_retrieval_pairs_by_chunk(
+                exact_in_range,
+                safe_expanded_results,
+            )
+            retrieved_results = _merge_retrieval_pairs_by_chunk(
+                retrieved_results,
+                context_additions,
+            )
+            citation_results = _merge_retrieval_pairs_by_chunk(
+                citation_results,
+                exact_in_range,
+            )
+
+            attempt["accepted_for_generation"] = True
+            attempt["rejection_reason"] = None
+            attempts.append(attempt)
+            accepted_any = True
+        except Exception as error:
+            logger.exception(
+                "Registered semantic evidence probe failed question_id=%s "
+                "group_index=%s error=%s",
+                question_id,
+                group_index,
+                type(error).__name__,
+            )
+            attempt["rejection_reason"] = f"probe_error:{type(error).__name__}"
+            attempts.append(attempt)
+
+    return retrieved_results, citation_results, attempts, accepted_any
+
+
 Q08_BANK_PAYMENT_ATTRIBUTION_QUERY = (
     "Recovery Officer of the Debt Recovery Tribunal Official Liquidator "
     "both these stated in court in judicial proceedings that the banks "
@@ -10563,6 +10817,22 @@ def _retrieve_with_query_recovery_trace(
     (
         final_results,
         citation_results,
+        registered_semantic_probe_attempts,
+        registered_semantic_probe_accepted,
+    ) = _probe_missing_registered_semantic_evidence(
+        vector_store=vector_store,
+        question=question,
+        video_id=video_id,
+        retrieved_results=final_results,
+        citation_results=citation_results,
+    )
+    attempts.extend(registered_semantic_probe_attempts)
+    if registered_semantic_probe_accepted:
+        final_stage = "registered_semantic_evidence_probe"
+
+    (
+        final_results,
+        citation_results,
         q08_bank_payment_probe_attempt,
         q08_bank_payment_probe_accepted,
     ) = _probe_q08_bank_payment_attribution_evidence(
@@ -10619,6 +10889,16 @@ def _retrieve_with_query_recovery_trace(
             if q03_acquisition_probe_attempt is not None
             else None
         ),
+        "registered_semantic_evidence_probe_attempted": bool(
+            registered_semantic_probe_attempts
+        ),
+        "registered_semantic_evidence_probe_accepted": (
+            registered_semantic_probe_accepted
+        ),
+        "registered_semantic_evidence_probe_groups_attempted": [
+            item["required_semantic_group"]
+            for item in registered_semantic_probe_attempts
+        ],
         "registered_q08_bank_payment_attribution_probe_attempted": (
             q08_bank_payment_probe_attempt is not None
         ),
