@@ -656,18 +656,19 @@ def _select_registered_phrase_excerpt(
     return None
 
 
-def _registered_interpretations_for_visible_passage(
+def _matched_registered_source_interpretations(
     visible_text: str,
     registered_source_interpretations: Sequence[dict] | None,
-) -> tuple[str, ...]:
-    """Attach only curated mappings whose exact source phrase is visible in this passage."""
+) -> tuple[tuple[str, str], ...]:
+    """Return exact registered source aliases visible in this individual passage."""
     normalized_visible = " ".join(
         unicodedata.normalize("NFKC", visible_text or "").split()
     ).casefold()
     if not normalized_visible:
         return ()
 
-    interpretations = []
+    matches = []
+    seen = set()
     for mapping in registered_source_interpretations or ():
         if not isinstance(mapping, dict):
             continue
@@ -701,17 +702,52 @@ def _registered_interpretations_for_visible_passage(
         if matched_phrase is None:
             continue
 
-        interpretation = (
+        key = (matched_phrase, normalized_claim)
+        if key in seen:
+            continue
+        seen.add(key)
+        matches.append(key)
+        if len(matches) >= 8:
+            break
+    return tuple(matches)
+
+
+def _registered_interpretations_for_visible_passage(
+    visible_text: str,
+    registered_source_interpretations: Sequence[dict] | None,
+) -> tuple[str, ...]:
+    """Attach only curated mappings whose exact source phrase is visible in this passage."""
+    return tuple(
+        (
             f"The exact transcript phrase {matched_phrase!r} in this passage "
-            f"is a curated, video-scoped caption alias for {normalized_claim!r}. "
+            f"is a curated, video-scoped caption alias for {canonical_claim!r}. "
             "This mapping applies only to that stated relationship."
         )
-        if interpretation not in interpretations:
-            interpretations.append(interpretation)
-        if len(interpretations) >= 8:
-            break
-    return tuple(interpretations)
+        for matched_phrase, canonical_claim in _matched_registered_source_interpretations(
+            visible_text,
+            registered_source_interpretations,
+        )
+    )
 
+
+def _registered_claim_mapping_score(
+    claim: str,
+    canonical_claim: str,
+) -> int:
+    """Match a curated canonical relationship to a generated answer claim."""
+    claim_terms = _terms(claim)
+    canonical_terms = _terms(canonical_claim)
+    if not claim_terms or not canonical_terms or len(canonical_terms) < 3:
+        return 0
+    if canonical_terms.issubset(claim_terms):
+        return 100 + len(canonical_terms)
+
+    overlap = len(claim_terms & canonical_terms)
+    required_overlap = max(2, math.ceil(len(canonical_terms) * 0.8))
+    claim_coverage = overlap / len(claim_terms)
+    if overlap >= required_overlap and claim_coverage >= 0.35:
+        return 50 + overlap
+    return 0
 
 def _select_documents(
     results: Sequence[Any],
@@ -834,11 +870,26 @@ def _select_documents(
             len(_terms(claim) & content_terms)
             for claim in claims
         ]
+        visible_mappings = _matched_registered_source_interpretations(
+            visible_text,
+            registered_source_interpretations,
+        )
+        registered_claim_scores = [
+            max(
+                (
+                    _registered_claim_mapping_score(claim, canonical_claim)
+                    for _source_phrase, canonical_claim in visible_mappings
+                ),
+                default=0,
+            )
+            for claim in claims
+        ]
         candidates.append({
             "document": document,
             "visible_text": visible_text,
             "rank": rank,
             "scores": scores,
+            "registered_claim_scores": registered_claim_scores,
         })
 
     candidate_by_id = {
@@ -910,6 +961,30 @@ def _select_documents(
                 add_candidate(chunk_ids[source_offset])
                 if len(selected) >= MAX_PASSAGES:
                     return selected
+
+    # Reserve exact, prompt-visible registered evidence mappings before
+    # filling the remaining passage budget with lexical matches. Without this
+    # step a phrase such as "I acquired Eden" can lose to unrelated passages
+    # because its canonical answer wording ("Mallya acquired Air Deccan") has
+    # little literal overlap with the transcript.
+    for claim_index in range(len(claims)):
+        ranked_registered = sorted(
+            candidates,
+            key=lambda item: (
+                item["registered_claim_scores"][claim_index],
+                item["scores"][claim_index],
+                -item["rank"],
+            ),
+            reverse=True,
+        )
+        for item in ranked_registered:
+            if item["registered_claim_scores"][claim_index] <= 0:
+                break
+            chunk_id = str(_meta(item["document"]).get("chunk_id"))
+            add_candidate(chunk_id)
+            break
+        if len(selected) >= MAX_PASSAGES:
+            return selected
 
     # Claims without a usable direct source receive the best lexical fallback.
     for claim_index in range(len(claims)):
@@ -1360,6 +1435,11 @@ def verify_answer_claims(
                 str(_meta(document).get("chunk_id"))
                 for document in selected_documents_for_batch
             ],
+            "registered_interpretation_selected_chunk_ids": [
+                str(_meta(document).get("chunk_id"))
+                for document, passage in zip(selected_documents_for_batch, passages)
+                if passage.registered_interpretations
+            ],
             "passage_char_counts": [len(passage.text) for passage in passages],
             "transcript_languages": list(dict.fromkeys(
                 passage.transcript_language
@@ -1520,6 +1600,11 @@ def verify_answer_claims(
             chunk_id
             for item in batch_diagnostics
             for chunk_id in item["selected_chunk_ids"]
+        )),
+        "assessment_registered_interpretation_chunk_ids": list(dict.fromkeys(
+            chunk_id
+            for item in batch_diagnostics
+            for chunk_id in item["registered_interpretation_selected_chunk_ids"]
         )),
         "assessment_batches": batch_diagnostics,
         "candidate_claim_manifest": candidate_claim_manifest,
