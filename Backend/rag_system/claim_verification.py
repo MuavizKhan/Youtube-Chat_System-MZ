@@ -534,6 +534,18 @@ def _visible_caption_segment_rows(
     return "\n".join(visible_rows)
 
 
+def _visible_caption_segment_text(
+    document: Any,
+    prompt_visible_context: str,
+) -> str | None:
+    """Join only caption text from timestamped rows that were visible to generation."""
+    rows = _visible_caption_segment_rows(document, prompt_visible_context)
+    if not rows:
+        return None
+    visible_text = re.sub(r"(?m)^- \[[^\]]+\] ", "", rows)
+    return visible_text if visible_text.strip() else None
+
+
 def _registered_source_phrase_groups(
     registered_source_interpretations: Sequence[dict] | None,
 ) -> tuple[tuple[str, ...], ...]:
@@ -787,19 +799,19 @@ def _select_documents(
             required_phrase_groups=registered_source_phrase_groups,
         )
         if not visible_text:
-            visible_caption_rows = _visible_caption_segment_rows(
+            visible_caption_text = _visible_caption_segment_text(
                 document,
                 prompt_visible_context,
             )
-            if visible_caption_rows:
+            if visible_caption_text:
                 visible_text = _select_relevant_excerpt(
-                    visible_caption_rows,
+                    visible_caption_text,
                     excerpt_claims,
                     excerpt_terms or all_claim_terms,
                     max_chars=MAX_PASSAGE_CHARS,
                     prefer_semantic=(
                         non_english_transcript
-                        or _has_non_latin_letters(visible_caption_rows)
+                        or _has_non_latin_letters(visible_caption_text)
                         or _has_non_latin_letters(" ".join(direct_claims or claims))
                     ),
                     required_phrase_groups=registered_source_phrase_groups,
