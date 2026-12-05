@@ -397,6 +397,123 @@ def test_registered_interpretations_are_serialized_separately_from_transcript_te
     assert "exact source phrase" in evidence_assessment.SYSTEM_PROMPT
 
 
+def test_q03_full_answer_verifier_receives_all_six_entity_and_four_relationship_mappings(monkeypatch):
+    documents = [
+        make_document(
+            101,
+            "United Breweries Limited and United Spirits are discussed as businesses.",
+        ),
+        make_document(
+            102,
+            "I acquired Eden, which everybody says was a big mistake. "
+            "Air Deccan was an existing airline.",
+            start=40.0,
+        ),
+        make_document(
+            103,
+            "So we just called it King Fisher Red. "
+            "King Fisher Red stood for low cost. "
+            "The airline was called Kingfisher Red.",
+            start=70.0,
+        ),
+        make_document(
+            104,
+            "Royal Challenges Bangalore is the cricket franchise. "
+            "Royal Challenge is the whisky brand, because the whiskey was "
+            "Royal Challenge and that's how RCB was born.",
+            start=100.0,
+        ),
+    ]
+    answer = (
+        "The businesses, brands, and teams discussed include United Breweries, "
+        "United Spirits, Air Deccan, Kingfisher Red, Royal Challengers Bangalore "
+        "(RCB), and Royal Challenge. "
+        "Mallya says he acquired Air Deccan. "
+        "Air Deccan was rebranded as Kingfisher Red, the low-cost airline offering. "
+        "Royal Challengers Bangalore is the cricket franchise; Royal Challenge "
+        "is the whisky brand."
+    )
+    mappings = chain._registered_source_interpretations_for_question(
+        Q03_VIDEO_ID,
+        Q03_QUESTION,
+    )
+    observed = {}
+
+    def fake_assessment(analysis, passages, client, **kwargs):
+        observed["passages"] = passages
+        assert len(analysis.aspects) == 4
+        assert len(passages) == len(documents)
+        notes = [
+            interpretation
+            for passage in passages
+            for interpretation in passage.registered_interpretations
+        ]
+        expected_claims = (
+            "United Breweries",
+            "United Spirits",
+            "Air Deccan",
+            "Kingfisher Red",
+            "Royal Challengers Bangalore",
+            "Royal Challenge",
+            "Mallya says he acquired Air Deccan",
+            "Air Deccan was rebranded as Kingfisher Red",
+            "Kingfisher Red was the low-cost airline offering",
+            "Royal Challengers Bangalore is the cricket franchise; "
+            "Royal Challenge is the whisky brand",
+        )
+        for expected in expected_claims:
+            assert any(expected in note for note in notes), expected
+
+        references = tuple(
+            passage.references[0]
+            for passage in passages
+        )
+        return SimpleNamespace(
+            diagnostics=completed_diagnostics(passages, analysis),
+            assessments=[
+                SimpleNamespace(
+                    aspect_id=aspect.aspect_id,
+                    status=EvidenceSupportStatus.SUPPORTED,
+                    supporting_evidence=references,
+                )
+                for aspect in analysis.aspects
+            ],
+            notes=(),
+        )
+
+    monkeypatch.setattr(
+        claim_verification,
+        "assess_evidence_support",
+        fake_assessment,
+    )
+    result = claim_verification.verify_answer_claims(
+        answer=answer,
+        question=Q03_QUESTION,
+        video_id=Q03_VIDEO_ID,
+        retrieved_results=[
+            (document, 0.1 + index * 0.01)
+            for index, document in enumerate(documents)
+        ],
+        included_chunk_ids=[str(document.metadata["chunk_id"]) for document in documents],
+        prompt_visible_context="\\n".join(
+            document.page_content for document in documents
+        ),
+        client=object(),
+        fallback_answer=FALLBACK_ANSWER,
+        registered_source_interpretations=mappings,
+    )
+
+    assert result["status"] == "completed"
+    assert result["claim_count"] == 4
+    assert result["supported_claim_count"] == 4
+    assert result["partial_claim_count"] == 0
+    assert result["removed_claim_count"] == 0
+    assert set(result["supported_chunk_ids"]) == {
+        str(document.metadata["chunk_id"]) for document in documents
+    }
+    assert len(observed["passages"]) == 4
+
+
 def test_ordinary_answer_is_withheld_when_evidence_verification_does_not_complete():
     with pytest.raises(chain.ProviderRateLimitError) as rate_limited:
         chain._require_completed_answer_verification({
