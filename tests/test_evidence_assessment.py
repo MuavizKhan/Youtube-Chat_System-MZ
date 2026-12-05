@@ -973,3 +973,54 @@ def test_assessment_input_limit_cannot_exceed_twelve_thousand_chars():
             client,
             max_input_chars=12_001,
         )
+
+
+@pytest.mark.unit
+def test_registered_source_interpretations_are_serialized_as_scoped_passage_metadata():
+    parsed = make_analysis(
+        EvidenceAspect(
+            "sound_perception",
+            "The speaker describes sound as an important compass for perception.",
+        ),
+        language="en",
+        video_id="video-A",
+    )
+    interpretation = (
+        "The exact transcript phrase 'الصوت هو بوصلة مهمة' in this passage "
+        "is a curated, video-scoped caption alias for 'Sound is an important "
+        "compass for our perception of the world'. This mapping applies only "
+        "to that stated relationship."
+    )
+    source = EvidencePassage(
+        passage_id="arabic-sound",
+        text="الصوت هو بوصلة مهمة جداً لإدراكنا للعالم.",
+        references=(
+            EvidenceReference(
+                video_id="video-A",
+                chunk_id="ar-1",
+                start_seconds=190.0,
+                end_seconds=205.0,
+            ),
+        ),
+        transcript_language="ar",
+        registered_interpretations=(interpretation,),
+    )
+    client, completions = fake_client(output(output_item(
+        "sound_perception",
+        "missing",
+        0.0,
+        summary="No supported conclusion was returned in this fixture.",
+    )))
+
+    assess_evidence_support(parsed, (source,), client)
+
+    system = completions.calls[0]["messages"][0]["content"]
+    payload = json.loads(completions.calls[0]["messages"][1]["content"].split("\n", 1)[1])
+    assert (
+        "Use it only when its exact source phrase appears in the text of that same passage"
+        in system
+    )
+    assert payload["passages"][0]["registered_interpretations"] == [interpretation]
+    assert payload["passages"][0]["text"] == source.text
+
+
