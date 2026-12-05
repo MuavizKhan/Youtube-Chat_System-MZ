@@ -2589,11 +2589,12 @@ def test_q05_normalizer_neutralizes_pronoun_led_operational_attribution():
         "while running Kingfisher Airlines?"
     )
     answer = (
-        "Vijay Mallya says he put in 3,000 crore of UB Group money. "
-        "The 2008 global financial crisis affected the aviation sector and "
-        "money stopped flowing. He also notes that the airline could not pay "
-        "oil bills, airport fees and landing charges, and that the working "
-        "capital cycle got disrupted, creating a cash-flow problem."
+        "1. Vijay Mallya says he put in 3,000 crore of UB Group money. "
+        "2. The 2008 global financial crisis affected the aviation sector and "
+        "money stopped flowing. "
+        "3. He also notes that the airline could not pay oil bills, airport fees "
+        "and landing charges, and that the working capital cycle got disrupted, "
+        "creating a cash-flow problem."
     )
     case = next(case for case in PHASE11_0_AUDIT_CASES if case["id"] == "Q05")
 
