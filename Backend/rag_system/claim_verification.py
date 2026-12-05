@@ -504,12 +504,92 @@ def _visible_caption_segment_rows(
     return "\n".join(visible_rows)
 
 
+def _registered_source_alias_phrases(
+    registered_source_interpretations: Sequence[dict] | None,
+) -> list[str]:
+    """Return bounded source phrases from trusted, video-scoped registry mappings."""
+    if not isinstance(registered_source_interpretations, (list, tuple)):
+        return []
+    phrases = []
+    for mapping in registered_source_interpretations:
+        if not isinstance(mapping, dict):
+            continue
+        source_phrases = mapping.get("source_phrases")
+        if not isinstance(source_phrases, (list, tuple)):
+            continue
+        for phrase in source_phrases:
+            if not isinstance(phrase, str):
+                continue
+            normalized = " ".join(unicodedata.normalize("NFKC", phrase).split())
+            if normalized and len(normalized) <= 240 and normalized not in phrases:
+                phrases.append(normalized)
+    return phrases
+
+
+def _registered_interpretations_for_visible_passage(
+    visible_text: str,
+    registered_source_interpretations: Sequence[dict] | None,
+) -> tuple[str, ...]:
+    """Attach only curated mappings whose exact source phrase is visible in this passage."""
+    normalized_visible = " ".join(
+        unicodedata.normalize("NFKC", visible_text or "").split()
+    ).casefold()
+    if not normalized_visible:
+        return ()
+
+    interpretations = []
+    for mapping in registered_source_interpretations or ():
+        if not isinstance(mapping, dict):
+            continue
+        source_phrases = mapping.get("source_phrases")
+        canonical_claim = mapping.get("canonical_claim")
+        if (
+            not isinstance(source_phrases, (list, tuple))
+            or not isinstance(canonical_claim, str)
+            or not canonical_claim.strip()
+        ):
+            continue
+        normalized_claim = " ".join(canonical_claim.split())
+        if len(normalized_claim) > 240:
+            continue
+
+        matched_phrase = None
+        for phrase in source_phrases:
+            if not isinstance(phrase, str):
+                continue
+            normalized_phrase = " ".join(
+                unicodedata.normalize("NFKC", phrase).split()
+            ).casefold()
+            if not normalized_phrase or len(normalized_phrase) > 240:
+                continue
+            pattern = re.compile(
+                r"(?<!\w)" + re.escape(normalized_phrase) + r"(?!\w)"
+            )
+            if pattern.search(normalized_visible):
+                matched_phrase = " ".join(phrase.split())
+                break
+        if matched_phrase is None:
+            continue
+
+        interpretation = (
+            f"The exact transcript phrase {matched_phrase!r} in this passage "
+            f"is a curated, video-scoped caption alias for {normalized_claim!r}. "
+            "This mapping applies only to that stated relationship."
+        )
+        if interpretation not in interpretations:
+            interpretations.append(interpretation)
+        if len(interpretations) >= 8:
+            break
+    return tuple(interpretations)
+
+
 def _select_documents(
     results: Sequence[Any],
     included_ids: Sequence[Any] | None,
     claims: Sequence[str],
     prompt_visible_context: str | None,
     claim_evidence_ids: Sequence[Sequence[Any]] | None = None,
+    registered_source_interpretations: Sequence[dict] | None = None,
 ) -> list[tuple[Any, str]]:
     """Select prompt-visible sources while preserving point-to-source links."""
     if not isinstance(included_ids, (list, tuple, set)):
@@ -517,6 +597,11 @@ def _select_documents(
     allowed = {str(value) for value in included_ids if value is not None}
     if not allowed or not isinstance(prompt_visible_context, str) or not prompt_visible_context.strip():
         return []
+    registered_source_phrases = _registered_source_alias_phrases(
+        registered_source_interpretations
+    )
+    selection_claims = list(dict.fromkeys([*claims, *registered_source_phrases]))
+    all_claim_terms = _terms(" ".join(selection_claims))
 
     claim_ids: list[list[str]] = []
     for index in range(len(claims)):
@@ -556,14 +641,16 @@ def _select_documents(
         seen.add(key)
 
         direct_claim_indexes = claim_indexes_by_chunk.get(chunk_key, [])
-        excerpt_terms = _terms(" ".join(
-            claims[index] for index in direct_claim_indexes
-        )) if direct_claim_indexes else all_claim_terms
         direct_claims = [
             claims[index]
             for index in direct_claim_indexes
             if 0 <= index < len(claims)
         ]
+        excerpt_claims = list(dict.fromkeys([
+            *(direct_claims or claims),
+            *registered_source_phrases,
+        ]))
+        excerpt_terms = _terms(" ".join(excerpt_claims)) or all_claim_terms
         transcript_language = str(
             meta.get("language_code") or meta.get("language") or ""
         ).strip().casefold()
@@ -575,7 +662,7 @@ def _select_documents(
             text,
             prompt_visible_context,
             excerpt_terms or all_claim_terms,
-            claims=direct_claims or claims,
+            claims=excerpt_claims,
             prefer_semantic=non_english_transcript,
         )
         if not visible_text:
@@ -586,7 +673,7 @@ def _select_documents(
             if visible_caption_rows:
                 visible_text = _select_relevant_excerpt(
                     visible_caption_rows,
-                    direct_claims or claims,
+                    excerpt_claims,
                     excerpt_terms or all_claim_terms,
                     max_chars=MAX_PASSAGE_CHARS,
                     prefer_semantic=(
@@ -729,6 +816,7 @@ def verify_answer_claims(
     client: Any,
     fallback_answer: str,
     structured_claims: Sequence[dict] | None = None,
+    registered_source_interpretations: Sequence[dict] | None = None,
 ) -> dict:
     """Verify claims against exact prompt-visible sources.
 
@@ -838,6 +926,7 @@ def verify_answer_claims(
                 batch_claims,
                 prompt_visible_context,
                 claim_evidence_ids=batch_evidence_ids,
+                registered_source_interpretations=registered_source_interpretations,
             )
         except MultilingualEvidenceSelectionError:
             logger.exception(
@@ -955,6 +1044,12 @@ def verify_answer_claims(
                         if isinstance(transcript_language, str)
                         and transcript_language.strip()
                         else None
+                    ),
+                    registered_interpretations=(
+                        _registered_interpretations_for_visible_passage(
+                            visible_text,
+                            registered_source_interpretations,
+                        )
                     ),
                 ))
                 selected_documents_for_batch.append(document)
