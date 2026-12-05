@@ -4391,6 +4391,9 @@ def _registered_gold_fallback_selection_reason(
         answer_claim_groups = tuple(
             getattr(registered_case, "generation_claim_answer_groups", ()) or ()
         )
+        semantic_source_groups = tuple(
+            getattr(registered_case, "generation_semantic_source_groups", ()) or ()
+        )
         semantic_answer_groups = tuple(
             getattr(registered_case, "generation_semantic_answer_groups", ()) or ()
         )
@@ -4416,7 +4419,8 @@ def _registered_gold_fallback_selection_reason(
         )
         contract_complete = (
             len(answer_claim_groups) == 6
-            and len(semantic_answer_groups) == 3
+            and bool(semantic_source_groups)
+            and len(semantic_answer_groups) == len(semantic_source_groups)
             and not missing_claim_indices
             and not missing_semantic_indices
             and entity_distinction_passed
