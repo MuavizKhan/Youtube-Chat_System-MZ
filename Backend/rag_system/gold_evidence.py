@@ -309,7 +309,11 @@ GOLD_EVIDENCE_CASES = (
             ("Mallya says he acquired Air Deccan", "Mallya acquired Air Deccan", "Air Deccan was acquired by Mallya"),
             ("Air Deccan was rebranded as Kingfisher Red", "rebranding of Air Deccan as Kingfisher Red", "the Deccan operation was rebranded as Kingfisher Red"),
             ("Kingfisher Red was the low-cost airline offering", "Kingfisher Red is the low-cost airline", "Kingfisher Red was the low-cost carrier", "Kingfisher Red, the low-cost airline offering"),
-            ("Royal Challengers Bangalore is the cricket franchise; Royal Challenge is the whisky brand",),
+            (
+                "Royal Challengers Bangalore is the cricket franchise; Royal Challenge is the whisky brand",
+                "Royal Challengers Bangalore (RCB) is the cricket franchise; Royal Challenge is the whisky brand",
+                "RCB is the cricket franchise, and Royal Challenge is the whisky brand",
+            ),
         ),
         # Preserve the established six-entity deterministic fallback contract.
         generation_fallback_answer=(
