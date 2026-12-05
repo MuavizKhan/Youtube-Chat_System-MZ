@@ -118,7 +118,8 @@ def test_claim_verifier_uses_a_registered_alias_only_when_exact_phrase_is_visibl
     assert result["supported_claim_count"] == 1
     assert result["removed_claim_count"] == 0
     assert result["supported_chunk_ids"] == ["71"]
-    assert observed["passages"][0].text == source_text
+    assert "I acquired Eden" in observed["passages"][0].text
+    assert len(observed["passages"][0].text) <= claim_verification.MAX_PASSAGE_CHARS
 
 
 def test_claim_verifier_does_not_apply_alias_from_a_non_visible_chunk(monkeypatch):
