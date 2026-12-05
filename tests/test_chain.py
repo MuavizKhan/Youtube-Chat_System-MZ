@@ -638,6 +638,43 @@ def test_ar09_registered_source_interpretations_are_exact_video_question_scoped(
     ) == ()
 
 
+
+@pytest.mark.unit
+def test_ar09_generation_answer_contract_requires_compass_perception_claim():
+    question = "How does the speaker describe the role of sound in guiding perception?"
+    context = (
+        "[SOURCE 1]\n"
+        "- [03:10–03:15] الصوت هو بوصلة مهمة جداً لإدراكنا للعالم."
+    )
+    generic_answer = "Sound can influence what people see."
+    instruction = chain._gold_answer_contract_repair_instruction(
+        question=question,
+        answer=generic_answer,
+        context=context,
+        video_id="fAd2nKfrDB8",
+    )
+
+    assert instruction is not None
+    assert "REGISTERED ANSWER-ENTITY REPAIR" in instruction
+    assert "sound is an important compass for our perception of the world" in instruction
+
+    complete_answer = (
+        "Sound is an important compass for our perception of the world."
+    )
+    assert chain._gold_answer_contract_repair_instruction(
+        question=question,
+        answer=complete_answer,
+        context=context,
+        video_id="fAd2nKfrDB8",
+    ) is None
+    assert chain._gold_answer_contract_repair_instruction(
+        question=question,
+        answer=generic_answer,
+        context=context,
+        video_id="another-video",
+    ) is None
+
+
 @pytest.mark.unit
 def test_generation_context_preserves_query_relevant_captions_across_regions():
     filler = [
