@@ -13,6 +13,7 @@ from .overview_summarization import (
     MAX_OVERVIEW_VERIFICATION_CLAIMS,
     OVERVIEW_SAMPLING_DISCLOSURE,
 )
+from .timestamp_utils import parse_timestamp_range
 
 MAX_CLAIMS = 8
 MAX_TOTAL_CLAIMS = 14
@@ -435,6 +436,75 @@ def _visible_excerpt(
     return None
 
 
+def _format_caption_timestamp(seconds: float) -> str:
+    total_seconds = max(0, int(float(seconds)))
+    hours = total_seconds // 3600
+    minutes = (total_seconds % 3600) // 60
+    remaining_seconds = total_seconds % 60
+    if hours > 0:
+        return (
+            f"{hours:02d}:"
+            f"{minutes:02d}:"
+            f"{remaining_seconds:02d}"
+        )
+    return f"{minutes:02d}:{remaining_seconds:02d}"
+
+
+def _visible_caption_segment_rows(
+    document: Any,
+    prompt_visible_context: str,
+) -> str | None:
+    """Return only exact timestamped caption rows reproduced in the prompt.
+
+    Some indexes retain a reconstructed transcript_segments representation
+    whose caption text differs from the flattened page_content chunk. The
+    generation formatter may render those caption rows instead of page_content.
+    This fallback maps a chunk to metadata caption rows only when the complete
+    timestamp-and-text row is present in the actual prompt context.
+    """
+    metadata = _meta(document)
+    segments = metadata.get("transcript_segments")
+    if not isinstance(segments, list) or not segments:
+        return None
+
+    visible_context = " ".join(prompt_visible_context.split())
+    visible_rows = []
+    seen_rows = set()
+
+    for segment in segments:
+        if not isinstance(segment, dict):
+            continue
+        start = segment.get("start")
+        end = segment.get("end")
+        text = segment.get("text")
+        if (
+            isinstance(start, bool)
+            or not isinstance(start, (int, float))
+            or not math.isfinite(float(start))
+            or float(start) < 0
+            or isinstance(end, bool)
+            or not isinstance(end, (int, float))
+            or not math.isfinite(float(end))
+            or float(end) < float(start)
+            or not isinstance(text, str)
+            or not text.strip()
+        ):
+            continue
+
+        row = (
+            f"- [{_format_caption_timestamp(start)}–"
+            f"{_format_caption_timestamp(end)}] {text}"
+        )
+        normalized_row = " ".join(row.split())
+        if normalized_row in visible_context and normalized_row not in seen_rows:
+            seen_rows.add(normalized_row)
+            visible_rows.append(row)
+
+    if not visible_rows:
+        return None
+    return "\n".join(visible_rows)
+
+
 def _select_documents(
     results: Sequence[Any],
     included_ids: Sequence[Any] | None,
@@ -510,8 +580,25 @@ def _select_documents(
             prefer_semantic=non_english_transcript,
         )
         if not visible_text:
+            visible_caption_rows = _visible_caption_segment_rows(
+                document,
+                prompt_visible_context,
+            )
+            if visible_caption_rows:
+                visible_text = _select_relevant_excerpt(
+                    visible_caption_rows,
+                    direct_claims or claims,
+                    excerpt_terms or all_claim_terms,
+                    max_chars=MAX_PASSAGE_CHARS,
+                    prefer_semantic=(
+                        non_english_transcript
+                        or _has_non_latin_letters(visible_caption_rows)
+                        or _has_non_latin_letters(" ".join(direct_claims or claims))
+                    ),
+                )
+        if not visible_text:
             continue
-        content_terms = _terms(text)
+        content_terms = _terms(visible_text)
         scores = [
             len(_terms(claim) & content_terms)
             for claim in claims
