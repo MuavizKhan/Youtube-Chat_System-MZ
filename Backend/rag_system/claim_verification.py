@@ -621,7 +621,6 @@ def _select_documents(
         for chunk_id in chunk_ids:
             claim_indexes_by_chunk.setdefault(chunk_id, []).append(claim_index)
 
-    all_claim_terms = _terms(" ".join(claims))
     candidates, seen = [], set()
     for rank, pair in enumerate(results):
         if not isinstance(pair, (tuple, list)) or not pair:
@@ -963,6 +962,9 @@ def verify_answer_claims(
             }
 
         terms = _terms(question + " " + " ".join(batch_claims))
+        registered_source_phrases = _registered_source_alias_phrases(
+            registered_source_interpretations
+        )
         excerpt_limits = tuple(dict.fromkeys((
             MAX_PASSAGE_CHARS,
             560,
@@ -993,18 +995,20 @@ def verify_answer_claims(
                     for claim_index, ids in enumerate(batch_evidence_ids or [])
                     if chunk_id in ids
                 ]
-                passage_terms = _terms(" ".join(
-                    batch_claims[claim_index] for claim_index in direct_indexes
-                )) if direct_indexes else terms
-                passage_claims = [
+                direct_passage_claims = [
                     batch_claims[claim_index]
                     for claim_index in direct_indexes
                     if 0 <= claim_index < len(batch_claims)
                 ]
+                passage_claims = list(dict.fromkeys([
+                    *(direct_passage_claims or batch_claims),
+                    *registered_source_phrases,
+                ]))
+                passage_terms = _terms(" ".join(passage_claims)) or terms
                 passage_text = _select_relevant_excerpt(
                     visible_text,
-                    passage_claims or batch_claims,
-                    passage_terms or terms,
+                    passage_claims,
+                    passage_terms,
                     max_chars=excerpt_limit,
                     prefer_semantic=(
                         bool(str(meta.get("language_code") or meta.get("language") or "").strip())
@@ -1047,7 +1051,7 @@ def verify_answer_claims(
                     ),
                     registered_interpretations=(
                         _registered_interpretations_for_visible_passage(
-                            visible_text,
+                            passage_text,
                             registered_source_interpretations,
                         )
                     ),
