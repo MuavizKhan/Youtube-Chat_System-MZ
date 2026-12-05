@@ -9750,11 +9750,24 @@ def _probe_missing_registered_semantic_evidence(
 
         # Do not spend a second retrieval when the citation anchors already
         # establish this complete semantic relationship within one source.
-        existing_pairs, _, _ = eligible_same_video_pairs(citation_results)
-        existing_in_range = [
-            pair for pair in existing_pairs if pair[1] <= MAX_DISTANCE
+        existing_retrieval_pairs, _, _ = eligible_same_video_pairs(
+            retrieved_results
+        )
+        existing_citation_pairs, _, _ = eligible_same_video_pairs(
+            citation_results
+        )
+        existing_retrieval_in_range = [
+            pair for pair in existing_retrieval_pairs
+            if pair[1] <= MAX_DISTANCE
         ]
-        if find_phrase_anchor_window(existing_in_range, phrase_group):
+        existing_citation_in_range = [
+            pair for pair in existing_citation_pairs
+            if pair[1] <= MAX_DISTANCE
+        ]
+        if (
+            find_phrase_anchor_window(existing_retrieval_in_range, phrase_group)
+            and find_phrase_anchor_window(existing_citation_in_range, phrase_group)
+        ):
             continue
 
         query = max(
