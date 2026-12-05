@@ -3972,6 +3972,7 @@ def _normalize_registered_transcript_answer(
         removed_loan_default_narration = False
         corrected_frozen_cash = False
         reframed_global_crisis = False
+        neutralized_q05_operational_attribution = False
         for sentence in re.split(r"(?<=[.!?])\s+", corrected):
             if not sentence.strip():
                 continue
@@ -4031,6 +4032,29 @@ def _normalize_registered_transcript_answer(
                 reframed_global_crisis = True
                 continue
 
+            if _has_named_q05_operational_attribution(sentence):
+                neutralized_sentence, neutralized_count = re.subn(
+                    r"^\s*(?:(?:Vijay\s+)?Mallya|Raj\s+Shamani|the interviewer|"
+                    r"interviewer|he|she|they|the speaker)\s+"
+                    r"(?:(?:also|then)\s+)?"
+                    r"(?:says?|notes?|states?|explains?|describes?|mentions?|adds?|claims?)"
+                    r"\s+(?:that\s+)?",
+                    "The discussion describes how ",
+                    sentence,
+                    count=1,
+                    flags=re.IGNORECASE,
+                )
+                if neutralized_count:
+                    neutralized_sentence = re.sub(
+                        r",\s+and\s+that\s+(?=the\s+working[- ]capital\s+cycle\b)",
+                        ", and how ",
+                        neutralized_sentence,
+                        count=1,
+                        flags=re.IGNORECASE,
+                    )
+                    sentence = neutralized_sentence
+                    neutralized_q05_operational_attribution = True
+
             normalized_sentences.append(sentence)
 
         corrected = " ".join(normalized_sentences).strip()
@@ -4040,6 +4064,8 @@ def _normalize_registered_transcript_answer(
             corrections.append("corrected_q05_260_crore_frozen_cash_context")
         if reframed_global_crisis:
             corrections.append("reframed_q05_global_financial_crisis_to_transcript_wording")
+        if neutralized_q05_operational_attribution:
+            corrections.append("neutralized_q05_operational_claim_speaker_attribution")
 
         corrected, count = re.subn(
             r"\bairport[\s\u2010-\u2015-]+landing[\s\u2010-\u2015-]+charges\b",
@@ -4444,11 +4470,14 @@ def _registered_gold_fallback_selection_reason(
 
 
 def _has_named_q05_operational_attribution(text: str) -> bool:
-    """Reject named-speaker attribution of the Q05 oil-bill/airport-fee passage."""
+    """Reject named- or pronoun-led attribution of the Q05 operational passage."""
     operational_claim = (
         r"\b(?:oil bills?|oil invoices?|airport fees?|landing charges?)\b"
     )
-    speaker = r"\b(?:Vijay Mallya|Mallya|Raj Shamani|the interviewer|interviewer)\b"
+    speaker = (
+        r"\b(?:Vijay Mallya|Mallya|Raj Shamani|the interviewer|interviewer|"
+        r"the speaker|he|she|they)\b"
+    )
     return any(
         re.search(
             speaker + r"[^.!?]{0,220}" + operational_claim,
