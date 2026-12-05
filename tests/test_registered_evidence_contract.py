@@ -51,7 +51,7 @@ def completed_diagnostics(passages, analysis):
     )
 
 
-def test_q03_registry_exposes_the_reviewed_asr_alias_for_air_deccan_acquisition():
+def test_q03_registry_exposes_entity_aliases_and_all_reviewed_relationships():
     mappings = chain._registered_source_interpretations_for_question(
         Q03_VIDEO_ID,
         Q03_QUESTION,
@@ -62,6 +62,101 @@ def test_q03_registry_exposes_the_reviewed_asr_alias_for_air_deccan_acquisition(
         and mapping["canonical_claim"] == "Mallya says he acquired Air Deccan"
         for mapping in mappings
     )
+    assert any(
+        "air deckin" in mapping["source_phrases"]
+        and mapping["canonical_claim"] == "Air Deccan"
+        for mapping in mappings
+    )
+    assert any(
+        "Royal Challenges Bangalore" in mapping["source_phrases"]
+        and mapping["canonical_claim"] == "Royal Challengers Bangalore"
+        for mapping in mappings
+    )
+    assert any(
+        "because the whiskey was Royal Challenge and that's how RCB was born"
+        in mapping["source_phrases"]
+        and mapping["canonical_claim"]
+        == "Royal Challengers Bangalore is the cricket franchise; Royal Challenge is the whisky brand"
+        for mapping in mappings
+    )
+
+
+def test_claim_verifier_preserves_rebranding_and_low_cost_aliases_during_compaction(monkeypatch):
+    source_text = (
+        "Unrelated interview context. " * 45
+        + "So we just called it King Fisher Red. "
+        + "Other discussion about the airline and its history. " * 55
+        + "Kingfisher red stood for low cost. "
+        + "Additional unrelated discussion. " * 45
+    )
+    document = make_document(77, source_text)
+    first_phrase = "So we just called it King Fisher Red"
+    second_phrase = "Kingfisher red stood for low cost"
+    window_size = claim_verification.MAX_PASSAGE_CHARS
+    window_step = max(24, window_size // 4)
+    first_start = (source_text.index(first_phrase) // window_step) * window_step
+    second_start = (source_text.index(second_phrase) // window_step) * window_step
+    visible_context = (
+        source_text[first_start:first_start + window_size]
+        + " … "
+        + source_text[second_start:second_start + window_size]
+    )
+    assert source_text not in visible_context
+
+    mappings = chain._registered_source_interpretations_for_question(
+        Q03_VIDEO_ID,
+        Q03_QUESTION,
+    )
+
+    def fake_assessment(analysis, passages, client, **kwargs):
+        assert len(passages) == 1
+        attached = "\n".join(passages[0].registered_interpretations)
+        assert "Air Deccan was rebranded as Kingfisher Red" in attached
+        assert "Kingfisher Red was the low-cost airline offering" in attached
+        assert first_phrase in passages[0].text
+        assert second_phrase in passages[0].text
+        assert len(passages[0].text) <= claim_verification.MAX_PASSAGE_CHARS
+        return SimpleNamespace(
+            diagnostics=completed_diagnostics(passages, analysis),
+            assessments=[
+                SimpleNamespace(
+                    aspect_id="claim_01",
+                    status=EvidenceSupportStatus.SUPPORTED,
+                    supporting_evidence=(passages[0].references[0],),
+                ),
+                SimpleNamespace(
+                    aspect_id="claim_02",
+                    status=EvidenceSupportStatus.SUPPORTED,
+                    supporting_evidence=(passages[0].references[0],),
+                ),
+            ],
+            notes=(),
+        )
+
+    monkeypatch.setattr(
+        claim_verification,
+        "assess_evidence_support",
+        fake_assessment,
+    )
+    result = claim_verification.verify_answer_claims(
+        answer=(
+            "Air Deccan was rebranded as Kingfisher Red. "
+            "Kingfisher Red was the low-cost airline offering."
+        ),
+        question=Q03_QUESTION,
+        video_id=Q03_VIDEO_ID,
+        retrieved_results=[(document, 0.1)],
+        included_chunk_ids=["77"],
+        prompt_visible_context=visible_context,
+        client=object(),
+        fallback_answer=FALLBACK_ANSWER,
+        registered_source_interpretations=mappings,
+    )
+
+    assert result["status"] == "completed"
+    assert result["supported_claim_count"] == 2
+    assert result["removed_claim_count"] == 0
+    assert result["supported_chunk_ids"] == ["77"]
 
 
 def test_claim_verifier_uses_a_registered_alias_only_when_exact_phrase_is_visible(monkeypatch):
@@ -141,7 +236,10 @@ def test_claim_verifier_does_not_apply_alias_from_a_non_visible_chunk(monkeypatc
 
     def fake_assessment(analysis, passages, client, **kwargs):
         observed["passages"] = passages
-        assert all(not item.registered_interpretations for item in passages)
+        assert all(
+            "I acquired Eden" not in "\n".join(item.registered_interpretations)
+            for item in passages
+        )
         assert all(
             reference.chunk_id != "71"
             for item in passages

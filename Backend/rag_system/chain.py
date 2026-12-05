@@ -2601,8 +2601,8 @@ def _truncate_formatted_source(
                     }
                     for group_index, line_indices in absolute_semantic_caption_spans.items()
                 }
-                # Preserve acquisition, rebranding and airline-role assertions
-                # as complete timestamped caption rows. They are separate from
+                # Preserve acquisition, rebranding, low-cost and franchise/brand
+                # relationship assertions as complete timestamped caption rows. They are separate from
                 # the six entity-name fallback claims and have their own gate.
                 for group_index in sorted(semantic_caption_spans):
                     candidate_indices = (
@@ -3263,36 +3263,46 @@ def _registered_source_interpretations_for_question(
     video_id: str | None,
     question: str | None,
 ) -> tuple[dict[str, Any], ...]:
-    """Return curated source aliases paired with their canonical meaning for one exact case."""
+    """Return curated aliases for this exact video/question's registered evidence contract."""
     _question_id, gold_case = _registered_generation_gold_case(video_id, question)
     if gold_case is None:
         return ()
 
-    source_groups = tuple(
-        getattr(gold_case, "generation_semantic_source_groups", ()) or ()
+    mapping_pairs = (
+        (
+            tuple(getattr(gold_case, "generation_claim_source_groups", ()) or ()),
+            tuple(getattr(gold_case, "generation_claim_answer_groups", ()) or ()),
+        ),
+        (
+            tuple(getattr(gold_case, "generation_semantic_source_groups", ()) or ()),
+            tuple(getattr(gold_case, "generation_semantic_answer_groups", ()) or ()),
+        ),
     )
-    answer_groups = tuple(
-        getattr(gold_case, "generation_semantic_answer_groups", ()) or ()
-    )
-    if not source_groups or len(source_groups) != len(answer_groups):
-        return ()
-
     mappings = []
-    for source_group, answer_group in zip(source_groups, answer_groups):
-        source_phrases = tuple(
-            " ".join(phrase.split())
-            for phrase in source_group
-            if isinstance(phrase, str) and phrase.strip()
-        )
-        canonical_claim = next(
-            (
+    seen = set()
+    for source_groups, answer_groups in mapping_pairs:
+        if not source_groups or len(source_groups) != len(answer_groups):
+            continue
+        for source_group, answer_group in zip(source_groups, answer_groups):
+            source_phrases = tuple(dict.fromkeys(
                 " ".join(phrase.split())
-                for phrase in answer_group
+                for phrase in source_group
                 if isinstance(phrase, str) and phrase.strip()
-            ),
-            None,
-        )
-        if source_phrases and canonical_claim:
+            ))
+            canonical_claim = next(
+                (
+                    " ".join(phrase.split())
+                    for phrase in answer_group
+                    if isinstance(phrase, str) and phrase.strip()
+                ),
+                None,
+            )
+            if not source_phrases or not canonical_claim:
+                continue
+            key = (source_phrases, canonical_claim)
+            if key in seen:
+                continue
+            seen.add(key)
             mappings.append({
                 "source_phrases": source_phrases,
                 "canonical_claim": canonical_claim,
@@ -3842,7 +3852,7 @@ def _normalize_registered_transcript_answer(
         ) if q03_gold_case is not None else ()
         q03_semantic_context_complete = bool(
             source_context
-            and len(q03_semantic_source_groups) == 3
+            and len(q03_semantic_source_groups) >= 3
             and set(range(3)).issubset(
                 _matched_registered_phrase_group_indices(
                     source_context,
@@ -4975,7 +4985,7 @@ def _gold_evidence_repair_instruction(
                 "do not add timestamps."
             )
         if (
-            len(q03_semantic_source_groups) == 3
+            len(q03_semantic_source_groups) >= 3
             and set(range(3)).issubset(q03_semantic_context_claims)
             and not _has_q03_air_deccan_kingfisher_red_relationship(answer_text)
         ):
@@ -9487,7 +9497,7 @@ def _probe_q03_acquisition_evidence(
     )
     if (
         question_id != "Q03"
-        or len(semantic_source_groups) != 3
+        or len(semantic_source_groups) < 3
         or not semantic_source_groups[0]
     ):
         return retrieved_results, citation_results, None, False

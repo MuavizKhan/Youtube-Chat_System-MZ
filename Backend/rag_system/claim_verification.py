@@ -306,11 +306,19 @@ def _select_relevant_excerpt(
     *,
     max_chars: int = MAX_PASSAGE_CHARS,
     prefer_semantic: bool = False,
+    required_phrase_groups: Sequence[Sequence[str]] = (),
 ) -> str:
-    """Select exact source windows by multilingual meaning, not shared script."""
+    """Select relevant excerpts while preserving exact registered source phrases."""
     content = " ".join(text.split())
     if len(content) <= max_chars:
         return content
+    registered_excerpt = _select_registered_phrase_excerpt(
+        (content,),
+        required_phrase_groups,
+        max_chars=max_chars,
+    )
+    if registered_excerpt is not None:
+        return registered_excerpt
     query_values = _claim_query_units(claims)
     per_claim_budget = max(1, max_chars // max(1, len(query_values)))
     windows = _candidate_text_windows(content, per_claim_budget)
@@ -402,8 +410,9 @@ def _visible_excerpt(
     claims: Sequence[str] | None = None,
     *,
     prefer_semantic: bool = False,
+    required_phrase_groups: Sequence[Sequence[str]] = (),
 ) -> str | None:
-    """Return semantically selected text only when that exact text was prompt-visible."""
+    """Return relevant text only when each selected source fragment was prompt-visible."""
     source = " ".join(text.split())
     visible = " ".join(prompt_context.split())
     if not source or not visible:
@@ -419,8 +428,13 @@ def _visible_excerpt(
                 or _has_non_latin_letters(source)
                 or _has_non_latin_letters(" ".join(claims or ()))
             ),
+            required_phrase_groups=required_phrase_groups,
         )
+
     # A source that was only partially shown must not be expanded during audit.
+    # Collect every exact source window reproduced in the prompt so aliases in
+    # separate visible windows are not lost by choosing only the best lexical one.
+    visible_windows = []
     for length in (MAX_PASSAGE_CHARS, 400, 320, 240, 160, 100, 64):
         if len(source) < length:
             continue
@@ -429,10 +443,26 @@ def _visible_excerpt(
             source[start:start + length]
             for start in range(0, max(1, len(source) - length + 1), step)
         ]
-        matches = [window for window in windows if window in visible]
-        if matches:
-            return max(matches, key=lambda value: len(terms & _terms(value)))
-    return None
+        visible_windows.extend(
+            window for window in windows
+            if window in visible and window not in visible_windows
+        )
+
+    if not visible_windows:
+        return None
+
+    registered_excerpt = _select_registered_phrase_excerpt(
+        visible_windows,
+        required_phrase_groups,
+        max_chars=MAX_PASSAGE_CHARS,
+    )
+    if registered_excerpt is not None:
+        return registered_excerpt
+
+    return max(
+        visible_windows,
+        key=lambda value: len(terms & _terms(value)),
+    )
 
 
 def _format_caption_timestamp(seconds: float) -> str:
@@ -504,26 +534,114 @@ def _visible_caption_segment_rows(
     return "\n".join(visible_rows)
 
 
-def _registered_source_alias_phrases(
+def _registered_source_phrase_groups(
     registered_source_interpretations: Sequence[dict] | None,
-) -> list[str]:
-    """Return bounded source phrases from trusted, video-scoped registry mappings."""
+) -> tuple[tuple[str, ...], ...]:
+    """Return the source alternatives for each trusted, video-scoped mapping."""
     if not isinstance(registered_source_interpretations, (list, tuple)):
-        return []
-    phrases = []
+        return ()
+    groups = []
     for mapping in registered_source_interpretations:
         if not isinstance(mapping, dict):
             continue
         source_phrases = mapping.get("source_phrases")
         if not isinstance(source_phrases, (list, tuple)):
             continue
-        for phrase in source_phrases:
-            if not isinstance(phrase, str):
+        normalized = tuple(dict.fromkeys(
+            " ".join(unicodedata.normalize("NFKC", phrase).split())
+            for phrase in source_phrases
+            if isinstance(phrase, str)
+            and phrase.strip()
+            and len(" ".join(unicodedata.normalize("NFKC", phrase).split())) <= 240
+        ))
+        if normalized:
+            groups.append(normalized)
+    return tuple(groups)
+
+
+def _registered_source_alias_phrases(
+    registered_source_interpretations: Sequence[dict] | None,
+) -> list[str]:
+    """Return bounded source phrases from trusted, video-scoped registry mappings."""
+    return list(dict.fromkeys(
+        phrase
+        for group in _registered_source_phrase_groups(registered_source_interpretations)
+        for phrase in group
+    ))
+
+
+def _registered_phrase_matches(
+    sources: Sequence[str],
+    phrase_groups: Sequence[Sequence[str]],
+) -> list[tuple[str, int, int]]:
+    """Find one exact visible source alias for each mapping group."""
+    matches = []
+    for alternatives in phrase_groups:
+        found = False
+        for source in sources:
+            content = " ".join(source.split())
+            if not content:
                 continue
-            normalized = " ".join(unicodedata.normalize("NFKC", phrase).split())
-            if normalized and len(normalized) <= 240 and normalized not in phrases:
-                phrases.append(normalized)
-    return phrases
+            for phrase in alternatives:
+                normalized_phrase = " ".join(str(phrase).split())
+                if not normalized_phrase:
+                    continue
+                pattern = re.compile(
+                    r"(?<!\w)"
+                    + r"\s+".join(re.escape(part) for part in normalized_phrase.split())
+                    + r"(?!\w)",
+                    re.IGNORECASE,
+                )
+                match = pattern.search(content)
+                if match is not None:
+                    matches.append((content, match.start(), match.end()))
+                    found = True
+                    break
+            if found:
+                break
+    return matches
+
+
+def _select_registered_phrase_excerpt(
+    sources: Sequence[str],
+    phrase_groups: Sequence[Sequence[str]],
+    *,
+    max_chars: int,
+) -> str | None:
+    """Keep exact source aliases visible in the prompt when compacting passages."""
+    matches = _registered_phrase_matches(sources, phrase_groups)
+    unique_matches = []
+    seen = set()
+    for source, start, end in matches:
+        key = (source, start, end)
+        if key not in seen:
+            seen.add(key)
+            unique_matches.append(key)
+    if not unique_matches:
+        return None
+
+    minimum_length = sum(end - start for _source, start, end in unique_matches)
+    minimum_length += 3 * max(0, len(unique_matches) - 1)
+    if minimum_length > max_chars:
+        return None
+
+    for padding in (96, 64, 32, 16, 0):
+        excerpts = []
+        for source, start, end in unique_matches:
+            excerpt_start = max(0, start - padding)
+            excerpt_end = min(len(source), end + padding)
+            if excerpt_start > 0:
+                boundary = source.rfind(" ", 0, excerpt_start)
+                excerpt_start = boundary + 1 if boundary >= 0 else 0
+            if excerpt_end < len(source):
+                boundary = source.find(" ", excerpt_end)
+                if boundary >= 0:
+                    excerpt_end = boundary
+            excerpts.append(source[excerpt_start:excerpt_end])
+        excerpt = " … ".join(value for value in excerpts if value)
+        if len(excerpt) <= max_chars:
+            return excerpt
+    return None
 
 
 def _registered_interpretations_for_visible_passage(
@@ -597,6 +715,9 @@ def _select_documents(
     allowed = {str(value) for value in included_ids if value is not None}
     if not allowed or not isinstance(prompt_visible_context, str) or not prompt_visible_context.strip():
         return []
+    registered_source_phrase_groups = _registered_source_phrase_groups(
+        registered_source_interpretations
+    )
     registered_source_phrases = _registered_source_alias_phrases(
         registered_source_interpretations
     )
@@ -663,6 +784,7 @@ def _select_documents(
             excerpt_terms or all_claim_terms,
             claims=excerpt_claims,
             prefer_semantic=non_english_transcript,
+            required_phrase_groups=registered_source_phrase_groups,
         )
         if not visible_text:
             visible_caption_rows = _visible_caption_segment_rows(
@@ -680,6 +802,7 @@ def _select_documents(
                         or _has_non_latin_letters(visible_caption_rows)
                         or _has_non_latin_letters(" ".join(direct_claims or claims))
                     ),
+                    required_phrase_groups=registered_source_phrase_groups,
                 )
         if not visible_text:
             continue
@@ -907,6 +1030,9 @@ def verify_answer_claims(
             "error_code": None,
         }
 
+    registered_source_phrase_groups = _registered_source_phrase_groups(
+        registered_source_interpretations
+    )
     all_claim_evidence: list[dict] = []
     all_supported_chunk_ids: list[str] = []
     batch_diagnostics = []
@@ -1019,6 +1145,7 @@ def verify_answer_claims(
                     )
                     or _has_non_latin_letters(visible_text)
                     or _has_non_latin_letters(" ".join(passage_claims or batch_claims)),
+                    required_phrase_groups=registered_source_phrase_groups,
                 )
                 try:
                     start, end = float(meta.get("start")), float(meta.get("end"))
