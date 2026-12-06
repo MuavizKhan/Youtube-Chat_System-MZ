@@ -3810,10 +3810,10 @@ def _normalize_registered_transcript_answer(
         if count:
             corrections.append("corrected_decision_date_vs_launch_date")
         # Q01 asks for an airline description, not the opening interviewer’s
-        # financial framing. The same unsupported figure has appeared in several
-        # grammatical forms, so remove the complete unqualified claim rather than
-        # matching only one exact wording. A trailing causal clause is removed
-        # without discarding the supported part of the sentence.
+        # financial framing. The answer does not need this figure, so remove any
+        # 9,000-crore loan/debt/default claim regardless of its generated wording.
+        # A trailing causal clause is removed without discarding the supported
+        # part of the sentence.
         q01_default_claim_pattern = (
             r"(?<!\d)9[\s,\u202f-]*000(?!\d)"
             r"[^.!?\n]{0,120}\b(?:loan|debt|default\w*)\b"
