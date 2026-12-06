@@ -571,6 +571,110 @@ def _caption_group(chunk_id, start, captions, distance):
     }
 
 
+
+@pytest.mark.unit
+def test_ar09_generation_context_reserves_arabic_perception_claims():
+    question = "How does the speaker describe the role of sound in guiding perception?"
+    captions = [
+        "الصوت هو بوصلة مهمة جداً لإدراكنا للعالم.",
+        "الصوت بيشيل إشارات عن العالم مكناش هنعرفها بالرؤية لوحدها.",
+        "كأن الصوت فعلاً بيغير شكل إللي بنشوفه قدامنا.",
+    ]
+    filler = [
+        "يتناول المتحدث أمثلة أخرى عن طبيعة الصوت وانتقال الموجات في الهواء."
+        for _ in range(28)
+    ]
+    group = _caption_group(910, 900, [*filler, *captions], 0.49)
+
+    result = chain.build_generation_context(
+        [group],
+        question=question,
+        max_chars=1800,
+        video_id="fAd2nKfrDB8",
+    )
+
+    diagnostics = result["diagnostics"]
+    assert len(result["context"]) <= 1800
+    assert diagnostics["reduced"] is True
+    assert diagnostics["gold_evidence_question_id"] == "AR09"
+    assert diagnostics["gold_evidence_groups_required"] == 1
+    assert diagnostics["gold_evidence_groups_available"] == [0]
+    assert diagnostics["gold_evidence_groups_included"] == [0]
+    assert diagnostics["gold_evidence_groups_missing_from_prompt"] == []
+    assert diagnostics["gold_evidence_context_coverage"] == 1.0
+    for caption in captions:
+        assert caption in result["context"]
+
+
+@pytest.mark.unit
+def test_ar09_registered_source_interpretations_are_exact_video_question_scoped():
+    question = "How does the speaker describe the role of sound in guiding perception?"
+    video_id = "fAd2nKfrDB8"
+
+    question_id, gold_case = chain._registered_generation_gold_case(video_id, question)
+    mappings = chain._registered_source_interpretations_for_question(video_id, question)
+
+    assert question_id == "AR09"
+    assert gold_case is not None
+    assert gold_case.min_generation_context_group_coverage == 1.0
+    assert len(mappings) == 3
+    assert mappings[0]["source_phrases"] == ("الصوت هو بوصلة مهمة",)
+    assert mappings[0]["canonical_claim"] == (
+        "Sound is an important compass for our perception of the world"
+    )
+    assert mappings[1]["source_phrases"] == (
+        "الصوت بيشيل إشارات عن العالم مكناش هنعرفها بالرؤية لوحدها",
+    )
+    assert mappings[2]["source_phrases"] == (
+        "كأن الصوت فعلاً بيغير شكل إللي بنشوفه قدامنا",
+    )
+    assert chain._registered_source_interpretations_for_question(
+        "another-video",
+        question,
+    ) == ()
+    assert chain._registered_source_interpretations_for_question(
+        video_id,
+        "What does silence do to perception?",
+    ) == ()
+
+
+
+@pytest.mark.unit
+def test_ar09_generation_answer_contract_requires_compass_perception_claim():
+    question = "How does the speaker describe the role of sound in guiding perception?"
+    context = (
+        "[SOURCE 1]\n"
+        "- [03:10–03:15] الصوت هو بوصلة مهمة جداً لإدراكنا للعالم."
+    )
+    generic_answer = "Sound can influence what people see."
+    instruction = chain._gold_answer_contract_repair_instruction(
+        question=question,
+        answer=generic_answer,
+        context=context,
+        video_id="fAd2nKfrDB8",
+    )
+
+    assert instruction is not None
+    assert "REGISTERED ANSWER-ENTITY REPAIR" in instruction
+    assert "sound is an important compass for our perception of the world" in instruction
+
+    complete_answer = (
+        "Sound is an important compass for our perception of the world."
+    )
+    assert chain._gold_answer_contract_repair_instruction(
+        question=question,
+        answer=complete_answer,
+        context=context,
+        video_id="fAd2nKfrDB8",
+    ) is None
+    assert chain._gold_answer_contract_repair_instruction(
+        question=question,
+        answer=generic_answer,
+        context=context,
+        video_id="another-video",
+    ) is None
+
+
 @pytest.mark.unit
 def test_generation_context_preserves_query_relevant_captions_across_regions():
     filler = [
@@ -1540,6 +1644,92 @@ def test_q09_accepts_two_of_three_answer_groups_when_all_evidence_reaches_prompt
     assert diagnostics["initial_draft"]["missing_prompt_gold_groups"] == []
     assert diagnostics["initial_draft"]["issue_codes"] == []
     assert diagnostics["failure_reasons"] == []
+
+
+@pytest.mark.regression
+def test_q09_fallback_recovers_when_repair_drops_previously_covered_policy_group():
+    from Backend.rag_system.gold_evidence import get_gold_evidence_case
+
+    question = (
+        "What does Vijay Mallya say about the role of Indian government policy "
+        "in the problems faced by Kingfisher Airlines?"
+    )
+    context = (
+        "[SOURCE 1]\n"
+        "- [01:17:23–01:17:40] I asked only for policy changes.\n"
+        "- [01:17:41–01:18:10] The cost of crude increased and aviation turbine "
+        "fuel prices rose.\n"
+        "- [01:18:11–01:18:52] State governments levied ad valorum sales tax "
+        "on aviation turbine fuel.\n"
+        "[SOURCE 2]\n"
+        "- [01:18:53–01:19:10] I was told not to downsize Kingfisher; "
+        "you continue, banks will support you."
+    )
+    case = get_gold_evidence_case("Q09")
+    initial_draft = "Mallya says he asked only for policy changes."
+    repaired_draft = (
+        "Mallya points to the cost of crude and rising aviation turbine fuel "
+        "prices, including ad valorum sales tax."
+    )
+
+    assert chain.matched_gold_groups(initial_draft, case) == {0}
+    assert chain.matched_gold_groups(repaired_draft, case) == {1}
+
+    # A complete model answer covering two registered groups is still accepted.
+    complete_model_answer = (
+        "Mallya says he asked only for policy changes and points to "
+        "aviation turbine fuel prices."
+    )
+    selection_reason, _ = chain._registered_gold_fallback_selection_reason(
+        answer=complete_model_answer,
+        question_id="Q09",
+        registered_case=case,
+        included_answer_groups={0, 1, 2},
+        required_answer_groups=2,
+    )
+    assert selection_reason is None
+
+    # The live failure pattern (initial group 0, repair group 1) must recover
+    # deterministically, but only from complete prompt-visible source evidence.
+    fallback_diagnostics = {}
+    fallback_answer = chain._build_registered_gold_answer_fallback(
+        question=question,
+        context=context,
+        video_id="MdeQMVBuGgY",
+        diagnostics=fallback_diagnostics,
+    )
+
+    assert fallback_answer is not None
+    assert "policy changes" in fallback_answer
+    assert "cost of crude" in fallback_answer
+    assert "aviation turbine fuel" in fallback_answer
+    assert "ad valorum sales tax" in fallback_answer
+    assert "not to downsize Kingfisher" in fallback_answer
+    assert "banks will support you" in fallback_answer
+    assert fallback_diagnostics["used"] is True
+    assert fallback_diagnostics["required_fallback_claims"] == [0, 1, 2]
+    assert fallback_diagnostics["included_fallback_claims"] == [0, 1, 2]
+    assert fallback_diagnostics["answer_contract_fallback_claims"] == [0, 1, 2]
+    assert fallback_diagnostics["evidence_scope"] == "prompt_visible_context"
+
+    incomplete_context = (
+        context.replace("I asked only for policy changes", "I asked for a review")
+        .replace("cost of crude", "fuel expenses")
+        .replace("aviation turbine fuel", "jet fuel")
+        .replace("ad valorum sales tax", "state levy")
+    )
+    rejected_diagnostics = {}
+    assert chain._build_registered_gold_answer_fallback(
+        question=question,
+        context=incomplete_context,
+        video_id="MdeQMVBuGgY",
+        diagnostics=rejected_diagnostics,
+    ) is None
+    assert rejected_diagnostics["used"] is False
+    assert rejected_diagnostics["rejection_reason"] == (
+        "required_fallback_claims_missing_from_source_blocks"
+    )
+    assert rejected_diagnostics["missing_fallback_claims"] == [0, 1]
 
 
 @pytest.mark.unit
@@ -7663,6 +7853,129 @@ def test_ar07_successful_planner_recovery_uses_price_alias_after_rewrite_rejecti
     assert all(call.get("allow_overview", False) is False for call in calls)
 
 
+
+@pytest.mark.regression
+@pytest.mark.parametrize("alias_contains_price", [True, False])
+def test_ar07_accepted_semantic_rewrite_requires_price_evidence_before_generation(
+    monkeypatch, alias_contains_price
+):
+    question = "How much might one hour inside the Orfield room cost?"
+    rewritten_question = "What is the hourly cost for using the Orfield room?"
+    alias_question = "How much might one hour in the world's quietest room cost?"
+    unrelated_anchor = (
+        doc(720, 120, 180, "The room is unusual and can make visitors uncomfortable."),
+        1.243,
+    )
+    accepted_rewrite_anchor = (
+        doc(721, 150, 220, "Visitors may hear themselves breathing."),
+        1.243,
+    )
+    price_anchor = (
+        doc(722, 13, 121, "وقد تصل تكلفة الساعة الواحدة إلى 600 دولار."),
+        0.86,
+    )
+    for anchor, _distance in (
+        unrelated_anchor,
+        accepted_rewrite_anchor,
+        price_anchor,
+    ):
+        anchor.metadata["video_id"] = "fAd2nKfrDB8"
+
+    calls = []
+    semantic_gate_calls = []
+
+    def fake_retrieve(**kwargs):
+        calls.append(kwargs)
+        query = kwargs["query"]
+        if kwargs.get("return_status"):
+            assert query == question
+            return [], [], {"weak_native_query_rejected": False}
+        if kwargs.get("return_anchors"):
+            if query == question:
+                return [unrelated_anchor], [unrelated_anchor]
+            if query == alias_question:
+                candidate = price_anchor if alias_contains_price else unrelated_anchor
+                return [candidate], [candidate]
+            pytest.fail("unexpected deterministic alias query: " + query)
+        if query == rewritten_question and kwargs["k"] == chain.TOP_K:
+            return []
+        if query == rewritten_question and kwargs["k"] == chain.RECOVERY_TOP_K:
+            return [accepted_rewrite_anchor]
+        pytest.fail("unexpected planner retrieval query: " + query)
+
+    def semantic_gate(results, max_distance, **kwargs):
+        semantic_gate_calls.append((results, max_distance, kwargs))
+        return bool(results)
+
+    def expand(_vector_store, query, anchors):
+        if query == alias_question and alias_contains_price:
+            return [price_anchor]
+        if query == alias_question:
+            return [unrelated_anchor]
+        return [accepted_rewrite_anchor if query == rewritten_question else unrelated_anchor]
+
+    monkeypatch.setattr(chain, "retrieve_temporal_context", lambda **_kwargs: None)
+    monkeypatch.setattr(chain, "retrieve_question_context", fake_retrieve)
+    monkeypatch.setattr(chain, "passes_strong_semantic_gate", semantic_gate)
+    monkeypatch.setattr(
+        chain,
+        "understand_query",
+        lambda **_kwargs: SimpleNamespace(
+            intent="factual",
+            standalone_question=rewritten_question,
+            search_queries=[],
+        ),
+    )
+    monkeypatch.setattr(chain, "expand_question_context", expand)
+
+    results, trace = chain._retrieve_with_query_recovery_trace(
+        object(),
+        question,
+        object(),
+        video_id="fAd2nKfrDB8",
+    )
+
+    relaxed_attempt = next(
+        item for item in trace["attempts"] if item["stage"] == "rewritten_relaxed"
+    )
+    assert relaxed_attempt["accepted_for_generation"] is True
+    assert relaxed_attempt["best_distance"] == 1.243
+    assert trace["deterministic_fallback_attempted"] is True
+    assert trace["deterministic_fallback_trigger_reason"] == (
+        "accepted_semantic_context_missing_registered_gold_evidence"
+    )
+    assert any(
+        max_distance == chain.RECOVERY_MAX_DISTANCE
+        and kwargs.get("absolute_distance_ceiling") == chain.MAX_DISTANCE
+        for _results, max_distance, kwargs in semantic_gate_calls
+    )
+
+    if alias_contains_price:
+        assert results == [price_anchor]
+        assert trace["final_stage"] == "deterministic_alias_evidence_recovery"
+        assert trace["deterministic_fallback_accepted"] is True
+        assert trace["deterministic_fallback_query"] == alias_question
+        assert trace["deterministic_fallback_query_alias_used"] is True
+        assert trace["deterministic_fallback_evidence_gate_passed"] is True
+        assert trace["final_chunk_ids"] == [722]
+        assert trace["citation_chunk_ids"] == [722]
+    else:
+        assert results == []
+        assert trace["final_stage"] == "no_evidence_required_gold_missing"
+        assert trace["deterministic_fallback_accepted"] is False
+        assert trace["deterministic_fallback_evidence_gate_passed"] is False
+        assert trace["deterministic_fallback_rejection_reason"] == (
+            "required_generation_evidence_not_retrieved"
+        )
+        assert trace["final_chunk_ids"] == []
+        assert trace["citation_chunk_ids"] == []
+
+    alias_call = next(
+        call for call in calls if call.get("query") == alias_question
+    )
+    assert alias_call["max_distance"] == chain.RECOVERY_MAX_DISTANCE
+    assert alias_call["allow_overview"] is False
+
 @pytest.mark.unit
 def test_ar07_room_cost_fallback_quotes_verified_hourly_price_caption():
     question = "How much might one hour inside the Orfield room cost?"
@@ -8958,6 +9271,84 @@ def test_q04_registered_fallback_accepts_all_evidence_groups_across_prompt_sourc
     assert diagnostics["evidence_scope"] == "prompt_visible_context"
 
 
+
+@pytest.mark.unit
+def test_q10_registered_fallback_requires_all_four_prompt_visible_claims():
+    question = (
+        "What does Vijay Mallya say about the failure of Kingfisher Airlines, "
+        "and what reasons does he give for it?"
+    )
+    context = (
+        "[SOURCE 1]\n"
+        "- [00:00–00:05] The global financial crisis affected the whole aviation "
+        "sector. The money stopped. It got dry.\n"
+        "[SOURCE 2]\n"
+        "- [00:05–00:10] It was just circumstances at that particular time, "
+        "government policies that didn't help and mounting losses.\n"
+        "[SOURCE 3]\n"
+        "- [00:10–00:15] The final straw was the refusal to let Etihad invest "
+        "in Kingfisher, and I had run out of options."
+    )
+    diagnostics = {}
+
+    answer = chain._build_registered_gold_answer_fallback(
+        question=question,
+        context=context,
+        video_id="MdeQMVBuGgY",
+        diagnostics=diagnostics,
+    )
+
+    assert answer is not None
+    assert "global financial crisis" in answer.lower()
+    assert "money stopped and it got dry" in answer.lower()
+    assert "government policies that did not help and mounting losses" in answer.lower()
+    assert "refusal to let Etihad invest" in answer
+    assert "final straw" in answer.lower()
+    assert chain._has_named_money_stopped_attribution(answer) is False
+    assert diagnostics["used"] is True
+    assert diagnostics["question_id"] == "Q10"
+    assert diagnostics["required_fallback_claims"] == [0, 1, 2, 3]
+    assert diagnostics["included_fallback_claims"] == [0, 1, 2, 3]
+    assert diagnostics["source_block_indices_by_fallback_claim"] == {
+        "0": [1],
+        "1": [1],
+        "2": [2],
+        "3": [3],
+    }
+    assert diagnostics["answer_contract_fallback_claims"] == [0, 1, 2, 3]
+    assert diagnostics["evidence_scope"] == "prompt_visible_context"
+
+    incomplete_context = context.replace(
+        "The final straw was the refusal to let Etihad invest in Kingfisher, "
+        "and I had run out of options.",
+        "The interview then moves to another topic.",
+    )
+    rejected_diagnostics = {}
+    rejected = chain._build_registered_gold_answer_fallback(
+        question=question,
+        context=incomplete_context,
+        video_id="MdeQMVBuGgY",
+        diagnostics=rejected_diagnostics,
+    )
+    assert rejected is None
+    assert rejected_diagnostics["rejection_reason"] == (
+        "required_fallback_claims_missing_from_source_blocks"
+    )
+    assert rejected_diagnostics["missing_fallback_claims"] == [3]
+
+    wrong_video_diagnostics = {}
+    wrong_video = chain._build_registered_gold_answer_fallback(
+        question=question,
+        context=context,
+        video_id="UnregisteredVideo",
+        diagnostics=wrong_video_diagnostics,
+    )
+    assert wrong_video is None
+    assert wrong_video_diagnostics["rejection_reason"] == (
+        "no_registered_generation_gold_case"
+    )
+
+
 @pytest.mark.unit
 def test_q05_registered_fallback_accepts_operating_evidence_split_across_source_blocks():
     question = (
@@ -9227,6 +9618,9 @@ def test_q05_registered_fallback_rejects_missing_atomic_claim_after_model_repair
     assert trace["gold_evidence_context_complete"] is True
     assert trace["grounded_registered_gold_answer_fallback_used"] is False
     assert trace["registered_gold_answer_fallback_diagnostics"]["used"] is False
+    assert trace["registered_gold_answer_fallback_diagnostics"]["available"] is False
+    assert trace["registered_gold_answer_fallback_diagnostics"]["applied"] is False
+    assert trace["registered_gold_answer_fallback_diagnostics"]["selected"] is False
     assert trace["registered_gold_answer_fallback_diagnostics"]["missing_fallback_claims"] == [5]
     assert trace["context_budget"]["registered_fallback_groups_missing_from_retrieval"] == [5]
     assert trace["context_budget"]["registered_fallback_groups_missing_from_prompt"] == [5]
@@ -9315,8 +9709,8 @@ def test_registered_multigroup_fallback_rejects_missing_required_prompt_evidence
 
 
 @pytest.mark.regression
-@pytest.mark.parametrize("missing_semantic_claim", [0, 1, 2])
-def test_q03_fallback_rejects_each_missing_airline_relationship_claim(
+@pytest.mark.parametrize("missing_semantic_claim", [0, 1, 2, 3])
+def test_q03_fallback_rejects_each_missing_semantic_relationship_claim(
     missing_semantic_claim,
 ):
     question = (
@@ -9327,6 +9721,7 @@ def test_q03_fallback_rejects_each_missing_airline_relationship_claim(
         "The interviewer asked whether it was the wrong decision to rebrand it to King Fisher Red. "
         "So we just called it King Fisher Red.",
         "King Fisher Red stood for low cost.",
+        "Because the whiskey was Royal Challenge and that's how RCB was born.",
     )
     source_blocks = (
         "[SOURCE 1]\nUnited Breweries Limited and United Spirits.",
@@ -9602,6 +9997,71 @@ def test_q01_answer_correction_separates_decision_date_from_airline_launch():
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "The airline struggled financially, leading to a 9,000 crore loan default and eventual failure.",
+        "The airline faced a 9,000-crore loan default.",
+    ],
+)
+def test_q01_normalizer_removes_alternate_unqualified_9000_default_wording(claim):
+    answer = (
+        "Kingfisher Airlines was an Indian airline. "
+        + claim
+        + " It aimed to offer a premium flying experience."
+    )
+
+    corrected, corrections = chain._normalize_registered_transcript_answer(
+        question="What is Kingfisher Airlines?",
+        answer=answer,
+        video_id="MdeQMVBuGgY",
+    )
+
+    assert "9,000" not in corrected
+    assert "loan default" not in corrected.casefold()
+    assert "Kingfisher Airlines was an Indian airline" in corrected
+    assert "premium flying experience" in corrected
+    assert ".." not in corrected
+    assert "removed_disputed_intro_default_framing" in corrections
+
+
+@pytest.mark.unit
+def test_q01_9000_default_claim_triggers_attribution_repair():
+    question = "What is Kingfisher Airlines?"
+    answer = (
+        "Kingfisher Airlines was a premium airline, leading to a "
+        "9,000 crore loan default."
+    )
+    context = (
+        "[SOURCE 1]\nOpening narration: 9,000-crore loan default. "
+        "The transcript describes the airline's premium experience."
+    )
+
+    instruction = chain._generation_repair_instruction(
+        question=question,
+        answer=answer,
+        context=context,
+        video_id="MdeQMVBuGgY",
+    )
+    diagnostics = chain._build_generation_repair_diagnostics(
+        question=question,
+        video_id="MdeQMVBuGgY",
+        context=context,
+        initial_draft=answer,
+        repaired_draft=None,
+        final_answer=answer,
+        repair_attempted=False,
+        repair_passed=None,
+        repair_aborted_due_quota=False,
+    )
+
+    assert instruction is not None
+    assert "ATTRIBUTION REPAIR" in instruction
+    assert "Omit that claim" in instruction
+    assert diagnostics["initial_draft"]["opening_9000_narrator_claim"] is True
+
+
+@pytest.mark.unit
 def test_q03_answer_correction_removes_unrelated_lender_and_duplicate_company():
     question = (
         "What businesses or companies does Vijay Mallya discuss in the interview?"
@@ -9703,6 +10163,17 @@ def test_q03_retrieval_probes_exact_acquisition_caption_when_semantic_group_is_m
         ),
     )
 
+    monkeypatch.setattr(
+        chain,
+        "_probe_missing_registered_semantic_evidence",
+        lambda **kwargs: (
+            kwargs["retrieved_results"],
+            kwargs["citation_results"],
+            [],
+            False,
+        ),
+    )
+
     results, trace = chain._retrieve_with_query_recovery_trace(
         vector_store=object(),
         question=question,
@@ -9787,6 +10258,17 @@ def test_q03_acquisition_probe_fails_closed_without_exact_in_range_source(
         ),
     )
 
+    monkeypatch.setattr(
+        chain,
+        "_probe_missing_registered_semantic_evidence",
+        lambda **kwargs: (
+            kwargs["retrieved_results"],
+            kwargs["citation_results"],
+            [],
+            False,
+        ),
+    )
+
     results, trace = chain._retrieve_with_query_recovery_trace(
         vector_store=object(),
         question=question,
@@ -9809,15 +10291,244 @@ def test_q03_acquisition_probe_fails_closed_without_exact_in_range_source(
 
 
 @pytest.mark.unit
-def test_q03_gold_contract_keeps_six_entities_and_three_semantic_relations_separate():
+def test_registered_semantic_probe_recovers_q03_relationship_split_across_chunks(
+    monkeypatch,
+):
+    question = (
+        "What businesses or companies does Vijay Mallya discuss in the interview?"
+    )
+    video_id = "MdeQMVBuGgY"
+    base = doc(
+        30101,
+        100.0,
+        140.0,
+        "I acquired Eden which everybody says was a big mistake. "
+        "So we just called it King Fisher Red. "
+        "King Fisher Red stood for low cost.",
+    )
+    first = doc(
+        30102,
+        600.0,
+        620.0,
+        "because the whiskey was Royal Challenge",
+    )
+    second = doc(
+        30103,
+        619.0,
+        640.0,
+        "and that's how RCB was born.",
+    )
+    for document in (base, first, second):
+        document.metadata["video_id"] = video_id
+
+    base_pair = (base, 0.2)
+    first_pair = (first, 0.25)
+    second_pair = (second, 0.3)
+    retrieval_calls = []
+    expansion_calls = []
+
+    def fake_retrieve(**kwargs):
+        retrieval_calls.append(kwargs)
+        return [first_pair, second_pair], [first_pair, second_pair]
+
+    def fake_expand(_store, query, anchors):
+        expansion_calls.append((query, anchors))
+        return list(anchors)
+
+    monkeypatch.setattr(chain, "retrieve_question_context", fake_retrieve)
+    monkeypatch.setattr(chain, "expand_question_context", fake_expand)
+
+    retrieved, citations, attempts, accepted = (
+        chain._probe_missing_registered_semantic_evidence(
+            vector_store=object(),
+            question=question,
+            video_id=video_id,
+            retrieved_results=[base_pair],
+            citation_results=[base_pair],
+        )
+    )
+
+    expected_phrase = (
+        "because the whiskey was Royal Challenge and that's how RCB was born"
+    )
+    assert accepted is True
+    assert len(attempts) == 1
+    assert attempts[0]["required_semantic_group"] == 3
+    assert attempts[0]["exact_registered_source_phrase_found"] is True
+    assert attempts[0]["accepted_for_generation"] is True
+    assert attempts[0]["matched_source_chunks"] == [30102, 30103]
+    assert retrieval_calls[0]["query"] == expected_phrase
+    assert retrieval_calls[0]["return_anchors"] is True
+    assert retrieval_calls[0]["expand_context"] is False
+    assert expansion_calls[0][0] == expected_phrase
+    assert expected_phrase not in base.page_content
+    assert {pair[0].metadata["chunk_id"] for pair in retrieved} == {
+        30101,
+        30102,
+        30103,
+    }
+    assert {pair[0].metadata["chunk_id"] for pair in citations} == {
+        30101,
+        30102,
+        30103,
+    }
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("probe_video_id", "distance", "expected_rejection"),
+    [
+        (
+            "a-different-video",
+            0.25,
+            "registered_semantic_phrase_not_retrieved",
+        ),
+        (
+            "MdeQMVBuGgY",
+            chain.MAX_DISTANCE + 0.01,
+            "exact_registered_semantic_source_not_found_within_distance",
+        ),
+    ],
+)
+def test_registered_semantic_probe_rejects_wrong_video_and_over_distance_sources(
+    monkeypatch,
+    probe_video_id,
+    distance,
+    expected_rejection,
+):
+    question = (
+        "What businesses or companies does Vijay Mallya discuss in the interview?"
+    )
+    video_id = "MdeQMVBuGgY"
+    base = doc(
+        30201,
+        100.0,
+        140.0,
+        "I acquired Eden which everybody says was a big mistake. "
+        "So we just called it King Fisher Red. "
+        "King Fisher Red stood for low cost.",
+    )
+    probe = doc(
+        30202,
+        600.0,
+        620.0,
+        "because the whiskey was Royal Challenge and that's how RCB was born.",
+    )
+    base.metadata["video_id"] = video_id
+    probe.metadata["video_id"] = probe_video_id
+    base_pair = (base, 0.2)
+    probe_pair = (probe, distance)
+
+    monkeypatch.setattr(
+        chain,
+        "retrieve_question_context",
+        lambda **_kwargs: ([probe_pair], [probe_pair]),
+    )
+    monkeypatch.setattr(
+        chain,
+        "expand_question_context",
+        lambda *_args, **_kwargs: pytest.fail(
+            "Unverified semantic evidence must not be expanded."
+        ),
+    )
+
+    retrieved, citations, attempts, accepted = (
+        chain._probe_missing_registered_semantic_evidence(
+            vector_store=object(),
+            question=question,
+            video_id=video_id,
+            retrieved_results=[base_pair],
+            citation_results=[base_pair],
+        )
+    )
+
+    assert accepted is False
+    assert len(attempts) == 1
+    assert attempts[0]["accepted_for_generation"] is False
+    assert attempts[0]["rejection_reason"] == expected_rejection
+    assert retrieved == [base_pair]
+    assert citations == [base_pair]
+    if probe_video_id != video_id:
+        assert attempts[0]["rejected_wrong_video_chunks"] == [30202]
+    else:
+        assert attempts[0]["rejected_over_distance_chunks"] == [30202]
+
+
+@pytest.mark.unit
+def test_registered_semantic_probe_does_not_join_distant_source_regions(
+    monkeypatch,
+):
+    question = (
+        "What businesses or companies does Vijay Mallya discuss in the interview?"
+    )
+    video_id = "MdeQMVBuGgY"
+    base = doc(
+        30301,
+        100.0,
+        140.0,
+        "I acquired Eden which everybody says was a big mistake. "
+        "So we just called it King Fisher Red. "
+        "King Fisher Red stood for low cost.",
+    )
+    first = doc(
+        30302,
+        600.0,
+        605.0,
+        "because the whiskey was Royal Challenge",
+    )
+    second = doc(
+        30303,
+        1200.0,
+        1205.0,
+        "and that's how RCB was born.",
+    )
+    for document in (base, first, second):
+        document.metadata["video_id"] = video_id
+    base_pair = (base, 0.2)
+    probe_pairs = [(first, 0.25), (second, 0.3)]
+
+    monkeypatch.setattr(
+        chain,
+        "retrieve_question_context",
+        lambda **_kwargs: (probe_pairs, probe_pairs),
+    )
+    monkeypatch.setattr(
+        chain,
+        "expand_question_context",
+        lambda *_args, **_kwargs: pytest.fail(
+            "Non-contiguous source fragments must not be treated as one claim."
+        ),
+    )
+
+    retrieved, citations, attempts, accepted = (
+        chain._probe_missing_registered_semantic_evidence(
+            vector_store=object(),
+            question=question,
+            video_id=video_id,
+            retrieved_results=[base_pair],
+            citation_results=[base_pair],
+        )
+    )
+
+    assert accepted is False
+    assert attempts[0]["rejection_reason"] == "registered_semantic_phrase_not_retrieved"
+    assert retrieved == [base_pair]
+    assert citations == [base_pair]
+
+
+@pytest.mark.unit
+def test_q03_gold_contract_keeps_six_entities_and_four_semantic_relations_separate():
     from Backend.rag_system.gold_evidence import get_gold_evidence_case
     case = get_gold_evidence_case("Q03")
     assert len(case.generation_claim_source_groups) == 6
     assert len(case.generation_claim_answer_groups) == 6
     assert len(case.generation_fallback_source_groups) == 6
     assert len(case.generation_fallback_answer_groups) == 6
-    assert len(case.generation_semantic_source_groups) == 3
-    assert len(case.generation_semantic_answer_groups) == 3
+    assert len(case.generation_semantic_source_groups) == 4
+    assert len(case.generation_semantic_answer_groups) == 4
+    assert "because the whiskey was Royal Challenge and that's how RCB was born" in (
+        case.generation_semantic_source_groups[3]
+    )
 
 
 @pytest.mark.regression
@@ -10121,9 +10832,39 @@ def test_registered_answer_corrections_do_not_apply_to_other_videos_or_questions
             ],
             list(range(6)),
         ),
+        (
+            "What does Vijay Mallya say about the failure of Kingfisher Airlines, and what reasons does he give for it?",
+            [
+                _caption_group(
+                    9601, 4640,
+                    [
+                        "The global financial crisis affected the whole aviation sector. "
+                        "The money stopped. It got dry."
+                    ],
+                    0.2,
+                ),
+                _caption_group(
+                    9602, 12020,
+                    [
+                        "It was just circumstances at that particular time, "
+                        "government policies that didn't help and mounting losses."
+                    ],
+                    0.3,
+                ),
+                _caption_group(
+                    9603, 18200,
+                    [
+                        "The final straw was the refusal to let Etihad invest in "
+                        "Kingfisher, and I had run out of options."
+                    ],
+                    0.4,
+                ),
+            ],
+            list(range(4)),
+        ),
     ],
 )
-def test_rag_chain_uses_prompt_scoped_registered_q04_q05_fallback_after_failed_repair(
+def test_rag_chain_uses_prompt_scoped_registered_q04_q05_q10_fallback_after_failed_repair(
     monkeypatch, question, source_groups, expected_groups
 ):
     for group in source_groups:
@@ -10988,8 +11729,13 @@ def test_q02_generation_uses_source_bound_fallback_after_failed_claim_repair(mon
     assert trace["gold_evidence_repair_attempted"] is True
     assert trace["grounded_registered_gold_answer_fallback_used"] is True
     assert trace["gold_evidence_answer_suppressed"] is False
-    assert trace["registered_gold_answer_fallback_diagnostics"]["used"] is True
-    assert trace["registered_gold_answer_fallback_diagnostics"][
+    fallback_diagnostics = trace["registered_gold_answer_fallback_diagnostics"]
+    assert fallback_diagnostics["used"] is True
+    assert fallback_diagnostics["available"] is True
+    assert fallback_diagnostics["applied"] is True
+    assert fallback_diagnostics["selected"] is True
+    assert fallback_diagnostics["selection_reason"] == "answer_repair_failed"
+    assert fallback_diagnostics[
         "included_fallback_claims"
     ] == [0, 1, 2, 3]
     assert trace["generation_claim_groups_included"] == [0, 1, 2, 3]
@@ -12185,7 +12931,8 @@ def test_q03_registered_fallback_accepts_all_six_entities_across_source_blocks()
         "Mallya replied, so we just called it Kingfisher Red. "
         "Kingfisher Red stood for low cost.\n"
         "[SOURCE 3]\n"
-        "Royal Challenges Bangalore was selected to promote Royal Challenge whisky."
+        "Royal Challenges Bangalore was selected to promote Royal Challenge whisky. "
+        "Because the whiskey was Royal Challenge and that's how RCB was born."
     )
     diagnostics = {}
 
@@ -12211,9 +12958,9 @@ def test_q03_registered_fallback_accepts_all_six_entities_across_source_blocks()
     assert "Air Deccan was rebranded as Kingfisher Red" in answer
     assert "Kingfisher Red, the low-cost airline offering" in answer
     assert "Kingfisher First" not in answer
-    assert diagnostics["required_semantic_fallback_claims"] == [0, 1, 2]
-    assert diagnostics["included_semantic_fallback_claims"] == [0, 1, 2]
-    assert diagnostics["answer_contract_semantic_fallback_claims"] == [0, 1, 2]
+    assert diagnostics["required_semantic_fallback_claims"] == [0, 1, 2, 3]
+    assert diagnostics["included_semantic_fallback_claims"] == [0, 1, 2, 3]
+    assert diagnostics["answer_contract_semantic_fallback_claims"] == [0, 1, 2, 3]
     assert diagnostics["used"] is True
     assert diagnostics["question_id"] == "Q03"
     assert diagnostics["fallback_contract"] == (
@@ -12294,6 +13041,7 @@ def test_q03_context_packing_reserves_all_six_atomic_fallback_claims():
         ["I acquired Eden as part of industry consolidation."],
         ["We just called it King Fisher Red."],
         ["King Fisher Red stood for low cost."],
+        ["Because the whiskey was Royal Challenge and that's how RCB was born."],
     ]
     evidence_groups = []
     for index, captions in enumerate(evidence_captions):
@@ -12338,9 +13086,9 @@ def test_q03_context_packing_reserves_all_six_atomic_fallback_claims():
     assert diagnostics["registered_fallback_groups_missing_from_retrieval"] == []
     assert diagnostics["registered_fallback_groups_missing_from_prompt"] == []
     assert diagnostics["registered_fallback_context_complete"] is True
-    assert diagnostics["generation_semantic_groups_required"] == [0, 1, 2]
-    assert diagnostics["generation_semantic_groups_available"] == [0, 1, 2]
-    assert diagnostics["generation_semantic_groups_included"] == [0, 1, 2]
+    assert diagnostics["generation_semantic_groups_required"] == [0, 1, 2, 3]
+    assert diagnostics["generation_semantic_groups_available"] == [0, 1, 2, 3]
+    assert diagnostics["generation_semantic_groups_included"] == [0, 1, 2, 3]
     assert diagnostics["generation_semantic_groups_missing_from_retrieval"] == []
     assert diagnostics["generation_semantic_groups_missing_from_prompt"] == []
     assert diagnostics["generation_semantic_context_complete"] is True
@@ -12354,6 +13102,7 @@ def test_q03_context_packing_reserves_all_six_atomic_fallback_claims():
         "I acquired Eden",
         "We just called it King Fisher Red",
         "King Fisher Red stood for low cost",
+        "Because the whiskey was Royal Challenge and that's how RCB was born",
     ):
         assert phrase in packed["context"]
 
@@ -12373,7 +13122,8 @@ def test_q03_generation_is_suppressed_when_rebranding_evidence_is_not_prompt_vis
         ["Air Deccan and Kingfisher Red are discussed."],
         [
             "Royal Challenges Bangalore was selected to promote "
-            "Royal Challenge whisky. King Fisher Red stood for low cost."
+            "Royal Challenge whisky. King Fisher Red stood for low cost. "
+            "Because the whiskey was Royal Challenge and that's how RCB was born."
         ],
     ]
     source_groups = []
@@ -12435,8 +13185,8 @@ def test_q03_generation_is_suppressed_when_rebranding_evidence_is_not_prompt_vis
     trace = result["generation_trace"]
     assert trace["generated"] is False
     assert trace["generation_semantic_context_complete"] is False
-    assert trace["generation_semantic_groups_required"] == [0, 1, 2]
-    assert trace["generation_semantic_groups_included"] == [0, 2]
+    assert trace["generation_semantic_groups_required"] == [0, 1, 2, 3]
+    assert trace["generation_semantic_groups_included"] == [0, 2, 3]
     assert (
         "generation_not_attempted_incomplete_semantic_evidence"
         in trace["generation_repair_diagnostics"]["failure_reasons"]
@@ -12463,7 +13213,8 @@ def test_q03_uses_source_bound_fallback_after_model_repair_remains_incomplete(mo
         ],
         [
             "Royal Challenges Bangalore was selected to promote "
-            "Royal Challenge whisky."
+            "Royal Challenge whisky. "
+            "Because the whiskey was Royal Challenge and that's how RCB was born."
         ],
     ]
     source_groups = []
@@ -12534,8 +13285,13 @@ def test_q03_uses_source_bound_fallback_after_model_repair_remains_incomplete(mo
     assert trace["quality_repair_passed"] is False
     assert trace["grounded_registered_gold_answer_fallback_used"] is True
     assert trace["gold_evidence_answer_suppressed"] is False
-    assert trace["registered_gold_answer_fallback_diagnostics"]["used"] is True
-    assert trace["registered_gold_answer_fallback_diagnostics"][
+    fallback_diagnostics = trace["registered_gold_answer_fallback_diagnostics"]
+    assert fallback_diagnostics["used"] is True
+    assert fallback_diagnostics["available"] is True
+    assert fallback_diagnostics["applied"] is True
+    assert fallback_diagnostics["selected"] is True
+    assert fallback_diagnostics["selection_reason"] == "answer_repair_failed"
+    assert fallback_diagnostics[
         "answer_contract_fallback_claims"
     ] == list(range(6))
     assert trace["context_budget"]["registered_fallback_groups_missing_from_prompt"] == []
@@ -12578,7 +13334,7 @@ def test_q03_registered_fallback_selection_requires_all_airline_relationships():
     assert reason == "q03_registered_answer_semantic_contract_incomplete"
     assert diagnostics["required_answer_claim_indices"] == list(range(6))
     assert diagnostics["missing_answer_claim_indices"] == []
-    assert diagnostics["required_semantic_answer_indices"] == [0, 1, 2]
+    assert diagnostics["required_semantic_answer_indices"] == [0, 1, 2, 3]
     assert diagnostics["missing_semantic_answer_indices"] == [0, 1, 2]
     assert diagnostics["entity_distinction_passed"] is True
     assert diagnostics["airline_relationship_passed"] is False

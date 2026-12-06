@@ -318,3 +318,241 @@ def test_overview_prompts_forbid_product_background_inference():
     assert "general industry" in map_prompt
     assert "closed evidence boundary" in reduce_prompt
     assert "product's features" in final_prompt
+
+
+def test_ar09_english_claim_receives_exact_arabic_source_interpretation(monkeypatch):
+    from Backend.rag_system import chain
+
+    video_id = "fAd2nKfrDB8"
+    question = "How does the speaker describe the role of sound in guiding perception?"
+    claim = (
+        "The speaker describes sound as an important compass for our perception "
+        "of the world."
+    )
+    source = (
+        "الصوت هو بوصلة مهمة جداً لإدراكنا للعالم. "
+        "الصوت بيشيل إشارات عن العالم مكناش هنعرفها بالرؤية لوحدها. "
+        "كأن الصوت فعلاً بيغير شكل إللي بنشوفه قدامنا."
+    )
+    document = Document(
+        page_content=source,
+        metadata={
+            "chunk_id": "ar-perception-1",
+            "video_id": video_id,
+            "start": 190.0,
+            "end": 205.0,
+            "language_code": "ar",
+        },
+    )
+    observed = {}
+
+    def fake_assessment(analysis, passages, client, **kwargs):
+        observed["passage"] = passages[0]
+        return SimpleNamespace(
+            diagnostics=SimpleNamespace(
+                status=AssessmentRunStatus.COMPLETED,
+                error_code=None,
+                input_chars=2000,
+                input_limit_chars=kwargs["max_input_chars"],
+                passage_count=len(passages),
+                aspect_count=len(analysis.aspects),
+                request_count=1,
+                elapsed_ms=1.0,
+                input_tokens=100,
+                output_tokens=50,
+                finish_reason="stop",
+                output_chars=120,
+                validation_error_code=None,
+            ),
+            assessments=[
+                SimpleNamespace(
+                    aspect_id="claim_01",
+                    status=EvidenceSupportStatus.SUPPORTED,
+                    support_score=0.95,
+                    supporting_evidence=(
+                        EvidenceReference(video_id, "ar-perception-1", 190.0, 205.0),
+                    ),
+                )
+            ],
+            notes=(SimpleNamespace(
+                aspect_id="claim_01",
+                summary="The registered Arabic caption explicitly describes sound as a compass for perception.",
+            ),),
+        )
+
+    monkeypatch.setattr(
+        claim_verification,
+        "assess_evidence_support",
+        fake_assessment,
+    )
+    interpretations = chain._registered_source_interpretations_for_question(
+        video_id,
+        question,
+    )
+    result = claim_verification.verify_answer_claims(
+        answer=f"1. {claim}",
+        question=question,
+        video_id=video_id,
+        retrieved_results=[(document, 0.49)],
+        included_chunk_ids=["ar-perception-1"],
+        prompt_visible_context=source,
+        client=object(),
+        fallback_answer="I couldn't find enough information about that in the video.",
+        structured_claims=[
+            {
+                "text": claim,
+                "evidence_chunk_ids": ["ar-perception-1"],
+                "is_backup": False,
+            }
+        ],
+        registered_source_interpretations=interpretations,
+    )
+
+    passage = observed["passage"]
+    assert passage.transcript_language == "ar"
+    assert "الصوت هو بوصلة مهمة" in passage.text
+    assert any(
+        "Sound is an important compass for our perception of the world"
+        in item
+        for item in passage.registered_interpretations
+    )
+    assert result["supported_claim_count"] == 1
+    assert result["answer"].startswith("1. The speaker describes sound")
+    assert result["supported_chunk_ids"] == ["ar-perception-1"]
+    assert result["assessment_registered_interpretation_chunk_ids"] == [
+        "ar-perception-1"
+    ]
+
+
+def test_ar09_unstructured_claims_reserve_registered_arabic_passage_without_direct_ids(monkeypatch):
+    from Backend.rag_system import chain
+
+    video_id = "fAd2nKfrDB8"
+    question = "How does the speaker describe the role of sound in guiding perception?"
+    first_claim = (
+        "The speaker describes sound as an important compass for our perception of the world."
+    )
+    second_claim = (
+        "The speaker explains that sound carries information about the world that vision alone cannot provide."
+    )
+    mapped_source = (
+        "الصوت هو بوصلة مهمة جداً لإدراكنا للعالم. "
+        "الصوت بيشيل إشارات عن العالم مكناش هنعرفها بالرؤية لوحدها."
+    )
+    documents = []
+    filler_texts = []
+    for index in range(12):
+        text = f"يتناول المتحدث مثالاً عاماً رقم {index + 1} عن طبيعة الصوت."
+        filler_texts.append(text)
+        documents.append(Document(
+            page_content=text,
+            metadata={
+                "chunk_id": f"filler-{index + 1}",
+                "video_id": video_id,
+                "start": float(index * 20),
+                "end": float(index * 20 + 10),
+                "language_code": "ar",
+            },
+        ))
+
+    mapped_document = Document(
+        page_content=mapped_source,
+        metadata={
+            "chunk_id": "ar-perception-mapped",
+            "video_id": video_id,
+            "start": 190.0,
+            "end": 205.0,
+            "language_code": "ar",
+        },
+    )
+    retrieved = [(document, 0.7 + index * 0.01) for index, document in enumerate(documents)]
+    retrieved.append((mapped_document, 0.49))
+    included_ids = [
+        *[f"filler-{index + 1}" for index in range(12)],
+        "ar-perception-mapped",
+    ]
+    prompt_context = "\n".join([*filler_texts, mapped_source])
+    observed = {}
+
+    def fake_assessment(analysis, passages, client, **kwargs):
+        observed["passages"] = tuple(passages)
+        references = (
+            EvidenceReference(
+                video_id,
+                "ar-perception-mapped",
+                190.0,
+                205.0,
+            ),
+        )
+        return SimpleNamespace(
+            diagnostics=SimpleNamespace(
+                status=AssessmentRunStatus.COMPLETED,
+                error_code=None,
+                input_chars=4000,
+                input_limit_chars=kwargs["max_input_chars"],
+                passage_count=len(passages),
+                aspect_count=len(analysis.aspects),
+                request_count=1,
+                elapsed_ms=1.0,
+                input_tokens=200,
+                output_tokens=100,
+                finish_reason="stop",
+                output_chars=300,
+                validation_error_code=None,
+            ),
+            assessments=[
+                SimpleNamespace(
+                    aspect_id=aspect.aspect_id,
+                    status=EvidenceSupportStatus.SUPPORTED,
+                    support_score=0.95,
+                    supporting_evidence=references,
+                )
+                for aspect in analysis.aspects
+            ],
+            notes=[
+                SimpleNamespace(
+                    aspect_id=aspect.aspect_id,
+                    summary="The exact Arabic source phrases support the registered English interpretation.",
+                )
+                for aspect in analysis.aspects
+            ],
+        )
+
+    monkeypatch.setattr(
+        claim_verification,
+        "assess_evidence_support",
+        fake_assessment,
+    )
+    answer = f"{first_claim} {second_claim}"
+    result = claim_verification.verify_answer_claims(
+        answer=answer,
+        question=question,
+        video_id=video_id,
+        retrieved_results=retrieved,
+        included_chunk_ids=included_ids,
+        prompt_visible_context=prompt_context,
+        client=object(),
+        fallback_answer="I couldn't find enough information about that in the video.",
+        registered_source_interpretations=(
+            chain._registered_source_interpretations_for_question(video_id, question)
+        ),
+    )
+
+    selected_passages = observed["passages"]
+    mapped_passage = next(
+        passage for passage in selected_passages
+        if passage.references[0].chunk_id == "ar-perception-mapped"
+    )
+    assert len(selected_passages) == claim_verification.MAX_PASSAGES
+    assert mapped_passage.transcript_language == "ar"
+    assert "الصوت هو بوصلة مهمة" in mapped_passage.text
+    assert len(mapped_passage.registered_interpretations) == 2
+    assert result["supported_claim_count"] == 2
+    assert result["removed_claim_count"] == 0
+    assert result["supported_chunk_ids"] == ["ar-perception-mapped"]
+    assert result["assessment_registered_interpretation_chunk_ids"] == [
+        "ar-perception-mapped"
+    ]
+    assert result["candidate_claim_manifest"] == []
+
+

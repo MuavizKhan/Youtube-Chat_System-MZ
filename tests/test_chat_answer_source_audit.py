@@ -1197,6 +1197,7 @@ def test_q07_live_shaped_context_fallback_passes_financial_and_timestamp_contrac
                 "citation_chunk_ids": [108, 124, 153, 221],
             },
             "generation": {
+                "grounded_financial_fallback_used": True,
                 "context_budget": {
                     "budget_chars": 8000,
                     "original_chars": len(context),
@@ -1218,6 +1219,21 @@ def test_q07_live_shaped_context_fallback_passes_financial_and_timestamp_contrac
         group["represented_in_plain_text_timestamp_summary"]
         for group in audit["annotated_evidence_groups"]
     )
+
+    numbered_answer = answer
+    for index, label in enumerate(
+        ("Investment", "DRT debt", "Debt certificate", "Ministry of Finance recovery report"),
+        start=1,
+    ):
+        numbered_answer = numbered_answer.replace(
+            f"- {label}:",
+            f"{index}. {label}:",
+        )
+    response["answer"] = numbered_answer
+    numbered_audit = analyze_response(_case("Q07"), response)
+    assert "financial_fallback_statements_are_structured" not in (
+        numbered_audit["quality"]["failed_checks"]
+    ), numbered_audit["quality"]["failed_checks"]
 
 
 def test_timestamp_mojibake_using_windows_punctuation_is_detected():
@@ -2287,6 +2303,52 @@ def test_q04_q10_claim_contract_requires_speaker_neutral_money_stopped_phrase(ca
     )
     assert fallback_checks[0]["passed"] is True, fallback_checks
 
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("missing_text", "missing_check"),
+    [
+        ("the global financial crisis", "answer_requirement_global_financial_crisis"),
+        ("money stopped and it got dry", "answer_requirement_liquidity_event"),
+        (
+            "government policies that did not help and mounting losses",
+            "answer_requirement_policy_and_losses",
+        ),
+        (
+            "the refusal to let Etihad invest as the final straw",
+            "answer_requirement_etihad_final_straw",
+        ),
+    ],
+)
+def test_q10_answer_quality_requires_each_registered_failure_claim(
+    missing_text, missing_check
+):
+    case = next(
+        item for item in PHASE11_0_AUDIT_CASES if item["id"] == "Q10"
+    )
+    answer = (
+        "The discussion places Kingfisher Airlines' difficulties after 2008 "
+        "in the context of the global financial crisis. It describes how "
+        "money stopped and it got dry. Mallya also points to government "
+        "policies that did not help and mounting losses. He identifies the "
+        "refusal to let Etihad invest as the final straw and says he had run "
+        "out of options."
+    )
+    complete_checks = {
+        check["name"]: check["passed"]
+        for check in _answer_quality_checks(case, answer)
+    }
+    assert complete_checks["answer_requirement_global_financial_crisis"] is True
+    assert complete_checks["answer_requirement_liquidity_event"] is True
+    assert complete_checks["answer_requirement_policy_and_losses"] is True
+    assert complete_checks["answer_requirement_etihad_final_straw"] is True
+
+    incomplete_answer = answer.replace(missing_text, "other circumstances")
+    incomplete_checks = {
+        check["name"]: check["passed"]
+        for check in _answer_quality_checks(case, incomplete_answer)
+    }
+    assert incomplete_checks[missing_check] is False
+
 
 def test_q06_claim_contract_requires_personality_surrogate_and_water_business():
     unsupported = (
@@ -2567,6 +2629,65 @@ def test_q08_requires_named_official_for_bank_payment_in_answer_claim():
     supported_by_name = {check["name"]: check["passed"] for check in supported_checks}
     assert supported_by_name["q08_banks_fully_paid_claim_attributed"] is True
 
+def test_q05_normalizer_neutralizes_pronoun_led_operational_attribution():
+    question = (
+        "How does Vijay Mallya describe the challenges he faced "
+        "while running Kingfisher Airlines?"
+    )
+    answer = (
+        "1. Vijay Mallya says he put in 3,000 crore of UB Group money. "
+        "2. The 2008 global financial crisis affected the aviation sector and "
+        "money stopped flowing. "
+        "3. He also notes that the airline could not pay oil bills, airport fees "
+        "and landing charges, and that the working capital cycle got disrupted, "
+        "creating a cash-flow problem."
+    )
+    case = next(case for case in PHASE11_0_AUDIT_CASES if case["id"] == "Q05")
+
+    raw_checks = {
+        check["name"]: check["passed"]
+        for check in _answer_quality_checks(case, answer)
+    }
+    assert raw_checks["answer_requirement_oil_bill_nonpayment"] is True
+    assert raw_checks["q05_operational_claims_speaker_neutral"] is False
+
+    corrected, corrections = chain_module._normalize_registered_transcript_answer(
+        question=question,
+        answer=answer,
+        video_id="MdeQMVBuGgY",
+    )
+
+    assert "He also notes" not in corrected
+    assert (
+        "The discussion describes how the airline could not pay oil bills"
+        in corrected
+    )
+    assert "and how the working capital cycle got disrupted" in corrected
+    assert "Vijay Mallya says he put in 3,000 crore of UB Group money" in corrected
+    assert "neutralized_q05_operational_claim_speaker_attribution" in corrections
+
+    corrected_checks = {
+        check["name"]: check["passed"]
+        for check in _answer_quality_checks(case, corrected)
+    }
+    assert all(corrected_checks.values()), corrected_checks
+
+    unrelated, unrelated_corrections = chain_module._normalize_registered_transcript_answer(
+        question="Tell me about Kingfisher Airlines.",
+        answer=answer,
+        video_id="MdeQMVBuGgY",
+    )
+    other_video, other_video_corrections = chain_module._normalize_registered_transcript_answer(
+        question=question,
+        answer=answer,
+        video_id="UnregisteredVideo",
+    )
+    assert unrelated == answer
+    assert unrelated_corrections == []
+    assert other_video == answer
+    assert other_video_corrections == []
+
+
 def test_q05_audit_accepts_live_unpaid_bills_oil_bills_wording():
     case = next(case for case in PHASE11_0_AUDIT_CASES if case["id"] == "Q05")
     live_wording = (
@@ -2579,6 +2700,26 @@ def test_q05_audit_accepts_live_unpaid_bills_oil_bills_wording():
         for check in _answer_quality_checks(case, live_wording)
     }
     assert live_checks["answer_requirement_oil_bill_nonpayment"] is True
+
+    could_not_pay_oil_bills = (
+        "The discussion describes how the airline could not pay oil bills, "
+        "airport fees and landing charges."
+    )
+    could_not_pay_checks = {
+        check["name"]: check["passed"]
+        for check in _answer_quality_checks(case, could_not_pay_oil_bills)
+    }
+    assert could_not_pay_checks["answer_requirement_oil_bill_nonpayment"] is True
+
+    paid_oil_bills_with_unpaid_airport_fees = (
+        "Oil bills were paid, but the airline could not pay airport fees "
+        "and landing charges."
+    )
+    paid_oil_checks = {
+        check["name"]: check["passed"]
+        for check in _answer_quality_checks(case, paid_oil_bills_with_unpaid_airport_fees)
+    }
+    assert paid_oil_checks["answer_requirement_oil_bill_nonpayment"] is False
 
     # The full 43-case run produced this semantically equivalent construction:
     # the oil bills, airport fees and landing charges are the collective

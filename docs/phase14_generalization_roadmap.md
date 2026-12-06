@@ -1,0 +1,177 @@
+# Phase 14 — Post-merge acceptance, generalization, and production readiness
+
+**Status:** Phase 14.0 execution branch created; live acceptance pending  
+**Branch:** `phase/14-0-post-merge-acceptance-20261205`  
+**Base commit:** `e7a9a95166da836d5d69748bf72dbf6f53fa07a2`  
+**Base:** merged Phase 13 work on `main`  
+**Principle:** validate the integrated system before changing production behavior.
+
+## Why this order
+
+Phase 13 changed whole-video answer generation, timeline recovery, and technical-identifier handling. The correct next step is not to close the older Phase 11.0 issue or start another feature implementation. First, establish that the merged system still passes its existing acceptance contracts. Then broaden the test population, harden browser/indexing behavior, and address production-operational concerns based on observed evidence.
+
+Issue [#142](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/142) remains open until Phase 14.0's post-merge checks and its original completion criteria have been reviewed. The older 43/43 consolidated report from 2026-11-19 is useful historical evidence, but it predates the Phase 13 merges and is not a substitute for a fresh post-merge run.
+
+## Phase 14.0 — Fresh post-merge acceptance
+
+**Goal:** demonstrate that the merged code passes the known contracts without changing the accepted RAG configuration or overwriting pilot indexes.
+
+### Gate 0 — Reproducible runner and regression baseline
+
+1. Sync this branch and confirm a clean working tree.
+2. Record the full 40-character runner SHA. The backend and all audit batches must use that same checked-out commit.
+3. Run the complete automated suite, bytecode compilation, and whitespace/diff checks:
+   - `.\.venv\Scripts\python.exe -m pytest -q`
+   - `.\.venv\Scripts\python.exe -m compileall -q Backend tests`
+   - `git diff --check`
+4. Do not begin live acceptance if the tree is dirty, the tests fail, or the backend is running code from another commit.
+
+### Gate 1 — Fresh 43-case answer/source audit
+
+Use the frozen Phase 10.11 acceptance index and configuration only:
+
+- Namespace: `phase10-10-acceptance-minilm-20261023`
+- Embedding model: `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`
+- Citation policy: `prompt_included_chunks`
+- `top_k=4`, `fetch_k=10`, `lambda_mult=0.7`, `max_distance=1.3`
+- Context expansion/max chunks: `1/12`
+- Dense semantic k/fetch k: `24/32`
+- Dense anchor limit/min gap: `12/2`
+- Dense context max chunks: `16`
+- Dense facet rerank weight: `0.5`
+- Reranker disabled
+
+Follow the nine-batch procedure in [Phase 11.6 resumable live acceptance](phase11_6_resumable_live_acceptance.md). Use unique report filenames. Keep every original report. Retry only transport-failed cases; never rerun a successful HTTP response just to select a more favorable stochastic answer. All batches and any retries must be produced by the same clean runner commit and backend instance/configuration.
+
+**Pass criteria:** one consolidated report with exactly 43 unique cases, 43 successful requests, no missing/duplicate cases, all per-case quality checks passing, consistent effective configuration, and an exact match to the frozen configuration. A subset report is diagnostic only and cannot pass this gate.
+
+### Gate 2 — Isolated unseen-video indexing smoke
+
+Run the existing five-case manifest and runner documented in [Phase 11.0 unseen-video generalization](phase11_0_unseen_video.md). Both the backend and smoke process must use:
+
+```powershell
+$env:RAG_INDEX_NAMESPACE = "phase11-0-unseen-video-smoke"
+```
+
+Save the report to a unique Phase 14 filename rather than overwriting the historical default report. The required evidence is:
+
+- all five manifest cases pass;
+- at least two previously unregistered videos pass;
+- both auto-generated and publisher-uploaded caption tracks are observed;
+- short and long caption timeline classes are observed from transcript timestamps;
+- every repeated index request returns `ready/reuse` and leaves the persisted index file hashes unchanged;
+- the stable transcript failure behavior remains covered by automated tests or a verified, correctly classified live negative case.
+
+Do not weaken the manifest's coverage requirements to make a run pass. If a candidate video no longer provides the expected caption track or timeline class, record that result and replace it only with a verified candidate.
+
+### Gate 3 — Whole-video overview and technical-identifier checks
+
+Run the Phase 13 whole-video acceptance script against more than one already-indexed video, including different transcript lengths and content types. Use a dedicated validation namespace such as:
+
+```powershell
+$env:RAG_INDEX_NAMESPACE = "phase14-0-overview-smoke-20261205"
+```
+
+Do not run overview experiments against the frozen Phase 10.11 benchmark namespace or the unseen-video smoke namespace. Capture the complete diagnostics for each video, not only the final pass/fail line.
+
+For every overview run, inspect:
+
+- answer-evidence verification completed;
+- verified timeline coverage is 1.0;
+- at least seven distinct verified points are retained for the seven-point acceptance prompt;
+- terminal/end-cap requirements pass whenever a substantive end-cap candidate exists;
+- source chunk IDs and timestamps resolve to the indexed transcript;
+- any recovery attempt reports which missing buckets were recovered and whether batches remain unprocessed.
+
+Also run a positive technical-identifier check using a video whose title/chapter metadata contains the correct technical name (the Ollama example already used in development) and a negative control that contains a legitimate plural such as “actors”. Confirm the metadata improves spelling fidelity without becoming factual evidence and without changing valid grammar.
+
+A passing result on a few videos is representative evidence only. It does not establish that every YouTube video works.
+
+### Gate 4 — Provenance and no-contamination review
+
+For the videos indexed during Phase 14, inspect their `metadata.json` and confirm that:
+
+- `transcript_source` identifies the actual acquisition path;
+- `transcript_fingerprint` is present and corresponds to the staged/indexed transcript;
+- transcript language, generated/manual status, and timestamp statistics match the observed track;
+- repeat indexing reuses the same index and does not rewrite its persisted files.
+
+The current Phase 11.0 smoke runner reports language/track/timeline statistics and repeated-index hashes, but it does not yet make transcript provenance a pass/fail assertion. Therefore provenance must be reviewed explicitly in Phase 14.0; a later runner improvement may automate it once the expected provenance contract is confirmed from actual index metadata.
+
+Keep these namespaces distinct:
+
+| Test | Namespace |
+|---|---|
+| 43-case answer/source audit | `phase10-10-acceptance-minilm-20261023` |
+| Unseen-video indexing smoke | `phase11-0-unseen-video-smoke` |
+| Whole-video overview / identifier validation | `phase14-0-overview-smoke-20261205` |
+
+Do not rebuild or mutate the five accepted pilot indexes as part of the smoke or overview tests.
+
+### Phase 14.0 exit decision
+
+Phase 14.0 is complete only after the regression baseline, full 43-case report, unseen-video smoke, whole-video overview checks, identifier positive/negative controls, and provenance review have been examined together. Any failure must be classified before code changes:
+
+- transport/quota failure: retry only the affected transport-failed case within the documented retry policy;
+- semantic/quality failure: inspect the answer, prompt-visible evidence, retrieval trace, and verifier result; fix the root cause on a new commit, then rerun the affected regression and the full required acceptance on that new commit;
+- caption/indexing failure: preserve the failed report and acquisition diagnostics; do not silently substitute another transcript source;
+- configuration/provenance mismatch: stop the run and correct the environment/index provenance before continuing.
+
+Do not close issue #142 until its original criteria are demonstrably satisfied on the integrated code. Urdu remains unverified and must not be advertised as supported until an actual publisher-uploaded Urdu-script caption track has passed end-to-end verification. That limitation is recorded explicitly and is not waived by English/Hindi/Arabic results.
+
+## Phase 14.1 — Unseen-video generalization corpus
+
+**Starts after Phase 14.0 passes.**
+
+Build a larger, reproducible corpus of public videos with captions actually available in the YouTube player. Select videos across:
+
+- short, medium, and long transcript timelines;
+- auto-generated and publisher-uploaded tracks;
+- verified supported languages;
+- different content domains, speaking styles, accents, and transcript density;
+- ordinary timed-text retrieval and browser-rendered transcript-panel acquisition where available.
+
+For every candidate, verify the caption track and language before registering it. Record the video ID, channel/title, expected language, track type, measured transcript timeline span, actual acquisition path, and test rationale. Keep the existing 43-case suite and five-case smoke manifest frozen; store the expanded corpus in a separate manifest and namespace.
+
+The objective is to expose generalization failures, not to maximize a pass count. A failed case must retain its original diagnostics and be triaged for a root cause. Do not add video-ID-specific production behavior as a shortcut.
+
+## Phase 14.2 — Browser caption and indexing lifecycle reliability
+
+**Starts after the Phase 14.1 corpus and failure taxonomy exist.**
+
+Exercise the real extension-to-backend route, not only direct backend indexing:
+
+- YouTube player response with direct timed-text captions;
+- transcript-panel capture when direct caption retrieval is gated;
+- caption panel loading/virtualization and video navigation races;
+- multiple tabs and duplicate prepare requests;
+- retry, timeout, worker restart, and interrupted durable jobs;
+- changed caption fingerprints and rebuild/reuse decisions;
+- unsupported language, disabled captions, unavailable video, and no-caption outcomes;
+- safe, actionable extension messages without internal tracebacks, paths, or secrets.
+
+Add automated regression coverage for every reproduced root cause. Keep browser acquisition, durable job processing, transcript provenance, and RAG answer acceptance as separately observable stages.
+
+## Phase 14.3 — Production readiness
+
+**Starts after generalization and lifecycle reliability are stable.**
+
+Review and implement, as separately scoped changes:
+
+- bounded retention and cleanup for `data/browser_transcripts` and related temporary data;
+- privacy, data isolation, authentication, request limits, and safe logging for any shared deployment;
+- provider quota budgeting, queue fairness, durable-job recovery, and operational diagnostics;
+- extension installation/update flow, permissions, user-facing status, and recovery guidance;
+- deployment, monitoring, and rollback procedures.
+
+A video with no available caption track cannot be processed by the current caption path. An audio-to-text fallback is a separate product/legal/privacy design decision; it must not be quietly implied by the phrase “any video”.
+
+## Change-control rules for all Phase 14 work
+
+1. Preserve the accepted Phase 10.11 configuration and frozen 43-case suite unless a separately reviewed decision explicitly changes them.
+2. Keep every live report, including failed reports; never overwrite evidence.
+3. Do not mix reports from different runner commits or effective backend configurations.
+4. Do not retry successful semantic responses merely to obtain a better stochastic answer.
+5. Keep test namespaces isolated and verify the backend and runner agree on the namespace before indexing.
+6. Prefer a minimal root-cause fix with regression coverage over a video-specific patch.
+7. Report exactly what was tested. “Passed this corpus” is not equivalent to “works for all YouTube videos”.

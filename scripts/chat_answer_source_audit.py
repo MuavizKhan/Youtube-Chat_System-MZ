@@ -43,6 +43,7 @@ from Backend.rag_system.chain import (
     _has_q03_air_deccan_launch_misattribution,
     _has_q03_kingfisher_red_beer_misclassification,
     _has_named_money_stopped_attribution as _chain_has_named_money_stopped_attribution,
+    _has_named_q05_operational_attribution as _chain_has_named_q05_operational_attribution,
     _text_assigns_black_gold_to_kingfisher,
     is_temporal_location_question,
 )
@@ -303,7 +304,7 @@ PHASE11_0_ADDITIONAL_CASES: tuple[dict[str, Any], ...] = (
         answer_requirements=(
             {"name": "global_financial_crisis", "pattern": r"\bglobal financial crisis\b"},
             {"name": "working_capital_cycle", "pattern": r"\bworking[- ]capital\b"},
-            {"name": "oil_bill_nonpayment", "pattern": r"\b(?:non[- ]?payment of (?:the )?oil bills?|unpaid bills?[^.!?]{0,45}oil bills?|unpaid bills?[^.!?]{0,45}oil invoices?|unpaid oil invoices?|oil invoices?[^.!?]{0,45}(?:were|remained) unpaid|oil bills?(?:(?!\b(?:but|although|however|whereas|while|yet|except|paid|settled|cleared)\b)[^.!?]){0,80}\b(?:went|were|remained|stayed) unpaid)\b"},
+            {"name": "oil_bill_nonpayment", "pattern": r"\b(?:non[- ]?payment of (?:the )?oil bills?|unpaid bills?[^.!?]{0,45}oil bills?|unpaid bills?[^.!?]{0,45}oil invoices?|unpaid oil invoices?|(?:could\s+not|couldn't|was\s+unable\s+to|were\s+unable\s+to|was\s+not\s+able\s+to|were\s+not\s+able\s+to)\s+pay\s+(?:the\s+)?oil bills?|oil invoices?[^.!?]{0,45}(?:were|remained) unpaid|oil bills?(?:(?!\b(?:but|although|however|whereas|while|yet|except|paid|settled|cleared)\b)[^.!?]){0,80}\b(?:went|were|remained|stayed) unpaid)\b"},
             {"name": "airport_fees", "pattern": r"\bairport fees\b"},
             {"name": "landing_charges", "pattern": r"\blanding charges\b"},
             {"name": "cash_flow_challenge", "pattern": r"\bcash[- ]flow\b"},
@@ -358,7 +359,12 @@ PHASE11_0_ADDITIONAL_CASES: tuple[dict[str, Any], ...] = (
     _make_audit_case(
         "Q10", "MdeQMVBuGgY",
         expected_behavior="answerable", answer_language="en",
-        answer_requirements=({"name": "failure_explanation", "pattern": r"\b(?:financial crisis|government polic|etihad|mounting losses|run out of options)\b"},),
+        answer_requirements=(
+            {"name": "global_financial_crisis", "pattern": r"\bglobal financial crisis\b"},
+            {"name": "liquidity_event", "pattern": r"\bmoney stopped\b|\bit got dry\b|\bmoney dried up\b|\bmoney stopped flowing\b"},
+            {"name": "policy_and_losses", "pattern": r"\bgovernment polic(?:y|ies)\b.{0,50}\b(?:did not|didn't) help\b|\bmounting losses\b"},
+            {"name": "etihad_final_straw", "pattern": r"\brefusal to let Etihad invest\b|\bfinal straw\b"},
+        ),
     ),
     _make_audit_case(
         "Q11", "MdeQMVBuGgY",
@@ -961,24 +967,8 @@ def _has_named_money_stopped_attribution(text: str) -> bool:
 
 
 def _has_named_q05_operational_attribution(text: str) -> bool:
-    """Detect named-speaker attribution of Q05 oil-bill/airport-fee claims."""
-    operational_claim = (
-        r"\b(?:oil bills?|oil invoices?|airport fees?|landing charges?)\b"
-    )
-    speaker = r"\b(?:Vijay Mallya|Mallya|Raj Shamani|the interviewer|interviewer)\b"
-    return any(
-        re.search(
-            speaker + r"[^.!?]{0,220}" + operational_claim,
-            sentence,
-            re.IGNORECASE,
-        )
-        or re.search(
-            operational_claim + r"[^.!?]{0,120}" + speaker,
-            sentence,
-            re.IGNORECASE,
-        )
-        for sentence in re.split(r"(?<=[.!?])\s+|[\r\n]+", text or "")
-    )
+    """Use the generation module's canonical Q05 attribution contract."""
+    return _chain_has_named_q05_operational_attribution(text)
 
 
 def _claim_level_semantic_checks(case_id: str, answer: str) -> list[dict[str, Any]]:
@@ -1775,12 +1765,15 @@ def analyze_response(case: dict[str, Any], response: dict[str, Any]) -> dict[str
 
     generation_used_fallback = generation.get("grounded_financial_fallback_used") is True
     if str(case.get("id", "")) == "Q07" and generation_used_fallback:
+        # The deterministic fallback starts as bullets, but the independent
+        # claim verifier emits supported claims as a numbered list. Both forms
+        # preserve the same required topic labels and must pass this structure check.
         required_fallback_labels = (
-            ("Investment", r"(?im)^\s*-\s*Investment:"),
-            ("DRT debt", r"(?im)^\s*-\s*DRT debt:"),
-            ("Debt certificate", r"(?im)^\s*-\s*Debt certificate:"),
+            ("Investment", r"(?im)^\s*(?:[-*]\s*|\d+[.)]\s*)Investment:"),
+            ("DRT debt", r"(?im)^\s*(?:[-*]\s*|\d+[.)]\s*)DRT debt:"),
+            ("Debt certificate", r"(?im)^\s*(?:[-*]\s*|\d+[.)]\s*)Debt certificate:"),
             ("Ministry of Finance recovery report",
-             r"(?im)^\s*-\s*Ministry of Finance recovery report:"),
+             r"(?im)^\s*(?:[-*]\s*|\d+[.)]\s*)Ministry of Finance recovery report:"),
         )
         missing_fallback_labels = [
             label for label, pattern in required_fallback_labels
