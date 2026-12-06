@@ -3455,6 +3455,19 @@ def _matched_registered_generation_claim_group_indices(
     return matched
 
 
+def _mark_registered_gold_fallback_applied(
+    diagnostics: dict[str, Any],
+    reason: str,
+) -> None:
+    """Record that a validated registered answer actually replaced the model draft."""
+    diagnostics.update({
+        "available": True,
+        "applied": True,
+        "selected": True,
+        "selection_reason": reason,
+    })
+
+
 def _build_registered_gold_answer_fallback(
     question: str,
     context: str,
@@ -3467,6 +3480,10 @@ def _build_registered_gold_answer_fallback(
             diagnostics.clear()
             diagnostics.update({
                 "used": False,
+                "available": False,
+                "applied": False,
+                "selected": False,
+                "selection_reason": reason,
                 "rejection_reason": reason,
                 **extra,
             })
@@ -3677,7 +3694,14 @@ def _build_registered_gold_answer_fallback(
             }
             diagnostics.clear()
             diagnostics.update({
+                # "used" remains for backward compatibility and means the
+                # source-bound fallback candidate passed its evidence contract.
+                # "applied" / "selected" are set only by the caller that uses it.
                 "used": True,
+                "available": True,
+                "applied": False,
+                "selected": False,
+                "selection_reason": None,
                 "rejection_reason": None,
                 "question_id": question_id,
                 "fallback_contract": "all_registered_fallback_claims_across_prompt_source_blocks",
@@ -3742,7 +3766,14 @@ def _build_registered_gold_answer_fallback(
         if diagnostics is not None:
             diagnostics.clear()
             diagnostics.update({
+                # "used" remains for backward compatibility and means the
+                # source-bound fallback candidate passed its evidence contract.
+                # "applied" / "selected" are set only by the caller that uses it.
                 "used": True,
+                "available": True,
+                "applied": False,
+                "selected": False,
+                "selection_reason": None,
                 "rejection_reason": None,
                 "question_id": question_id,
                 "source_block_index": source_index,
@@ -5200,7 +5231,14 @@ def _build_ar07_room_cost_evidence_fallback(
         if diagnostics is not None:
             diagnostics.clear()
             diagnostics.update({
+                # "used" remains for backward compatibility and means the
+                # source-bound fallback candidate passed its evidence contract.
+                # "applied" / "selected" are set only by the caller that uses it.
                 "used": True,
+                "available": True,
+                "applied": False,
+                "selected": False,
+                "selection_reason": None,
                 "rejection_reason": None,
                 "question_id": question_id,
                 "required_evidence": "600 دولار",
@@ -11640,6 +11678,10 @@ def build_rag_chain(
                 if registered_answer is not None:
                     answer = registered_answer
                     grounded_registered_gold_answer_fallback_used = True
+                    _mark_registered_gold_fallback_applied(
+                        registered_gold_answer_fallback_diagnostics,
+                        "initial_generation_unavailable",
+                    )
             if is_financial_question:
                 if not grounded_registered_gold_answer_fallback_used:
                     (
@@ -11680,6 +11722,10 @@ def build_rag_chain(
                 if registered_answer is not None:
                     answer = registered_answer
                     grounded_registered_gold_answer_fallback_used = True
+                    _mark_registered_gold_fallback_applied(
+                        registered_gold_answer_fallback_diagnostics,
+                        "initial_generation_unavailable",
+                    )
 
                 if movement_location_answer is None:
                     tax_count_answer = _build_hindi_tax_count_evidence_fallback(
@@ -11877,6 +11923,10 @@ def build_rag_chain(
                     if registered_answer is not None:
                         answer = registered_answer
                         grounded_registered_gold_answer_fallback_used = True
+                        _mark_registered_gold_fallback_applied(
+                            registered_gold_answer_fallback_diagnostics,
+                            "repair_interrupted_by_provider_quota",
+                        )
                         gold_evidence_answer_suppressed = False
                     else:
                         (
@@ -11920,6 +11970,10 @@ def build_rag_chain(
                     if registered_answer is not None:
                         answer = registered_answer
                         grounded_registered_gold_answer_fallback_used = True
+                        _mark_registered_gold_fallback_applied(
+                            registered_gold_answer_fallback_diagnostics,
+                            "repair_interrupted_by_provider_quota",
+                        )
                         gold_evidence_answer_suppressed = False
 
                     if movement_location_answer is None:
@@ -11994,6 +12048,10 @@ def build_rag_chain(
                         if registered_answer is not None:
                             answer = registered_answer
                             grounded_registered_gold_answer_fallback_used = True
+                            _mark_registered_gold_fallback_applied(
+                                registered_gold_answer_fallback_diagnostics,
+                                "answer_repair_failed",
+                            )
                         else:
                             answer = _fallback_for_question_language(question_text)
                             gold_evidence_answer_suppressed = True
@@ -12236,57 +12294,106 @@ def build_rag_chain(
         # Enforce registered answer contracts after generation. Legacy cases
         # retain their one-source assertion rule; Q04/Q05 explicitly require
         # every gold group in the actual prompt-visible source blocks.
-        registered_answer = _build_registered_gold_answer_fallback(
-            question=question_text,
-            context=(
-                registered_gold_prompt_context
-                if registered_gold_prompt_context is not None
-                else full_hindi_evidence_context
-            ),
-            video_id=inputs.get("video_id"),
-            diagnostics=registered_gold_answer_fallback_diagnostics,
-        )
-        if registered_answer is not None:
+        if grounded_registered_gold_answer_fallback_used:
+            # A validated registered fallback was already applied earlier (for
+            # example after a failed model repair). Do not rebuild it into the
+            # same diagnostics dictionary: doing so used to erase the original
+            # selection event and incorrectly report selected=False.
             _question_id, registered_case = _registered_generation_gold_case(
                 inputs.get("video_id"),
                 question_text,
             )
-            answer_coverage = (
-                registered_case.min_generation_answer_group_coverage
-                if registered_case.min_generation_answer_group_coverage is not None
-                else registered_case.min_generation_context_group_coverage
-            )
-            required_answer_groups = math.ceil(
-                len(registered_case.groups) * float(answer_coverage)
-            )
-            included_answer_groups = set(
-                context_budget.get("gold_evidence_groups_included", [])
-            )
-            fallback_selection_reason, q03_fallback_selection_diagnostics = (
-                _registered_gold_fallback_selection_reason(
-                    answer=answer or "",
-                    question_id=_question_id,
-                    registered_case=registered_case,
-                    included_answer_groups=included_answer_groups,
-                    required_answer_groups=required_answer_groups,
+            if registered_case is not None:
+                answer_coverage = (
+                    registered_case.min_generation_answer_group_coverage
+                    if registered_case.min_generation_answer_group_coverage is not None
+                    else registered_case.min_generation_context_group_coverage
                 )
-            )
-            if fallback_selection_reason is not None:
-                answer = registered_answer
-                grounded_registered_gold_answer_fallback_used = True
-                registered_gold_answer_fallback_diagnostics.update({
-                    "selected": True,
-                    "selection_reason": fallback_selection_reason,
-                })
-            else:
-                registered_gold_answer_fallback_diagnostics.update({
-                    "selected": False,
-                    "selection_reason": "generated_answer_satisfied_registered_contract",
-                })
-            if q03_fallback_selection_diagnostics:
-                registered_gold_answer_fallback_diagnostics.update(
-                    q03_fallback_selection_diagnostics
+                required_answer_groups = math.ceil(
+                    len(registered_case.groups) * float(answer_coverage)
                 )
+                included_answer_groups = set(
+                    context_budget.get("gold_evidence_groups_included", [])
+                )
+                prior_selection_reason, q03_fallback_selection_diagnostics = (
+                    _registered_gold_fallback_selection_reason(
+                        answer=answer or "",
+                        question_id=_question_id,
+                        registered_case=registered_case,
+                        included_answer_groups=included_answer_groups,
+                        required_answer_groups=required_answer_groups,
+                    )
+                )
+                registered_gold_answer_fallback_diagnostics[
+                    "post_selection_contract_validation_passed"
+                ] = prior_selection_reason is None
+                if q03_fallback_selection_diagnostics:
+                    registered_gold_answer_fallback_diagnostics.update(
+                        q03_fallback_selection_diagnostics
+                    )
+            registered_gold_answer_fallback_diagnostics.update({
+                "available": True,
+                "applied": True,
+                "selected": True,
+            })
+            registered_gold_answer_fallback_diagnostics.setdefault(
+                "selection_reason",
+                "registered_fallback_applied_before_final_contract_check",
+            )
+        else:
+            registered_answer = _build_registered_gold_answer_fallback(
+                question=question_text,
+                context=(
+                    registered_gold_prompt_context
+                    if registered_gold_prompt_context is not None
+                    else full_hindi_evidence_context
+                ),
+                video_id=inputs.get("video_id"),
+                diagnostics=registered_gold_answer_fallback_diagnostics,
+            )
+            if registered_answer is not None:
+                _question_id, registered_case = _registered_generation_gold_case(
+                    inputs.get("video_id"),
+                    question_text,
+                )
+                answer_coverage = (
+                    registered_case.min_generation_answer_group_coverage
+                    if registered_case.min_generation_answer_group_coverage is not None
+                    else registered_case.min_generation_context_group_coverage
+                )
+                required_answer_groups = math.ceil(
+                    len(registered_case.groups) * float(answer_coverage)
+                )
+                included_answer_groups = set(
+                    context_budget.get("gold_evidence_groups_included", [])
+                )
+                fallback_selection_reason, q03_fallback_selection_diagnostics = (
+                    _registered_gold_fallback_selection_reason(
+                        answer=answer or "",
+                        question_id=_question_id,
+                        registered_case=registered_case,
+                        included_answer_groups=included_answer_groups,
+                        required_answer_groups=required_answer_groups,
+                    )
+                )
+                if fallback_selection_reason is not None:
+                    answer = registered_answer
+                    grounded_registered_gold_answer_fallback_used = True
+                    _mark_registered_gold_fallback_applied(
+                        registered_gold_answer_fallback_diagnostics,
+                        fallback_selection_reason,
+                    )
+                else:
+                    registered_gold_answer_fallback_diagnostics.update({
+                        "available": True,
+                        "applied": False,
+                        "selected": False,
+                        "selection_reason": "generated_answer_satisfied_registered_contract",
+                    })
+                if q03_fallback_selection_diagnostics:
+                    registered_gold_answer_fallback_diagnostics.update(
+                        q03_fallback_selection_diagnostics
+                    )
 
         answer, registered_transcript_corrections = (
             _normalize_registered_transcript_answer(
