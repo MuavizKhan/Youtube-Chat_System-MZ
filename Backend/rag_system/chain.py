@@ -3826,6 +3826,12 @@ def _normalize_registered_transcript_answer(
             re.IGNORECASE,
         )
         corrected = causal_default_clause.sub(".", corrected)
+        conjunction_default_phrase = re.compile(
+            r"\\s+(?:and|with)\\s+(?:a\\s+)?"
+            + q01_default_claim_pattern,
+            re.IGNORECASE,
+        )
+        corrected = conjunction_default_phrase.sub("", corrected)
         if re.search(q01_default_claim_pattern, corrected, re.IGNORECASE):
             default_sentence = re.compile(
                 r"(?m)(^|[.!?][ \t]+|\n)[ \t]*"
