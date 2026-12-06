@@ -10016,6 +10016,7 @@ def test_q01_normalizer_removes_alternate_unqualified_9000_default_wording(claim
     assert "loan default" not in corrected.casefold()
     assert "Kingfisher Airlines was an Indian airline" in corrected
     assert "premium flying experience" in corrected
+    assert ".." not in corrected
     assert "removed_disputed_intro_default_framing" in corrections
 
 
