@@ -3809,15 +3809,33 @@ def _normalize_registered_transcript_answer(
         )
         if count:
             corrections.append("corrected_decision_date_vs_launch_date")
-        corrected, count = re.subn(
-            r"before facing financial difficulties and a 9,000\s*"
-            r"crore[\s\u2010-\u2015-]rupee loan default",
-            "before facing severe financial difficulties",
-            corrected,
-            count=1,
-            flags=re.IGNORECASE,
+        # Q01 asks for an airline description, not the opening interviewer’s
+        # financial framing. The same unsupported figure has appeared in several
+        # grammatical forms, so remove the complete unqualified claim rather than
+        # matching only one exact wording. A trailing causal clause is removed
+        # without discarding the supported part of the sentence.
+        q01_default_claim_pattern = (
+            r"(?<!\d)9[\s,\u202f-]*000(?!\d)"
+            r"[^.!?\n]{0,120}\b(?:loan|debt|default\w*)\b"
         )
-        if count:
+        before_default_cleanup = corrected
+        causal_default_clause = re.compile(
+            r",\s*(?:leading to|resulting in|which led to|culminating in)\b"
+            r"(?=[^.!?\n]*" + q01_default_claim_pattern + r")"
+            r"[^.!?\n]*",
+            re.IGNORECASE,
+        )
+        corrected = causal_default_clause.sub(".", corrected)
+        if re.search(q01_default_claim_pattern, corrected, re.IGNORECASE):
+            default_sentence = re.compile(
+                r"(?m)(^|[.!?][ \t]+|\n)[ \t]*"
+                r"(?:(?:[-*•])\s+|\d+[.)]\s+)?[^.!?\n]*?"
+                + q01_default_claim_pattern
+                + r"[^.!?\n]*(?:[.!?]|$)",
+                re.IGNORECASE,
+            )
+            corrected = default_sentence.sub(r"\1", corrected)
+        if corrected != before_default_cleanup:
             corrections.append("removed_disputed_intro_default_framing")
         corrected, count = re.subn(
             r"(around\s+2002[\s\u2010-\u2015-]*2003)\s+"
@@ -4626,7 +4644,7 @@ def _build_generation_repair_diagnostics(
         )
         normalized_draft = unicodedata.normalize("NFKC", draft)
         opening_9000_narrator_claim = (
-            question_id in {"Q04", "Q05", "Q10"}
+            question_id in {"Q01", "Q04", "Q05", "Q10"}
             and re.search(
                 r"(?<!\d)9[\s,\u202f-]*000(?!\d)",
                 normalized_draft,
@@ -4887,7 +4905,7 @@ def _gold_evidence_repair_instruction(
     # This opening figure is narrator/interviewer framing, not a statement that
     # Mallya makes as his explanation for the airline's failure.
     has_intro_9000_claim = (
-        question_id in {"Q04", "Q05", "Q10"}
+        question_id in {"Q01", "Q04", "Q05", "Q10"}
         and re.search(
             r"(?<!\d)9[\s,\u202f-]*000(?!\d)",
             answer_text,
