@@ -12251,9 +12251,13 @@ def build_rag_chain(
                 inputs.get("video_id"),
                 question_text,
             )
+            answer_coverage = (
+                registered_case.min_generation_answer_group_coverage
+                if registered_case.min_generation_answer_group_coverage is not None
+                else registered_case.min_generation_context_group_coverage
+            )
             required_answer_groups = math.ceil(
-                len(registered_case.groups)
-                * float(registered_case.min_generation_context_group_coverage)
+                len(registered_case.groups) * float(answer_coverage)
             )
             included_answer_groups = set(
                 context_budget.get("gold_evidence_groups_included", [])
