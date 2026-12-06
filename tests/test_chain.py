@@ -9618,6 +9618,9 @@ def test_q05_registered_fallback_rejects_missing_atomic_claim_after_model_repair
     assert trace["gold_evidence_context_complete"] is True
     assert trace["grounded_registered_gold_answer_fallback_used"] is False
     assert trace["registered_gold_answer_fallback_diagnostics"]["used"] is False
+    assert trace["registered_gold_answer_fallback_diagnostics"]["available"] is False
+    assert trace["registered_gold_answer_fallback_diagnostics"]["applied"] is False
+    assert trace["registered_gold_answer_fallback_diagnostics"]["selected"] is False
     assert trace["registered_gold_answer_fallback_diagnostics"]["missing_fallback_claims"] == [5]
     assert trace["context_budget"]["registered_fallback_groups_missing_from_retrieval"] == [5]
     assert trace["context_budget"]["registered_fallback_groups_missing_from_prompt"] == [5]
@@ -11726,8 +11729,13 @@ def test_q02_generation_uses_source_bound_fallback_after_failed_claim_repair(mon
     assert trace["gold_evidence_repair_attempted"] is True
     assert trace["grounded_registered_gold_answer_fallback_used"] is True
     assert trace["gold_evidence_answer_suppressed"] is False
-    assert trace["registered_gold_answer_fallback_diagnostics"]["used"] is True
-    assert trace["registered_gold_answer_fallback_diagnostics"][
+    fallback_diagnostics = trace["registered_gold_answer_fallback_diagnostics"]
+    assert fallback_diagnostics["used"] is True
+    assert fallback_diagnostics["available"] is True
+    assert fallback_diagnostics["applied"] is True
+    assert fallback_diagnostics["selected"] is True
+    assert fallback_diagnostics["selection_reason"] == "answer_repair_failed"
+    assert fallback_diagnostics[
         "included_fallback_claims"
     ] == [0, 1, 2, 3]
     assert trace["generation_claim_groups_included"] == [0, 1, 2, 3]
@@ -13277,8 +13285,13 @@ def test_q03_uses_source_bound_fallback_after_model_repair_remains_incomplete(mo
     assert trace["quality_repair_passed"] is False
     assert trace["grounded_registered_gold_answer_fallback_used"] is True
     assert trace["gold_evidence_answer_suppressed"] is False
-    assert trace["registered_gold_answer_fallback_diagnostics"]["used"] is True
-    assert trace["registered_gold_answer_fallback_diagnostics"][
+    fallback_diagnostics = trace["registered_gold_answer_fallback_diagnostics"]
+    assert fallback_diagnostics["used"] is True
+    assert fallback_diagnostics["available"] is True
+    assert fallback_diagnostics["applied"] is True
+    assert fallback_diagnostics["selected"] is True
+    assert fallback_diagnostics["selection_reason"] == "answer_repair_failed"
+    assert fallback_diagnostics[
         "answer_contract_fallback_claims"
     ] == list(range(6))
     assert trace["context_budget"]["registered_fallback_groups_missing_from_prompt"] == []
