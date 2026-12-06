@@ -1646,6 +1646,90 @@ def test_q09_accepts_two_of_three_answer_groups_when_all_evidence_reaches_prompt
     assert diagnostics["failure_reasons"] == []
 
 
+@pytest.mark.regression
+def test_q09_fallback_recovers_when_repair_drops_previously_covered_policy_group():
+    question = (
+        "What does Vijay Mallya say about the role of Indian government policy "
+        "in the problems faced by Kingfisher Airlines?"
+    )
+    context = (
+        "[SOURCE 1]\n"
+        "- [01:17:23–01:17:40] I asked only for policy changes.\n"
+        "- [01:17:41–01:18:10] The cost of crude increased and aviation turbine "
+        "fuel prices rose.\n"
+        "- [01:18:11–01:18:52] State governments levied ad valorum sales tax "
+        "on aviation turbine fuel.\n"
+        "[SOURCE 2]\n"
+        "- [01:18:53–01:19:10] I was told not to downsize Kingfisher; "
+        "you continue, banks will support you."
+    )
+    case = get_gold_evidence_case("Q09")
+    initial_draft = "Mallya says he asked only for policy changes."
+    repaired_draft = (
+        "Mallya points to the cost of crude and rising aviation turbine fuel "
+        "prices, including ad valorum sales tax."
+    )
+
+    assert chain.matched_gold_groups(initial_draft, case) == {0}
+    assert chain.matched_gold_groups(repaired_draft, case) == {1}
+
+    # A complete model answer covering two registered groups is still accepted.
+    complete_model_answer = (
+        "Mallya says he asked only for policy changes and points to "
+        "aviation turbine fuel prices."
+    )
+    selection_reason, _ = chain._registered_gold_fallback_selection_reason(
+        answer=complete_model_answer,
+        question_id="Q09",
+        registered_case=case,
+        included_answer_groups={0, 1, 2},
+        required_answer_groups=2,
+    )
+    assert selection_reason is None
+
+    # The live failure pattern (initial group 0, repair group 1) must recover
+    # deterministically, but only from complete prompt-visible source evidence.
+    fallback_diagnostics = {}
+    fallback_answer = chain._build_registered_gold_answer_fallback(
+        question=question,
+        context=context,
+        video_id="MdeQMVBuGgY",
+        diagnostics=fallback_diagnostics,
+    )
+
+    assert fallback_answer is not None
+    assert "policy changes" in fallback_answer
+    assert "cost of crude" in fallback_answer
+    assert "aviation turbine fuel" in fallback_answer
+    assert "ad valorum sales tax" in fallback_answer
+    assert "not to downsize Kingfisher" in fallback_answer
+    assert "banks will support you" in fallback_answer
+    assert fallback_diagnostics["used"] is True
+    assert fallback_diagnostics["required_fallback_claims"] == [0, 1, 2]
+    assert fallback_diagnostics["included_fallback_claims"] == [0, 1, 2]
+    assert fallback_diagnostics["answer_contract_fallback_claims"] == [0, 1, 2]
+    assert fallback_diagnostics["evidence_scope"] == "prompt_visible_context"
+
+    incomplete_context = (
+        context.replace("I asked only for policy changes", "I asked for a review")
+        .replace("cost of crude", "fuel expenses")
+        .replace("aviation turbine fuel", "jet fuel")
+        .replace("ad valorum sales tax", "state levy")
+    )
+    rejected_diagnostics = {}
+    assert chain._build_registered_gold_answer_fallback(
+        question=question,
+        context=incomplete_context,
+        video_id="MdeQMVBuGgY",
+        diagnostics=rejected_diagnostics,
+    ) is None
+    assert rejected_diagnostics["used"] is False
+    assert rejected_diagnostics["rejection_reason"] == (
+        "required_fallback_claims_missing_from_source_blocks"
+    )
+    assert rejected_diagnostics["missing_fallback_claims"] == [0, 1]
+
+
 @pytest.mark.unit
 def test_generation_repair_rejects_9000_crore_intro_attribution_for_q04():
     question = (
@@ -9905,6 +9989,70 @@ def test_q01_answer_correction_separates_decision_date_from_airline_launch():
         "corrected_decision_date_vs_launch_date",
         "removed_disputed_intro_default_framing",
     ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "The airline struggled financially, leading to a 9,000 crore loan default and eventual failure.",
+        "The airline faced a 9,000-crore loan default.",
+    ],
+)
+def test_q01_normalizer_removes_alternate_unqualified_9000_default_wording(claim):
+    answer = (
+        "Kingfisher Airlines was an Indian airline. "
+        + claim
+        + " It aimed to offer a premium flying experience."
+    )
+
+    corrected, corrections = chain._normalize_registered_transcript_answer(
+        question="What is Kingfisher Airlines?",
+        answer=answer,
+        video_id="MdeQMVBuGgY",
+    )
+
+    assert "9,000" not in corrected
+    assert "loan default" not in corrected.casefold()
+    assert "Kingfisher Airlines was an Indian airline" in corrected
+    assert "premium flying experience" in corrected
+    assert "removed_disputed_intro_default_framing" in corrections
+
+
+@pytest.mark.unit
+def test_q01_9000_default_claim_triggers_attribution_repair():
+    question = "What is Kingfisher Airlines?"
+    answer = (
+        "Kingfisher Airlines was a premium airline, leading to a "
+        "9,000 crore loan default."
+    )
+    context = (
+        "[SOURCE 1]\nOpening narration: 9,000-crore loan default. "
+        "The transcript describes the airline's premium experience."
+    )
+
+    instruction = chain._generation_repair_instruction(
+        question=question,
+        answer=answer,
+        context=context,
+        video_id="MdeQMVBuGgY",
+    )
+    diagnostics = chain._build_generation_repair_diagnostics(
+        question=question,
+        video_id="MdeQMVBuGgY",
+        context=context,
+        initial_draft=answer,
+        repaired_draft=None,
+        final_answer=answer,
+        repair_attempted=False,
+        repair_passed=None,
+        repair_aborted_due_quota=False,
+    )
+
+    assert instruction is not None
+    assert "ATTRIBUTION REPAIR" in instruction
+    assert "Omit that claim" in instruction
+    assert diagnostics["initial_draft"]["opening_9000_narrator_claim"] is True
 
 
 @pytest.mark.unit
