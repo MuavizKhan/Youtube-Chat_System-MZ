@@ -1648,6 +1648,8 @@ def test_q09_accepts_two_of_three_answer_groups_when_all_evidence_reaches_prompt
 
 @pytest.mark.regression
 def test_q09_fallback_recovers_when_repair_drops_previously_covered_policy_group():
+    from Backend.rag_system.gold_evidence import get_gold_evidence_case
+
     question = (
         "What does Vijay Mallya say about the role of Indian government policy "
         "in the problems faced by Kingfisher Airlines?"
