@@ -683,6 +683,31 @@ GOLD_EVIDENCE_CASES = (
         min_generation_context_group_coverage=1.0,
         # Keep all three policy evidence groups in the prompt; an answer needs
         # to cover two of the three registered policy points.
+        generation_answer_aliases=(
+            ("policy changes",),
+            ("cost of crude", "aviation turbine fuel", "ad valorum sales tax"),
+            ("banks will support you", "not to downsize Kingfisher", "government policies"),
+        ),
+        # If generation and its single repair both fail completeness, this
+        # source-bound answer is safe only when every policy group is present in
+        # the actual prompt-visible source blocks.
+        generation_fallback_answer=(
+            "Mallya says he asked only for policy changes. He points to the cost "
+            "of crude, aviation turbine fuel prices and the ad valorum sales tax "
+            "levied by state governments on that fuel. He also says he was told "
+            "not to downsize Kingfisher and was told, 'banks will support you.'"
+        ),
+        generation_fallback_requires_all_groups=True,
+        generation_fallback_source_groups=(
+            ("I asked only for policy changes", "policy changes"),
+            ("cost of crude", "aviation turbine fuel", "ad valorum sales tax"),
+            ("banks will support you", "not to downsize Kingfisher", "government policies"),
+        ),
+        generation_fallback_answer_groups=(
+            ("policy changes",),
+            ("cost of crude", "aviation turbine fuel", "ad valorum sales tax"),
+            ("banks will support you", "not to downsize Kingfisher", "government policies"),
+        ),
         min_generation_answer_group_coverage=2 / 3,
     ),
     GoldEvidenceCase(
