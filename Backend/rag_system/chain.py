@@ -3827,7 +3827,7 @@ def _normalize_registered_transcript_answer(
         )
         corrected = causal_default_clause.sub(".", corrected)
         conjunction_default_phrase = re.compile(
-            r"\\s+(?:and|with)\\s+(?:a\\s+)?"
+            r"\s+(?:and|with)\s+(?:a\s+)?"
             + q01_default_claim_pattern,
             re.IGNORECASE,
         )
