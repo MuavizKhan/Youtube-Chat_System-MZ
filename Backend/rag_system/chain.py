@@ -5231,14 +5231,7 @@ def _build_ar07_room_cost_evidence_fallback(
         if diagnostics is not None:
             diagnostics.clear()
             diagnostics.update({
-                # "used" remains for backward compatibility and means the
-                # source-bound fallback candidate passed its evidence contract.
-                # "applied" / "selected" are set only by the caller that uses it.
                 "used": True,
-                "available": True,
-                "applied": False,
-                "selected": False,
-                "selection_reason": None,
                 "rejection_reason": None,
                 "question_id": question_id,
                 "required_evidence": "600 دولار",
