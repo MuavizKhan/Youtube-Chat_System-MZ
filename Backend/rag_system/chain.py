@@ -3303,9 +3303,15 @@ def _registered_source_interpretations_for_question(
             if key in seen:
                 continue
             seen.add(key)
+            answer_phrases = tuple(dict.fromkeys(
+                " ".join(phrase.split())
+                for phrase in answer_group
+                if isinstance(phrase, str) and phrase.strip()
+            ))
             mappings.append({
                 "source_phrases": source_phrases,
                 "canonical_claim": canonical_claim,
+                "answer_phrases": answer_phrases or (canonical_claim,),
             })
     return tuple(mappings)
 
