@@ -217,6 +217,177 @@ def test_claim_verifier_uses_a_registered_alias_only_when_exact_phrase_is_visibl
     assert len(observed["passages"][0].text) <= claim_verification.MAX_PASSAGE_CHARS
 
 
+def test_registered_interpretation_deterministically_resolves_assessor_missing(monkeypatch):
+    source_text = (
+        "The interviewer asks Mallya to explain the airline's history. " * 18
+        + "I acquired Eden, which everybody says was a big mistake. "
+        + "The discussion continues with other details about the airline. " * 18
+    )
+    document = make_document(71, source_text)
+    mappings = chain._registered_source_interpretations_for_question(
+        Q03_VIDEO_ID,
+        Q03_QUESTION,
+    )
+
+    def fake_assessment(analysis, passages, client, **kwargs):
+        assert len(passages) == 1
+        assert any(
+            "I acquired Eden" in interpretation
+            and "Mallya says he acquired Air Deccan" in interpretation
+            for interpretation in passages[0].registered_interpretations
+        )
+        return SimpleNamespace(
+            diagnostics=completed_diagnostics(passages, analysis),
+            assessments=[
+                SimpleNamespace(
+                    aspect_id="claim_01",
+                    status=EvidenceSupportStatus.MISSING,
+                    support_score=0.0,
+                    supporting_evidence=(),
+                    contradicting_evidence=(),
+                ),
+            ],
+            notes=(
+                SimpleNamespace(
+                    aspect_id="claim_01",
+                    summary="The transcript mentions Eden, not Air Deccan.",
+                ),
+            ),
+        )
+
+    monkeypatch.setattr(
+        claim_verification,
+        "assess_evidence_support",
+        fake_assessment,
+    )
+    result = claim_verification.verify_answer_claims(
+        answer="Mallya says he acquired Air Deccan.",
+        question=Q03_QUESTION,
+        video_id=Q03_VIDEO_ID,
+        retrieved_results=[(document, 0.1)],
+        included_chunk_ids=["71"],
+        prompt_visible_context=source_text,
+        client=object(),
+        fallback_answer=FALLBACK_ANSWER,
+        registered_source_interpretations=mappings,
+    )
+
+    assert result["status"] == "completed"
+    assert result["supported_claim_count"] == 1
+    assert result["partial_claim_count"] == 0
+    assert result["removed_claim_count"] == 0
+    assert "Mallya says he acquired Air Deccan" in result["answer"]
+    assert result["supported_chunk_ids"] == ["71"]
+    assert result["registered_interpretation_applied_claim_count"] == 1
+    assert result["claim_evidence"][0]["registered_interpretation_applied"] is True
+    assert result["claim_evidence"][0]["registered_interpretation_chunk_ids"] == ["71"]
+    assert result["claim_evidence"][0]["verification_method"] == (
+        "registered_interpretation_exact_match"
+    )
+
+
+def test_registered_interpretation_does_not_support_extra_claims(monkeypatch):
+    source_text = (
+        "The interviewer asks Mallya to explain the airline's history. " * 18
+        + "I acquired Eden, which everybody says was a big mistake. "
+        + "The discussion continues with other details about the airline. " * 18
+    )
+    document = make_document(71, source_text)
+    mappings = chain._registered_source_interpretations_for_question(
+        Q03_VIDEO_ID,
+        Q03_QUESTION,
+    )
+
+    def fake_assessment(analysis, passages, client, **kwargs):
+        return SimpleNamespace(
+            diagnostics=completed_diagnostics(passages, analysis),
+            assessments=[
+                SimpleNamespace(
+                    aspect_id="claim_01",
+                    status=EvidenceSupportStatus.MISSING,
+                    support_score=0.0,
+                    supporting_evidence=(),
+                    contradicting_evidence=(),
+                ),
+            ],
+            notes=(),
+        )
+
+    monkeypatch.setattr(
+        claim_verification,
+        "assess_evidence_support",
+        fake_assessment,
+    )
+    result = claim_verification.verify_answer_claims(
+        answer="Mallya says he acquired Air Deccan and founded it.",
+        question=Q03_QUESTION,
+        video_id=Q03_VIDEO_ID,
+        retrieved_results=[(document, 0.1)],
+        included_chunk_ids=["71"],
+        prompt_visible_context=source_text,
+        client=object(),
+        fallback_answer=FALLBACK_ANSWER,
+        registered_source_interpretations=mappings,
+    )
+
+    assert result["status"] == "completed"
+    assert result["supported_claim_count"] == 0
+    assert result["removed_claim_count"] == 1
+    assert result["registered_interpretation_applied_claim_count"] == 0
+    assert result["answer"] == FALLBACK_ANSWER
+
+
+def test_registered_interpretation_never_overrides_contradictory_assessment(monkeypatch):
+    source_text = (
+        "The interviewer asks Mallya to explain the airline's history. " * 18
+        + "I acquired Eden, which everybody says was a big mistake. "
+        + "The discussion continues with other details about the airline. " * 18
+    )
+    document = make_document(71, source_text)
+    mappings = chain._registered_source_interpretations_for_question(
+        Q03_VIDEO_ID,
+        Q03_QUESTION,
+    )
+
+    def fake_assessment(analysis, passages, client, **kwargs):
+        return SimpleNamespace(
+            diagnostics=completed_diagnostics(passages, analysis),
+            assessments=[
+                SimpleNamespace(
+                    aspect_id="claim_01",
+                    status=EvidenceSupportStatus.CONTRADICTED,
+                    support_score=0.0,
+                    supporting_evidence=(),
+                    contradicting_evidence=(passages[0].references[0],),
+                ),
+            ],
+            notes=(),
+        )
+
+    monkeypatch.setattr(
+        claim_verification,
+        "assess_evidence_support",
+        fake_assessment,
+    )
+    result = claim_verification.verify_answer_claims(
+        answer="Mallya says he acquired Air Deccan.",
+        question=Q03_QUESTION,
+        video_id=Q03_VIDEO_ID,
+        retrieved_results=[(document, 0.1)],
+        included_chunk_ids=["71"],
+        prompt_visible_context=source_text,
+        client=object(),
+        fallback_answer=FALLBACK_ANSWER,
+        registered_source_interpretations=mappings,
+    )
+
+    assert result["status"] == "completed"
+    assert result["supported_claim_count"] == 0
+    assert result["removed_claim_count"] == 1
+    assert result["registered_interpretation_applied_claim_count"] == 0
+    assert result["answer"] == FALLBACK_ANSWER
+
+
 def test_claim_verifier_preserves_aliases_split_across_visible_caption_rows(monkeypatch):
     flattened_text = "Unrelated flattened transcript text. " * 35
     document = make_document(77, flattened_text)
