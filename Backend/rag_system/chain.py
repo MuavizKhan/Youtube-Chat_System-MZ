@@ -186,10 +186,11 @@ class ProviderRateLimitError(RuntimeError):
         super().__init__(message)
 
 
-# Bound total sleeping on repeated Groq 429 responses for each model call. A
-# single Retry-After interval (including 30 seconds) is honored, but a second
-# long wait is returned to the caller instead of stranding chat for another minute.
-MAX_GROQ_RETRY_WAIT_SECONDS = 30.0
+# Bound total sleeping on repeated Groq 429 responses for each model call.
+# Allow one provider window slightly longer than 30 seconds (the live API has
+# returned Retry-After values around 33 seconds), while keeping the cumulative
+# request-wide budget independently capped at 60 seconds.
+MAX_GROQ_RETRY_WAIT_SECONDS = 45.0
 MAX_GROQ_REQUEST_RETRY_WAIT_SECONDS = 60.0
 
 
