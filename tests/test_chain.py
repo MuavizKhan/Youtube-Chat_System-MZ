@@ -2399,6 +2399,48 @@ def test_groq_generation_respects_provider_retry_after(monkeypatch):
 
 
 @pytest.mark.unit
+def test_groq_generation_honors_retry_after_slightly_above_30_seconds(monkeypatch):
+    monkeypatch.setattr(chain, "GROQ_MAX_RETRIES", 1)
+    monkeypatch.setattr(chain, "GROQ_RETRY_DELAY_SECONDS", 0)
+    sleeps = []
+    monkeypatch.setattr(chain.time, "sleep", lambda seconds: sleeps.append(seconds))
+
+    response = SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(content="grounded answer")
+            )
+        ]
+    )
+
+    class RetryAfterError(RuntimeError):
+        def __init__(self):
+            super().__init__("429 rate limit reached")
+            self.response = SimpleNamespace(
+                status_code=429,
+                headers={"retry-after": "33"},
+            )
+
+    class SequenceCompletions:
+        def __init__(self):
+            self.call_count = 0
+
+        def create(self, **kwargs):
+            self.call_count += 1
+            if self.call_count == 1:
+                raise RetryAfterError()
+            return response
+
+    completions = SequenceCompletions()
+    fake = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+    prompt = chain.RAG_PROMPT.invoke({"context": "X", "question": "Q"})
+
+    assert chain.generate_with_groq(fake, prompt) == "grounded answer"
+    assert completions.call_count == 2
+    assert sleeps == [33.0]
+
+
+@pytest.mark.unit
 def test_groq_generation_bounds_cumulative_retry_after_wait(monkeypatch):
     monkeypatch.setattr(chain, "GROQ_MAX_RETRIES", 2)
     monkeypatch.setattr(chain, "GROQ_RETRY_DELAY_SECONDS", 0)
