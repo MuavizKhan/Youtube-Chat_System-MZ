@@ -742,7 +742,7 @@ def _normalize_registered_answer_phrase(value: str) -> str:
     if not isinstance(value, str):
         return ""
     normalized = unicodedata.normalize("NFKC", value)
-    normalized = re.sub(r"[^\\w]+", " ", normalized, flags=re.UNICODE)
+    normalized = re.sub(r"[^\w]+", " ", normalized, flags=re.UNICODE)
     return " ".join(normalized.casefold().split())
 
 
