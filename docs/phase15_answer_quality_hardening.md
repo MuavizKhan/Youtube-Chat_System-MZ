@@ -1,6 +1,6 @@
 # Phase 15 — answer-quality hardening
 
-**Status:** implementation staged on `phase/15-answer-quality-hardening-20261208`; awaiting GitHub CI and owner validation  
+**Status:** implementation staged in draft PR #189; GitHub Backend CI passed on code head `67e3f9e656fe7e0050f40ee339c9887b70e699c5` (run #3221: 1,553 passed, 79 warnings); owner live validation and review remain open  
 **Base:** `main` at `68fa9b845cde8060829d56cf4102235addfb40b0` (PR #188 merge commit)  
 **Scope:** P1 generation repair quality, P2 final-answer presentation integrity, P3 bounded provider retry interoperability  
 **Out of scope:** Urdu caption ingestion/blockage, retrieval/index/config changes, Chrome extension changes
@@ -122,19 +122,18 @@ No vector index rebuild, namespace change, chunking change, embedding swap, rera
 
 ## 7. Validation gates before merge
 
-The Phase 15 PR must remain unmerged until every gate is reviewed:
+The Phase 15 PR must remain unmerged until every gate is reviewed.
 
-1. Focused tests:
-   - `pytest -q tests/test_chain.py -k "q02_generation_repair_includes_registered_answer_phrasing or q03_semantic_repair_includes_registered_relationship_answer_phrasing or provider_retry_after_seconds_reads_http_date_header"`
+1. Focused repair, formatter, timestamp, retry, and evidence-contract tests are included in the passing full CI suite below. The isolated focused commands remain available for local reproduction:
+   - `pytest -q tests/test_chain.py -k "q02_generation_repair_includes_registered_answer_phrasing or q03_semantic_repair_includes_registered_relationship_answer_phrasing or ar09_arabic_semantic_repair_uses_registered_english_answer_phrasing or provider_retry_after_seconds_reads_http_date_header"`
    - `pytest -q tests/test_answer_formatting.py tests/test_timestamp_utils.py`
-2. Related regression set:
-   - `pytest -q tests/test_chain.py tests/test_registered_evidence_contract.py tests/test_answer_quality.py tests/test_chat_answer_source_audit.py`
-3. Full backend suite: `pytest -q`.
-4. GitHub Actions Backend CI green on the final Phase 15 PR head.
-5. Focused live regression run against one clean Phase 15 runner commit, at minimum Q02, Q03, Q04, Q08, Q11, EW04, and the applicable Hindi/Arabic language cases affected by shared answer assembly.
-6. Review final answers and source/timestamp metadata, not only HTTP status and quality booleans. Explicitly inspect Q08 ASR readability.
-7. Record exact commit, configuration, report paths, case IDs, retries, and final statuses. Do not combine live reports from different runner commits.
-8. No merge until the owner has reviewed the CI result and local/post-merge procedure.
+2. The related evidence-contract, answer-quality, audit, and timestamp test modules are included in the passing full CI suite.
+3. [x] Full backend suite: **1,553 passed, 79 warnings** in GitHub Actions Backend CI run [#3221](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/48037413757), on code head `67e3f9e656fe7e0050f40ee339c9887b70e699c5`.
+4. [x] GitHub Actions Backend CI completed successfully: dependency consistency, Python compilation, extension JavaScript syntax, and automated tests passed.
+5. [ ] Focused live regression run against one clean Phase 15 runner commit, at minimum Q02, Q03, Q04, Q08, Q11, EW04, and the applicable Hindi/Arabic language cases affected by shared answer assembly.
+6. [ ] Review final live answers and source/timestamp metadata, not only HTTP status and quality booleans. Explicitly inspect Q08 ASR readability.
+7. [ ] Record exact live runner commit, configuration, report paths, case IDs, retries, and final statuses. Do not combine live reports from different runner commits.
+8. [ ] No merge until the owner has reviewed the live validation, CI result, and local/post-merge procedure.
 
 A successful response must still distinguish transport success, generation success, deterministic evidence fallback, and semantic quality acceptance. Do not count HTTP 200 alone as answer correctness.
 
