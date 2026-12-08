@@ -5076,6 +5076,11 @@ def _gold_evidence_repair_instruction(
             + "\n".join(render_claim(index) for index in missing_indices)
         )
 
+    required_claim_coverage = (
+        gold_case.min_generation_answer_group_coverage
+        if gold_case.min_generation_answer_group_coverage is not None
+        else required_prompt_coverage
+    )
     source_claim_groups = tuple(
         getattr(gold_case, "generation_claim_source_groups", ()) or ()
     )
@@ -5088,11 +5093,6 @@ def _gold_evidence_repair_instruction(
         and all(source_claim_groups)
         and all(answer_claim_groups)
     ):
-        required_claim_coverage = (
-            gold_case.min_generation_answer_group_coverage
-            if gold_case.min_generation_answer_group_coverage is not None
-            else required_prompt_coverage
-        )
         required_claim_count = math.ceil(
             len(source_claim_groups) * float(required_claim_coverage)
         )
