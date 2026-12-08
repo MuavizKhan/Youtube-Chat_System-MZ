@@ -12964,7 +12964,7 @@ def test_q03_semantic_repair_includes_registered_relationship_answer_phrasing():
         question,
     )
     semantic_source = [
-        group[0] for group in gold_case.generation_semantic_source_groups
+        group[-1] for group in gold_case.generation_semantic_source_groups
     ]
     context = "[SOURCE 1]\n" + ". ".join(semantic_source) + "."
     answer = "The interview discusses several businesses and brands."
