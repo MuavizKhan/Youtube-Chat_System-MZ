@@ -1,6 +1,6 @@
 # Phase 15 — answer-quality hardening
 
-**Status:** implementation staged in draft PR #189; initial CI passed (1,553 passed, 79 warnings) before the AR09 semantic-coverage refinement; updated CI run [48066371453](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/48066371453) pending on the current branch head
+**Status:** implementation staged in draft PR #189; updated Backend CI passed on code head `0f496f26a49253d0967b677c54791c612d441eda` (run [48066746137](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/48066746137): 1,555 passed, 79 warnings); owner local focused/live validation remains open
 **Base:** `main` at `68fa9b845cde8060829d56cf4102235addfb40b0` (PR #188 merge commit)  
 **Scope:** P1 generation repair quality, P2 final-answer presentation integrity, P3 bounded provider retry interoperability  
 **Out of scope:** Urdu caption ingestion/blockage, retrieval/index/config changes, Chrome extension changes
@@ -133,16 +133,16 @@ No vector index rebuild, namespace change, chunking change, embedding swap, rera
 
 The Phase 15 PR must remain unmerged until every gate is reviewed.
 
-1. Focused repair, formatter, timestamp, retry, and evidence-contract tests are included in the passing full CI suite below. The isolated focused commands remain available for local reproduction:
+1. [x] Focused Q02/Q03 generation repair, Arabic AR09 semantic repair, formatting, timestamp, retry, and evidence-contract regressions passed as part of the full CI suite. The isolated local reproduction commands remain:
    - `pytest -q tests/test_chain.py -k "q02_generation_repair_includes_registered_answer_phrasing or q03_semantic_repair_includes_registered_relationship_answer_phrasing or ar09_arabic_semantic_repair or ar09_answer_that_covers_the_registered_question_scope or ar09_semantic_repair_diagnostics or provider_retry_after_seconds_reads_http_date_header"`
    - `pytest -q tests/test_answer_formatting.py tests/test_timestamp_utils.py`
-2. The related evidence-contract, answer-quality, audit, and timestamp test modules are included in the passing full CI suite.
-3. [x] Full backend suite: **1,553 passed, 79 warnings** in GitHub Actions Backend CI run [#3221](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/48037413757), on code head `67e3f9e656fe7e0050f40ee339c9887b70e699c5`.
+2. [x] Related evidence-contract, answer-quality, audit, and timestamp test modules are included in the passing full CI suite.
+3. [x] Full backend suite: **1,555 passed, 79 warnings in 19.25s** in GitHub Actions Backend CI run [#3221](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/48066746137), on code head `0f496f26a49253d0967b677c54791c612d441eda`.
 4. [x] GitHub Actions Backend CI completed successfully: dependency consistency, Python compilation, extension JavaScript syntax, and automated tests passed.
-5. [ ] Focused live regression run against one clean Phase 15 runner commit, at minimum Q02, Q03, Q04, Q07, Q08, Q11, EW04, AR07, AR09, HI08, and the applicable Hindi/Arabic language cases affected by shared answer assembly. Retry HTTP 429 transport failures only after a provider cooldown or with a separately provisioned quota allocation; record these separately from semantic failures.
+5. [ ] Focused live regression rerun on a clean Phase 15 runner commit. Start with AR09 alone, then run Q02, Q03, Q04, Q07, Q08, Q11, EW04, AR07, and HI08 as quota permits. Retry HTTP 429 transport failures only after provider cooldown or with a separate quota allocation; report them separately from semantic failures.
 6. [ ] Review final live answers and source/timestamp metadata, not only HTTP status and quality booleans. Explicitly inspect Q08 ASR readability.
-7. [ ] Record exact live runner commit, configuration, report paths, case IDs, retries, and final statuses. Do not combine live reports from different runner commits.
-8. [ ] No merge until the owner has reviewed the live validation, CI result, and local/post-merge procedure.
+7. [ ] Record exact live runner commit, configuration, report paths, case IDs, retries, and final statuses. Do not combine reports from different runner commits.
+8. [ ] No merge until the owner has reviewed the new live validation, CI result, and local/post-merge procedure.
 
 A successful response must still distinguish transport success, generation success, deterministic evidence fallback, and semantic quality acceptance. Do not count HTTP 200 alone as answer correctness.
 
