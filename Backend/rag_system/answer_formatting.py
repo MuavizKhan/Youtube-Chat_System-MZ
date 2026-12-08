@@ -18,6 +18,7 @@ _EMPTY_TIME_INTRODUCER = re.compile(
     re.IGNORECASE,
 )
 _SPACE_BEFORE_PUNCTUATION = re.compile(r"[ \t]+([,.;:!?])")
+_REPEATED_INLINE_WHITESPACE = re.compile(r"(?<=\S)[ \t]{2,}(?=\S)")
 _NUMBERED_ITEM = re.compile(
     r"^(?P<indent>[ \t]*)(?P<number>\d+)(?P<marker>[.)])[ \t]+(?P<body>.*)$"
 )
@@ -74,7 +75,7 @@ def _lift_numbered_list_leadin(lines: list[str]) -> list[str]:
     return lines
 
 
-def sanitize_answer_formatting(answer: str) -> str:
+def sanitize_answer_formatting(answer: str | None) -> str | None:
     """Remove empty emphasis placeholders and repair a dangling numbered-list lead-in.
 
     Factual wording is retained. The only structural transformation lifts a
@@ -89,6 +90,7 @@ def sanitize_answer_formatting(answer: str) -> str:
     cleaned = _EMPTY_ITALIC.sub("", cleaned)
     cleaned = _EMPTY_UNDERSCORE_ITALIC.sub("", cleaned)
     cleaned = _EMPTY_TIME_INTRODUCER.sub("", cleaned)
+    cleaned = _REPEATED_INLINE_WHITESPACE.sub(" ", cleaned)
     cleaned = _SPACE_BEFORE_PUNCTUATION.sub(r"\1", cleaned)
     lines = _lift_numbered_list_leadin(cleaned.splitlines())
     cleaned = "\n".join(lines)
