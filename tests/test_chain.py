@@ -13010,7 +13010,7 @@ def test_q03_semantic_repair_includes_registered_relationship_answer_phrasing():
 
 
 @pytest.mark.unit
-def test_ar09_arabic_semantic_repair_uses_registered_english_answer_phrasing():
+def test_ar09_arabic_semantic_repair_uses_only_prompt_visible_required_relationship():
     benchmark = chain.get_video_benchmark("fAd2nKfrDB8")
     question = next(
         item["question"]
@@ -13021,8 +13021,12 @@ def test_ar09_arabic_semantic_repair_uses_registered_english_answer_phrasing():
         "fAd2nKfrDB8",
         question,
     )
-    context = "[SOURCE 1]\n" + ". ".join(
-        group[0] for group in gold_case.generation_semantic_source_groups
+    assert gold_case.min_generation_semantic_answer_group_coverage == pytest.approx(
+        1 / 3
+    )
+    context = (
+        "[SOURCE 1]\\n"
+        + gold_case.generation_semantic_source_groups[0][0]
     )
     answer = "The video discusses the importance of sound."
 
@@ -13038,8 +13042,77 @@ def test_ar09_arabic_semantic_repair_uses_registered_english_answer_phrasing():
     semantic_section = instruction.split(
         "REGISTERED SEMANTIC-RELATIONSHIP REPAIR", 1
     )[1]
-    for group in gold_case.generation_semantic_answer_groups:
-        assert group[0] in semantic_section
+    assert gold_case.generation_semantic_answer_groups[0][0] in semantic_section
+    assert gold_case.generation_semantic_source_groups[1][0] not in semantic_section
+    assert gold_case.generation_semantic_source_groups[2][0] not in semantic_section
+    assert gold_case.generation_semantic_answer_groups[1][0] not in semantic_section
+    assert gold_case.generation_semantic_answer_groups[2][0] not in semantic_section
+
+
+@pytest.mark.unit
+def test_ar09_answer_that_covers_the_registered_question_scope_needs_no_semantic_repair():
+    benchmark = chain.get_video_benchmark("fAd2nKfrDB8")
+    question = next(
+        item["question"]
+        for item in benchmark.question_cases
+        if item["id"] == "AR09"
+    )
+    _, gold_case = chain._registered_generation_gold_case(
+        "fAd2nKfrDB8",
+        question,
+    )
+    context = (
+        "[SOURCE 1]\\n"
+        + gold_case.generation_semantic_source_groups[0][0]
+    )
+    answer = gold_case.generation_semantic_answer_groups[0][0]
+
+    instruction = chain._gold_evidence_repair_instruction(
+        question=question,
+        answer=answer,
+        context=context,
+        video_id="fAd2nKfrDB8",
+    )
+
+    assert instruction is None
+
+
+@pytest.mark.unit
+def test_ar09_semantic_repair_diagnostics_report_prompt_and_answer_coverage():
+    question = "How does the speaker describe the role of sound in guiding perception?"
+    source_phrase = "الصوت هو بوصلة مهمة"
+    answer_phrase = (
+        "Sound is an important compass for our perception of the world"
+    )
+    first_draft = "The video discusses the importance of sound."
+
+    diagnostics = chain._build_generation_repair_diagnostics(
+        question=question,
+        video_id="fAd2nKfrDB8",
+        context=f"[SOURCE 1]\\n{source_phrase}",
+        initial_draft=first_draft,
+        repaired_draft=answer_phrase,
+        final_answer="I couldn't find enough information about that in the video.",
+        repair_attempted=True,
+        repair_passed=False,
+        repair_aborted_due_quota=False,
+    )
+
+    assert diagnostics["question_id"] == "AR09"
+    assert diagnostics["registered_semantic_contract_available"] is True
+    assert diagnostics["required_semantic_answer_group_count"] == 1
+    assert diagnostics["prompt_semantic_source_indices"] == [0]
+    assert diagnostics["missing_prompt_semantic_source_indices"] == [1, 2]
+    assert diagnostics["initial_draft"]["answer_semantic_group_indices"] == []
+    assert diagnostics["initial_draft"]["missing_semantic_answer_indices"] == [0]
+    assert "missing_registered_semantic_answer_claims" in (
+        diagnostics["initial_draft"]["issue_codes"]
+    )
+    assert diagnostics["repaired_draft"]["answer_semantic_group_indices"] == [0]
+    assert diagnostics["repaired_draft"]["missing_semantic_answer_indices"] == []
+    assert "missing_registered_semantic_answer_claims" not in (
+        diagnostics["repaired_draft"]["issue_codes"]
+    )
 
 
 @pytest.mark.unit
