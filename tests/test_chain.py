@@ -13010,6 +13010,39 @@ def test_q03_semantic_repair_includes_registered_relationship_answer_phrasing():
 
 
 @pytest.mark.unit
+def test_ar09_arabic_semantic_repair_uses_registered_english_answer_phrasing():
+    benchmark = chain.get_video_benchmark("fAd2nKfrDB8")
+    question = next(
+        item["question"]
+        for item in benchmark.question_cases
+        if item["id"] == "AR09"
+    )
+    _, gold_case = chain._registered_generation_gold_case(
+        "fAd2nKfrDB8",
+        question,
+    )
+    context = "[SOURCE 1]\n" + ". ".join(
+        group[0] for group in gold_case.generation_semantic_source_groups
+    )
+    answer = "The video discusses the importance of sound."
+
+    instruction = chain._gold_evidence_repair_instruction(
+        question=question,
+        answer=answer,
+        context=context,
+        video_id="fAd2nKfrDB8",
+    )
+
+    assert instruction is not None
+    assert "REGISTERED SEMANTIC-RELATIONSHIP REPAIR" in instruction
+    semantic_section = instruction.split(
+        "REGISTERED SEMANTIC-RELATIONSHIP REPAIR", 1
+    )[1]
+    for group in gold_case.generation_semantic_answer_groups:
+        assert group[0] in semantic_section
+
+
+@pytest.mark.unit
 def test_q03_missing_role_receives_explicit_entity_repair_instruction():
     question = (
         "What businesses or companies does Vijay Mallya discuss in the interview?"
