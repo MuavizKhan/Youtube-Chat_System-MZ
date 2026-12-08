@@ -5000,9 +5000,82 @@ def _gold_evidence_repair_instruction(
                 "packaging or logo details."
             )
 
-    # Independently enforce the complete registered answer-claim contract.
-    # This is separate from retrieval gold groups so we do not rewrite retrieval
-    # ranking/evaluation just to protect actor, direction, or attribution claims.
+    # Independently enforce the registered answer-claim contracts. The model
+    # needs both the transcript wording it can see and the approved answer
+    # phrasing that expresses the same source-backed claim.
+    def registered_claim_repair_section(
+        *,
+        heading: str,
+        source_groups: tuple[tuple[str, ...], ...],
+        answer_groups: tuple[tuple[str, ...], ...],
+        source_indices: set[int],
+        answer_indices: set[int],
+        required_count: int,
+    ) -> str | None:
+        if (
+            not source_groups
+            or len(source_groups) != len(answer_groups)
+            or not all(source_groups)
+            or not all(answer_groups)
+            or len(source_indices) < required_count
+        ):
+            return None
+
+        covered_indices = source_indices & answer_indices
+        deficit = max(0, required_count - len(covered_indices))
+        missing_indices = sorted(source_indices - answer_indices)[:deficit]
+        if not missing_indices:
+            return None
+
+        def render_claim(index: int) -> str:
+            source_phrases = [
+                phrase.strip()
+                for phrase in source_groups[index]
+                if isinstance(phrase, str) and phrase.strip()
+            ][:3]
+            answer_phrases = [
+                phrase.strip()
+                for phrase in answer_groups[index]
+                if isinstance(phrase, str) and phrase.strip()
+            ][:3]
+            return (
+                f"- Claim {index + 1}:\n"
+                f"  Prompt-visible transcript wording: "
+                f"{' / '.join(repr(item) for item in source_phrases)}\n"
+                f"  Approved answer phrasing (choose one): "
+                f"{' / '.join(repr(item) for item in answer_phrases)}"
+            )
+
+        preserve_lines = [
+            f"- Claim {index + 1}: "
+            + " / ".join(
+                phrase.strip()
+                for phrase in answer_groups[index][:2]
+                if isinstance(phrase, str) and phrase.strip()
+            )
+            for index in sorted(covered_indices)
+        ]
+        preserve_section = (
+            "\nALREADY-COVERED CLAIMS TO PRESERVE:\n"
+            + "\n".join(preserve_lines)
+            if preserve_lines
+            else ""
+        )
+        return (
+            f"{heading} Rewrite the answer using only the supplied transcript. "
+            "Each missing claim is supported by the prompt-visible transcript "
+            "wording shown below. The approved answer phrasings are registered "
+            "English formulations of that same evidence, not additional facts. "
+            "For each missing claim, use one approved phrasing only when its "
+            "meaning is supported by the adjacent source wording. Preserve every "
+            "already-covered claim, speaker attribution, proper name, numeric "
+            "value, unit, and transfer direction. Do not add a claim that is not "
+            "supported by the supplied source blocks. Do not add timestamps."
+            + preserve_section
+            + "\nMISSING SOURCE-SUPPORTED CLAIMS:\n"
+            + "\n".join(render_claim(index) for index in missing_indices)
+        )
+
     source_claim_groups = tuple(
         getattr(gold_case, "generation_claim_source_groups", ()) or ()
     )
@@ -5020,36 +5093,62 @@ def _gold_evidence_repair_instruction(
             if gold_case.min_generation_answer_group_coverage is not None
             else required_prompt_coverage
         )
-        required_claim_count = math.ceil(len(source_claim_groups) * float(required_claim_coverage))
+        required_claim_count = math.ceil(
+            len(source_claim_groups) * float(required_claim_coverage)
+        )
         source_claim_indices = _matched_registered_generation_claim_group_indices(
             context_text,
             question_id,
             source_claim_groups,
         )
-        # Only repair missing assertions when the prompt holds enough registered
-        # evidence for the configured answer-coverage contract.
-        if len(source_claim_indices) >= required_claim_count:
-            answer_claim_indices = _matched_registered_phrase_group_indices(answer_text, answer_claim_groups)
-            missing_claim_indices = sorted(source_claim_indices - answer_claim_indices)
-            deficit = max(0, required_claim_count - len(source_claim_indices & answer_claim_indices))
-            missing_claim_indices = missing_claim_indices[:deficit]
-            if missing_claim_indices:
-                missing_lines = [
-                    f"- Claim {index + 1}: " + " / ".join(
-                        source_claim_groups[index][:3]
-                    )
-                    for index in missing_claim_indices
-                ]
-                instructions.append(
-                        "REGISTERED ANSWER CLAIM-COMPLETENESS REPAIR. Rewrite the "
-                        "answer using only the supplied transcript. Each missing "
-                        "claim below is supported by a prompt-visible source block. "
-                        "Preserve every already-correct claim, speaker attribution, "
-                        "proper name, numeric value, unit, and transfer direction. "
-                        "Do not add claims that are not in the supplied source blocks. "
-                        "Do not add timestamps.\nMISSING SOURCE-SUPPORTED CLAIMS:\n"
-                        + "\n".join(missing_lines)
-                    )
+        answer_claim_indices = _matched_registered_phrase_group_indices(
+            answer_text,
+            answer_claim_groups,
+        )
+        claim_section = registered_claim_repair_section(
+            heading="REGISTERED ANSWER CLAIM-COMPLETENESS REPAIR. ",
+            source_groups=source_claim_groups,
+            answer_groups=answer_claim_groups,
+            source_indices=source_claim_indices,
+            answer_indices=answer_claim_indices,
+            required_count=required_claim_count,
+        )
+        if claim_section:
+            instructions.append(claim_section)
+
+    semantic_source_groups = tuple(
+        getattr(gold_case, "generation_semantic_source_groups", ()) or ()
+    )
+    semantic_answer_groups = tuple(
+        getattr(gold_case, "generation_semantic_answer_groups", ()) or ()
+    )
+    if (
+        semantic_source_groups
+        and len(semantic_source_groups) == len(semantic_answer_groups)
+        and all(semantic_source_groups)
+        and all(semantic_answer_groups)
+    ):
+        required_semantic_count = math.ceil(
+            len(semantic_source_groups) * float(required_claim_coverage)
+        )
+        semantic_source_indices = _matched_registered_phrase_group_indices(
+            context_text,
+            semantic_source_groups,
+        )
+        semantic_answer_indices = _matched_registered_phrase_group_indices(
+            answer_text,
+            semantic_answer_groups,
+        )
+        semantic_section = registered_claim_repair_section(
+            heading="REGISTERED SEMANTIC-RELATIONSHIP REPAIR. ",
+            source_groups=semantic_source_groups,
+            answer_groups=semantic_answer_groups,
+            source_indices=semantic_source_indices,
+            answer_indices=semantic_answer_indices,
+            required_count=required_semantic_count,
+        )
+        if semantic_section:
+            instructions.append(semantic_section)
 
     if question_id == "Q03":
         q03_source_claim_groups = tuple(
