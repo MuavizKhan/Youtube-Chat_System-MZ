@@ -957,8 +957,8 @@ def test_q02_context_preserves_all_four_atomic_claims_when_caption_metadata_omit
 
     # Two source blocks cannot be stitched together to manufacture a claim.
     split_source_claim = (
-        "[SOURCE 1]\\nI named it\\n"
-        "[SOURCE 2]\\nForce India."
+        "[SOURCE 1]\nI named it\n"
+        "[SOURCE 2]\nForce India."
     )
     assert chain._matched_registered_phrase_group_indices(
         split_source_claim,
@@ -974,7 +974,7 @@ def test_q02_registered_claim_matcher_accepts_verified_formula_one_transcript_wo
     )
     assert gold_case is not None
     context = (
-        "[SOURCE 1]\\n"
+        "[SOURCE 1]\n"
         "Now I named it Force India. I wanted the Indian flag to be on the grid. "
         "I wanted the world to know that the team with roots in India was at the "
         "pinnacle of motorsport. Of course I also use the platform to advertise my brands. "
@@ -5535,7 +5535,7 @@ def test_all_abstention_fallbacks_are_english(question):
 def test_generation_repair_instruction_rechecks_abstention_against_supplied_passages():
     question = "How does the lecturer explain binary representation?"
     context = (
-        "[SOURCE 1]\\n"
+        "[SOURCE 1]\n"
         "Transcript: Computers use zeros and ones in the binary system. "
         "A single bit is a zero or one."
     )
@@ -7063,7 +7063,7 @@ def test_financial_question_scope_preserves_comprehensive_default_and_detects_ba
     ) == "comprehensive_financial"
     assert chain._build_financial_evidence_fallback(
         "What does the video say about banks?",
-        "[SOURCE 1]\\nThe banks are mentioned.",
+        "[SOURCE 1]\nThe banks are mentioned.",
     ) is None
     assert chain._financial_fallback_question_scope(
         "What amounts of investment, debt, and recovery are mentioned?"
@@ -10132,10 +10132,10 @@ def test_q03_answer_correction_removes_unrelated_lender_and_duplicate_company():
         "What businesses or companies does Vijay Mallya discuss in the interview?"
     )
     answer = (
-        "Vijay Mallya talks about several ventures.\\n"
-        "- United Breweries** – the holding company that owned the beer business.\\n"
-        "- United Spirits** – the spirits arm.\\n"
-        "- Breweries Limited** – the holding company structure managing subsidiaries.\\n"
+        "Vijay Mallya talks about several ventures.\n"
+        "- United Breweries** – the holding company that owned the beer business.\n"
+        "- United Spirits** – the spirits arm.\n"
+        "- Breweries Limited** – the holding company structure managing subsidiaries.\n"
         "- A consortium of 17 banks** – the lenders that provided a loan."
     )
 
@@ -10602,12 +10602,12 @@ def test_q03_answer_correction_repairs_air_deccan_and_kingfisher_red_roles():
         "What businesses or companies does Vijay Mallya discuss in the interview?"
     )
     answer = (
-        "Vijay Mallya talks about several ventures.\\n"
-        "- United Breweries Limited** — the holding company.\\n"
-        "- United Spirits** — a sister company.\\n"
-        "- Air Deccan** (also called \"air deckin\") – the low-cost airline he launched.\\n"
-        "- Kingfisher Red** — the premium beer brand he created after re-branding Kingfisher.\\n"
-        "- Royal Challengers Bangalore (RCB)** — the cricket franchise.\\n"
+        "Vijay Mallya talks about several ventures.\n"
+        "- United Breweries Limited** — the holding company.\n"
+        "- United Spirits** — a sister company.\n"
+        "- Air Deccan** (also called \"air deckin\") – the low-cost airline he launched.\n"
+        "- Kingfisher Red** — the premium beer brand he created after re-branding Kingfisher.\n"
+        "- Royal Challengers Bangalore (RCB)** — the cricket franchise.\n"
         "- Royal Challenge** — the whisky brand."
     )
 
@@ -11029,11 +11029,11 @@ def test_registered_fallback_rejects_unregistered_questions_or_missing_claims(
     question, video_id, expected_rejection
 ):
     complete_context = (
-        "[SOURCE 1]\\n"
-        "- [00:00–00:05] The global financial crisis arrived and the money stopped.\\n"
-        "[SOURCE 2]\\n"
-        "- [00:05–00:10] I was told not to downsize Kingfisher; the banks will support you.\\n"
-        "[SOURCE 3]\\n"
+        "[SOURCE 1]\n"
+        "- [00:00–00:05] The global financial crisis arrived and the money stopped.\n"
+        "[SOURCE 2]\n"
+        "- [00:05–00:10] I was told not to downsize Kingfisher; the banks will support you.\n"
+        "[SOURCE 3]\n"
         "- [00:10–00:15] Government policies that didn't help and mounting losses; "
         "the final straw was the refusal to let Etihad invest."
     )
@@ -13025,7 +13025,7 @@ def test_ar09_arabic_semantic_repair_uses_only_prompt_visible_required_relations
         1 / 3
     )
     context = (
-        "[SOURCE 1]\\n"
+        "[SOURCE 1]\n"
         + gold_case.generation_semantic_source_groups[0][0]
     )
     answer = "The video discusses the importance of sound."
@@ -13062,7 +13062,7 @@ def test_ar09_answer_that_covers_the_registered_question_scope_needs_no_semantic
         question,
     )
     context = (
-        "[SOURCE 1]\\n"
+        "[SOURCE 1]\n"
         + gold_case.generation_semantic_source_groups[0][0]
     )
     answer = gold_case.generation_semantic_answer_groups[0][0]
@@ -13089,7 +13089,7 @@ def test_ar09_semantic_repair_diagnostics_report_prompt_and_answer_coverage():
     diagnostics = chain._build_generation_repair_diagnostics(
         question=question,
         video_id="fAd2nKfrDB8",
-        context=f"[SOURCE 1]\\n{source_phrase}",
+        context=f"[SOURCE 1]\n{source_phrase}",
         initial_draft=first_draft,
         repaired_draft=answer_phrase,
         final_answer="I couldn't find enough information about that in the video.",
