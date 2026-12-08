@@ -1,6 +1,6 @@
 # Phase 15 — answer-quality hardening
 
-**Status:** strict Phase 15 implementation staged in draft PR #189; Backend CI passed on code head `8bdbc6e451fcac1f032a59fd5226ee6ac87525a8` (run [48068589797](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/48068589797): 1,557 passed, 79 warnings in 16.43s); owner local focused/live validation remains open
+**Status:** strict Phase 15 implementation staged in draft PR #189; Backend CI passed (1,557 passed, 79 warnings); AR09 strict fallback passed live quality acceptance on clean runner `b0eecb1eca78f35c1504d480a95c0b994e4d4924`; remaining focused live cases and owner review remain open
 **Base:** `main` at `68fa9b845cde8060829d56cf4102235addfb40b0` (PR #188 merge commit)  
 **Scope:** P1 generation repair quality, P2 final-answer presentation integrity, P3 bounded provider retry interoperability  
 **Out of scope:** Urdu caption ingestion/blockage, retrieval/index/config changes, Chrome extension changes
@@ -39,6 +39,9 @@ This is also a generation-repair contract problem, not a vector retrieval/embedd
 - Phase 15's first 11-case live smoke (runner `169d9e325cf372bc99f55b83bfed17e00db55ea1`) returned four HTTP 429 cases (Q02, Q03, Q07, Q08) and one semantic quality failure (AR09). The seven HTTP 200 responses all used the same expected configuration; the aggregate consistency flag was false only because the four 429 responses had no effective retrieval-config object. The report's `effective_server_configuration_matches_expected` remained true.
 - AR09's prompt contained all three registered semantic source groups in the same included chunk (`chunk_id=3`). The initial draft missed the broad sound/perception gold alias; the repaired draft passed that broad one-group check, but the overall repair still failed the separate three-group semantic contract and the answer was suppressed. The report's original semantic diagnostics confirm all three groups were available and included. The first proposed one-of-three semantic threshold was therefore withdrawn: it would have weakened a valid evidence contract.
 - The same first live report exposed a registry ambiguity: HI03 and HI08 have identical question text, so exact-text question lookup labels the HI08 request as `HI03` in generation diagnostics. The live audit case still passed its HI08 requirement (84 taxes). Keep this as a diagnostic identity issue; do not misclassify it as a retrieval or answer failure.
+- The isolated strict AR09 live rerun passed on December 8 at 19:05 IST: `evaluation_reports/phase15_AR09_strict_fallback_20261208-190500.json`, runner `b0eecb1eca78f35c1504d480a95c0b994e4d4924` (working tree clean), one request/one HTTP 200, no rate-limit retries, all quality checks passed, effective configuration consistent and matching expected. The answer returned all three registered semantic claims, citation chunk 3, and timestamp `03:18–04:21`; all three claims independently verified against chunk 3 and no claims were partial or removed.
+- This AR09 pass used `grounded_registered_gold_answer_fallback_used=true` with diagnostics `applied=true`, `selected=true`, `selection_reason=answer_repair_failed`, and `post_selection_contract_validation_passed=true`. The model's semantic repair itself still failed (`quality_repair_passed=false`); the strict source-bound deterministic fallback then passed its separate all-three-source/all-three-answer contract and the final audit. The top-level `generation.fallback_used=false` is a different generic fallback field and must not be used to infer that the registered fallback was not selected.
+- The AR09 subset report correctly has `full_registry_coverage_passed=false` and lists 42 registered questions as not live-audited. This is expected for a one-case subset, not an AR09 quality failure.
 
 ## 3. P1 — generation-repair instructions are evidence-aware and answer-aware
 
@@ -140,10 +143,11 @@ The Phase 15 PR must remain unmerged until every gate is reviewed.
 2. [x] Related evidence-contract, answer-quality, audit, and timestamp test modules are included in the passing full CI suite.
 3. [x] Full backend suite: **1,557 passed, 79 warnings in 16.43s** in GitHub Actions Backend CI run [#3221](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/48068589797), on code head `8bdbc6e451fcac1f032a59fd5226ee6ac87525a8`.
 4. [x] GitHub Actions Backend CI completed successfully: dependency consistency, Python compilation, extension JavaScript syntax, and automated tests passed. The later branch update is documentation-only.
-5. [ ] Focused live regression rerun on a clean Phase 15 runner commit. Start with AR09 alone to verify the strict three-claim fallback, then run Q02, Q03, Q04, Q07, Q08, Q11, EW04, AR07, and HI08 as quota permits. Retry HTTP 429 transport failures only after provider cooldown or with a separate quota allocation; report them separately from semantic failures.
-6. [ ] Review final live answers and source/timestamp metadata, not only HTTP status and quality booleans. Explicitly inspect Q08 ASR readability.
-7. [ ] Record exact live runner commit, configuration, report paths, case IDs, retries, and final statuses. Do not combine reports from different runner commits.
-8. [ ] No merge until the owner has reviewed the new live validation, CI result, and local/post-merge procedure.
+5. [x] Isolated AR09 live regression passed on clean runner `b0eecb1eca78f35c1504d480a95c0b994e4d4924`: 1/1 HTTP 200, quality passed, all three final claims independently supported by chunk 3, timestamp/source aligned. The model repair still failed and the strict source-bound registered fallback was selected and passed its post-selection evidence contract. Report: `evaluation_reports/phase15_AR09_strict_fallback_20261208-190500.json`.
+6. [ ] Remaining focused live regression on the same clean runner commit where possible: Q02, Q03, Q04, Q07, Q08, Q11, EW04, AR07, and HI08. Retry HTTP 429 transport failures only after provider cooldown or with a separate quota allocation; report them separately from semantic failures.
+7. [ ] Review final live answers and source/timestamp metadata, not only HTTP status and quality booleans. Explicitly inspect Q08 ASR readability.
+8. [ ] Record exact live runner commit, configuration, report paths, case IDs, retries, and final statuses. Do not combine reports from different runner commits.
+9. [ ] No merge until the owner has reviewed the new live validation, CI result, and local/post-merge procedure.
 
 A successful response must still distinguish transport success, generation success, deterministic evidence fallback, and semantic quality acceptance. Do not count HTTP 200 alone as answer correctness.
 
