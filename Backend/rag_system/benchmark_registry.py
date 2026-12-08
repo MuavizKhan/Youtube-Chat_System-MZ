@@ -668,8 +668,8 @@ ARABIC_SILENCE_GOLD = (
         # prompt-visible passage before it may return this answer.
         generation_fallback_answer=(
             "Sound is an important compass for our perception of the world. "
-            "It carries information about the world that vision alone cannot "
-            "provide, and it can change what we see and influence visual perception."
+            "Sound carries information about the world that vision alone cannot "
+            "provide. Sound can change what we see and influence visual perception."
         ),
         generation_fallback_requires_all_groups=True,
     ),
