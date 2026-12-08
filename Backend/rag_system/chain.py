@@ -4660,14 +4660,7 @@ def _build_generation_repair_diagnostics(
         and all(semantic_source_groups)
         and all(semantic_answer_groups)
     )
-    semantic_answer_coverage = (
-        gold_case.min_generation_semantic_answer_group_coverage
-        if (
-            gold_case is not None
-            and gold_case.min_generation_semantic_answer_group_coverage is not None
-        )
-        else required_answer_coverage
-    )
+    semantic_answer_coverage = required_answer_coverage
     required_semantic_answer_groups = (
         math.ceil(
             len(semantic_source_groups) * float(semantic_answer_coverage)
@@ -5213,13 +5206,8 @@ def _gold_evidence_repair_instruction(
         and all(semantic_source_groups)
         and all(semantic_answer_groups)
     ):
-        semantic_answer_coverage = (
-            gold_case.min_generation_semantic_answer_group_coverage
-            if gold_case.min_generation_semantic_answer_group_coverage is not None
-            else required_claim_coverage
-        )
         required_semantic_count = math.ceil(
-            len(semantic_source_groups) * float(semantic_answer_coverage)
+            len(semantic_source_groups) * float(required_claim_coverage)
         )
         semantic_source_indices = _matched_registered_phrase_group_indices(
             context_text,
