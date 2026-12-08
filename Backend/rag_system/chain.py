@@ -4644,6 +4644,49 @@ def _build_generation_repair_diagnostics(
         if claim_contract_available
         else 0
     )
+    semantic_source_groups = (
+        tuple(getattr(gold_case, "generation_semantic_source_groups", ()) or ())
+        if gold_case is not None
+        else ()
+    )
+    semantic_answer_groups = (
+        tuple(getattr(gold_case, "generation_semantic_answer_groups", ()) or ())
+        if gold_case is not None
+        else ()
+    )
+    semantic_contract_available = bool(
+        semantic_source_groups
+        and len(semantic_source_groups) == len(semantic_answer_groups)
+        and all(semantic_source_groups)
+        and all(semantic_answer_groups)
+    )
+    semantic_answer_coverage = (
+        gold_case.min_generation_semantic_answer_group_coverage
+        if (
+            gold_case is not None
+            and gold_case.min_generation_semantic_answer_group_coverage is not None
+        )
+        else required_answer_coverage
+    )
+    required_semantic_answer_groups = (
+        math.ceil(
+            len(semantic_source_groups) * float(semantic_answer_coverage)
+        )
+        if semantic_contract_available
+        else 0
+    )
+    prompt_semantic_source_indices = (
+        _matched_registered_phrase_group_indices(
+            context or "",
+            semantic_source_groups,
+        )
+        if semantic_contract_available
+        else set()
+    )
+    semantic_source_evidence_incomplete = (
+        semantic_contract_available
+        and len(prompt_semantic_source_indices) < required_semantic_answer_groups
+    )
 
     def inspect_draft(draft: str | None) -> dict[str, Any] | None:
         if draft is None:
@@ -4671,6 +4714,27 @@ def _build_generation_repair_diagnostics(
             _matched_registered_phrase_group_indices(draft, answer_claim_groups)
             if claim_contract_available
             else set()
+        )
+        answer_semantic_group_indices = (
+            _matched_registered_phrase_group_indices(draft, semantic_answer_groups)
+            if semantic_contract_available
+            else set()
+        )
+        missing_semantic_source_indices = (
+            sorted(set(range(len(semantic_source_groups))) - prompt_semantic_source_indices)
+            if semantic_contract_available
+            else []
+        )
+        missing_semantic_answer_indices = (
+            sorted(prompt_semantic_source_indices - answer_semantic_group_indices)
+            if semantic_contract_available
+            else []
+        )
+        semantic_answer_evidence_incomplete = (
+            semantic_contract_available
+            and not semantic_source_evidence_incomplete
+            and len(prompt_semantic_source_indices & answer_semantic_group_indices)
+            < required_semantic_answer_groups
         )
         missing_source_claim_indices = (
             sorted(required_source_claim_indices - prompt_source_claim_indices)
@@ -4726,6 +4790,10 @@ def _build_generation_repair_diagnostics(
             issue_codes.append("registered_source_claim_evidence_incomplete")
         if answer_claim_evidence_incomplete:
             issue_codes.append("missing_registered_answer_claims")
+        if semantic_source_evidence_incomplete:
+            issue_codes.append("registered_semantic_source_evidence_incomplete")
+        if semantic_answer_evidence_incomplete:
+            issue_codes.append("missing_registered_semantic_answer_claims")
         if opening_9000_narrator_claim:
             issue_codes.append("opening_9000_narrator_claim")
         if unsupported_money_speaker_attribution:
@@ -4749,6 +4817,11 @@ def _build_generation_repair_diagnostics(
             "answer_source_claim_indices": sorted(answer_claim_indices),
             "missing_source_claim_indices": missing_source_claim_indices,
             "missing_answer_claim_indices": missing_answer_claim_indices,
+            "registered_semantic_contract_available": semantic_contract_available,
+            "prompt_semantic_source_indices": sorted(prompt_semantic_source_indices),
+            "answer_semantic_group_indices": sorted(answer_semantic_group_indices),
+            "missing_semantic_source_indices": missing_semantic_source_indices,
+            "missing_semantic_answer_indices": missing_semantic_answer_indices,
             "issue_codes": issue_codes,
         }
 
@@ -4814,6 +4887,14 @@ def _build_generation_repair_diagnostics(
         "prompt_evidence_complete": prompt_evidence_complete,
         "registered_claim_contract_available": claim_contract_available,
         "required_source_claim_count": required_source_claim_count,
+        "registered_semantic_contract_available": semantic_contract_available,
+        "required_semantic_answer_group_count": required_semantic_answer_groups,
+        "prompt_semantic_source_indices": sorted(prompt_semantic_source_indices),
+        "missing_prompt_semantic_source_indices": (
+            sorted(set(range(len(semantic_source_groups))) - prompt_semantic_source_indices)
+            if semantic_contract_available
+            else []
+        ),
         "prompt_source_claim_indices": sorted(prompt_source_claim_indices),
         "missing_prompt_source_claim_indices": (
             sorted(required_source_claim_indices - prompt_source_claim_indices)
