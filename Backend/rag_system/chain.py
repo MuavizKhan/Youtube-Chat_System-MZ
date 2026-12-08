@@ -8713,6 +8713,7 @@ def _provider_retry_after_seconds(
     if raw_value is None:
         return None
 
+    is_http_date = False
     try:
         seconds = float(raw_value)
     except (TypeError, ValueError):
@@ -8722,6 +8723,7 @@ def _provider_retry_after_seconds(
             return None
         if retry_at is None:
             return None
+        is_http_date = True
         if retry_at.tzinfo is None:
             retry_at = retry_at.replace(tzinfo=timezone.utc)
         current_time = now or datetime.now(timezone.utc)
@@ -8732,7 +8734,7 @@ def _provider_retry_after_seconds(
             - current_time.astimezone(timezone.utc)
         ).total_seconds()
 
-    if not math.isfinite(seconds):
+    if not math.isfinite(seconds) or (not is_http_date and seconds < 0):
         return None
     return max(0.0, seconds)
 
