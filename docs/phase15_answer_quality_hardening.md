@@ -1,6 +1,6 @@
 # Phase 15 — answer-quality hardening
 
-**Status:** implementation staged in draft PR #189; GitHub Backend CI passed on code head `67e3f9e656fe7e0050f40ee339c9887b70e699c5` (run #3221: 1,553 passed, 79 warnings); owner live validation and review remain open  
+**Status:** implementation staged in draft PR #189; initial CI passed (1,553 passed, 79 warnings) before the AR09 semantic-coverage refinement; updated CI run #323? pending on the current branch head
 **Base:** `main` at `68fa9b845cde8060829d56cf4102235addfb40b0` (PR #188 merge commit)  
 **Scope:** P1 generation repair quality, P2 final-answer presentation integrity, P3 bounded provider retry interoperability  
 **Out of scope:** Urdu caption ingestion/blockage, retrieval/index/config changes, Chrome extension changes
