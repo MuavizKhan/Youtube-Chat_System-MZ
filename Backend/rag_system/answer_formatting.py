@@ -9,20 +9,20 @@ from __future__ import annotations
 import re
 
 
-_EMPTY_BOLD = re.compile(r"(?<!\\*)\\*\\*[ \\t\\u00a0]*\\*\\*(?!\\*)")
-_EMPTY_UNDERSCORE_BOLD = re.compile(r"(?<!_)__(?:[ \\t\\u00a0])*__(?!_)")
-_EMPTY_ITALIC = re.compile(r"(?<!\\*)\\*[ \\t\\u00a0]+\\*(?!\\*)")
-_EMPTY_UNDERSCORE_ITALIC = re.compile(r"(?<!_)_(?:[ \\t\\u00a0])+_(?!_)")
+_EMPTY_BOLD = re.compile(r"(?<!\*)\*\*[ \t\u00a0]*\*\*(?!\*)")
+_EMPTY_UNDERSCORE_BOLD = re.compile(r"(?<!_)__(?:[ \t\u00a0])*__(?!_)")
+_EMPTY_ITALIC = re.compile(r"(?<!\*)\*[ \t\u00a0]+\*(?!\*)")
+_EMPTY_UNDERSCORE_ITALIC = re.compile(r"(?<!_)_(?:[ \t\u00a0])+_(?!_)")
 _EMPTY_TIME_INTRODUCER = re.compile(
-    r"\\b(?:from\\s+about|about|around|approximately|roughly)\\s*(?=[,.;:!?])",
+    r"\b(?:from\s+about|about|around|approximately|roughly)\s*(?=[,.;:!?])",
     re.IGNORECASE,
 )
-_SPACE_BEFORE_PUNCTUATION = re.compile(r"[ \\t]+([,.;:!?])")
+_SPACE_BEFORE_PUNCTUATION = re.compile(r"[ \t]+([,.;:!?])")
 _NUMBERED_ITEM = re.compile(
-    r"^(?P<indent>[ \\t]*)(?P<number>\\d+)(?P<marker>[.)])[ \\t]+(?P<body>.*)$"
+    r"^(?P<indent>[ \t]*)(?P<number>\d+)(?P<marker>[.)])[ \t]+(?P<body>.*)$"
 )
 _LIST_LEAD_IN = re.compile(
-    r"\\b(?:includes?|including|such as|are as follows)\\s*:?[ \\t]*$",
+    r"\b(?:includes?|including|such as|are as follows)\s*:?[ \t]*$",
     re.IGNORECASE,
 )
 
@@ -46,9 +46,7 @@ def _lift_numbered_list_leadin(lines: list[str]) -> list[str]:
             continue
 
         intro = first.group("body").rstrip().rstrip(":;, ")
-        replacement = [
-            f"{first.group('indent')}{intro}:"
-        ]
+        replacement = [f"{first.group('indent')}{intro}:"]
         expected_number = 2
         cursor = index + 1
         while cursor < len(lines):
@@ -91,8 +89,8 @@ def sanitize_answer_formatting(answer: str) -> str:
     cleaned = _EMPTY_ITALIC.sub("", cleaned)
     cleaned = _EMPTY_UNDERSCORE_ITALIC.sub("", cleaned)
     cleaned = _EMPTY_TIME_INTRODUCER.sub("", cleaned)
-    cleaned = _SPACE_BEFORE_PUNCTUATION.sub(r"\\1", cleaned)
+    cleaned = _SPACE_BEFORE_PUNCTUATION.sub(r"\1", cleaned)
     lines = _lift_numbered_list_leadin(cleaned.splitlines())
-    cleaned = "\\n".join(lines)
-    cleaned = re.sub(r"\\n{3,}", "\\n\\n", cleaned)
+    cleaned = "\n".join(lines)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
     return cleaned.strip()
