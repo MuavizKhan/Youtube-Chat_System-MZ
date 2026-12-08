@@ -12916,6 +12916,77 @@ def test_q03_entity_distinction_requires_both_correct_roles():
 
 
 @pytest.mark.unit
+def test_q02_generation_repair_includes_registered_answer_phrasing_and_preserves_covered_claims():
+    benchmark = chain.get_video_benchmark("MdeQMVBuGgY")
+    question = next(
+        item["question"] for item in benchmark.question_cases if item["id"] == "Q02"
+    )
+    _, gold_case = chain._registered_generation_gold_case(
+        "MdeQMVBuGgY",
+        question,
+    )
+    context = (
+        "[SOURCE 1]\n"
+        "We named it Force India. We wanted the Indian flag to be on the grid. "
+        "I used the platform to advertise my brands.\n"
+        "[SOURCE 2]\n"
+        "The Formula One team sent back 10 million pounds to Kingfisher Airlines."
+    )
+    answer = "Mallya named the Formula One team Force India."
+
+    instruction = chain._gold_evidence_repair_instruction(
+        question=question,
+        answer=answer,
+        context=context,
+        video_id="MdeQMVBuGgY",
+    )
+
+    assert instruction is not None
+    assert "REGISTERED ANSWER CLAIM-COMPLETENESS REPAIR" in instruction
+    assert "Prompt-visible transcript wording" in instruction
+    assert "Approved answer phrasing (choose one)" in instruction
+    assert "ALREADY-COVERED CLAIMS TO PRESERVE" in instruction
+    assert gold_case.generation_claim_answer_groups[0][0] in instruction
+    missing_section = instruction.split("MISSING SOURCE-SUPPORTED CLAIMS:", 1)[1]
+    assert gold_case.generation_claim_answer_groups[0][0] not in missing_section
+    for group in gold_case.generation_claim_answer_groups[1:]:
+        assert any(phrase in missing_section for phrase in group)
+
+
+@pytest.mark.unit
+def test_q03_semantic_repair_includes_registered_relationship_answer_phrasing():
+    benchmark = chain.get_video_benchmark("MdeQMVBuGgY")
+    question = next(
+        item["question"] for item in benchmark.question_cases if item["id"] == "Q03"
+    )
+    _, gold_case = chain._registered_generation_gold_case(
+        "MdeQMVBuGgY",
+        question,
+    )
+    semantic_source = [
+        group[0] for group in gold_case.generation_semantic_source_groups
+    ]
+    context = "[SOURCE 1]\n" + ". ".join(semantic_source) + "."
+    answer = "The interview discusses several businesses and brands."
+
+    instruction = chain._gold_evidence_repair_instruction(
+        question=question,
+        answer=answer,
+        context=context,
+        video_id="MdeQMVBuGgY",
+    )
+
+    assert instruction is not None
+    assert "REGISTERED SEMANTIC-RELATIONSHIP REPAIR" in instruction
+    assert "Approved answer phrasing (choose one)" in instruction
+    semantic_section = instruction.split(
+        "REGISTERED SEMANTIC-RELATIONSHIP REPAIR", 1
+    )[1]
+    for group in gold_case.generation_semantic_answer_groups:
+        assert any(phrase in semantic_section for phrase in group)
+
+
+@pytest.mark.unit
 def test_q03_missing_role_receives_explicit_entity_repair_instruction():
     question = (
         "What businesses or companies does Vijay Mallya discuss in the interview?"
