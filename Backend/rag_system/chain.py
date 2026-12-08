@@ -27,6 +27,8 @@ import time
 import argparse
 import hashlib
 import logging
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from functools import wraps
 import math
 import re
@@ -8691,8 +8693,12 @@ def _is_structured_output_validation_error(error: Exception) -> bool:
     return "json_validate_failed" in str(error).casefold()
 
 
-def _provider_retry_after_seconds(error: Exception) -> float | None:
-    """Read a numeric Retry-After header when the provider exposes one."""
+def _provider_retry_after_seconds(
+    error: Exception,
+    *,
+    now: datetime | None = None,
+) -> float | None:
+    """Read either legal Retry-After form: delay seconds or an HTTP date."""
     response = getattr(error, "response", None)
     headers = getattr(response, "headers", None)
     if headers is None:
@@ -8710,10 +8716,25 @@ def _provider_retry_after_seconds(error: Exception) -> float | None:
     try:
         seconds = float(raw_value)
     except (TypeError, ValueError):
+        try:
+            retry_at = parsedate_to_datetime(str(raw_value))
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if retry_at is None:
+            return None
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=timezone.utc)
+        current_time = now or datetime.now(timezone.utc)
+        if current_time.tzinfo is None:
+            current_time = current_time.replace(tzinfo=timezone.utc)
+        seconds = (
+            retry_at.astimezone(timezone.utc)
+            - current_time.astimezone(timezone.utc)
+        ).total_seconds()
+
+    if not math.isfinite(seconds):
         return None
-    if not math.isfinite(seconds) or seconds < 0:
-        return None
-    return seconds
+    return max(0.0, seconds)
 
 
 def _is_daily_token_quota_exhausted(error: Exception) -> bool:
