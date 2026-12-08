@@ -97,6 +97,8 @@ from .query_understanding import (
     understand_query,
 )
 
+from .answer_formatting import sanitize_answer_formatting
+
 from .timestamp_utils import strip_unverified_timestamp_claims
 
 from .benchmark_registry import get_video_benchmark
@@ -14055,6 +14057,8 @@ def answer_question(
         response_source_segments = 0
         # Remove timestamps appended from candidates that are now suppressed.
         final_answer = _strip_unverified_timestamp_summary(final_answer).strip() or FALLBACK_ANSWER
+
+    final_answer = sanitize_answer_formatting(final_answer)
 
     if evidence_suppressed:
         logger.info(
