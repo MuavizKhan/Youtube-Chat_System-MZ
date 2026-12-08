@@ -20,6 +20,9 @@ def test_sanitizer_removes_empty_markdown_emphasis_without_rewriting_text(answer
     assert "__" not in sanitize_answer_formatting(answer)
     assert "* *" not in sanitize_answer_formatting(answer)
     assert "_ _" not in sanitize_answer_formatting(answer)
+    assert sanitize_answer_formatting(answer) == (
+        "The answer contains an empty bold placeholder."
+    )
 
 
 def test_sanitizer_removes_empty_timestamp_placeholder_and_dangling_introductory_words():
