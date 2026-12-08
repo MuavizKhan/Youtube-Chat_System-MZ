@@ -71,6 +71,9 @@ class GoldEvidenceCase:
     # low-cost airline identity, and brand/franchise identity) from entity-name claims.
     generation_semantic_source_groups: tuple[tuple[str, ...], ...] = ()
     generation_semantic_answer_groups: tuple[tuple[str, ...], ...] = ()
+    # Semantic claims can have a question-specific answer threshold distinct
+    # from ordinary registered answer claims.
+    min_generation_semantic_answer_group_coverage: float | None = None
 
 
 GOLD_EVIDENCE_CASES = (
