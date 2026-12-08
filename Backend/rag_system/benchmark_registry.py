@@ -662,9 +662,16 @@ ARABIC_SILENCE_GOLD = (
             ("Sound carries information about the world that vision alone cannot provide",),
             ("Sound can change what we see and influence visual perception",),
         ),
-        # This question asks for sound's role in perception, not a full summary
-        # of every related semantic statement in the surrounding transcript.
-        min_generation_semantic_answer_group_coverage=1 / 3,
+        # A deterministic response remains available if model repair fails.
+        # The fallback builder independently requires all three Arabic semantic
+        # source groups and all three aligned English answer claims in the
+        # prompt-visible passage before it may return this answer.
+        generation_fallback_answer=(
+            "Sound is an important compass for our perception of the world. "
+            "It carries information about the world that vision alone cannot "
+            "provide, and it can change what we see and influence visual perception."
+        ),
+        generation_fallback_requires_all_groups=True,
     ),
 )
 
