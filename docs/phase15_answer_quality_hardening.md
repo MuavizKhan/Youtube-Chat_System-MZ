@@ -134,7 +134,7 @@ No vector index rebuild, namespace change, chunking change, embedding swap, rera
 The Phase 15 PR must remain unmerged until every gate is reviewed.
 
 1. Focused repair, formatter, timestamp, retry, and evidence-contract tests are included in the passing full CI suite below. The isolated focused commands remain available for local reproduction:
-   - `pytest -q tests/test_chain.py -k "q02_generation_repair_includes_registered_answer_phrasing or q03_semantic_repair_includes_registered_relationship_answer_phrasing or ar09_arabic_semantic_repair_uses_registered_english_answer_phrasing or provider_retry_after_seconds_reads_http_date_header"`
+   - `pytest -q tests/test_chain.py -k "q02_generation_repair_includes_registered_answer_phrasing or q03_semantic_repair_includes_registered_relationship_answer_phrasing or ar09_arabic_semantic_repair or ar09_answer_that_covers_the_registered_question_scope or ar09_semantic_repair_diagnostics or provider_retry_after_seconds_reads_http_date_header"`
    - `pytest -q tests/test_answer_formatting.py tests/test_timestamp_utils.py`
 2. The related evidence-contract, answer-quality, audit, and timestamp test modules are included in the passing full CI suite.
 3. [x] Full backend suite: **1,553 passed, 79 warnings** in GitHub Actions Backend CI run [#3221](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/48037413757), on code head `67e3f9e656fe7e0050f40ee339c9887b70e699c5`.
