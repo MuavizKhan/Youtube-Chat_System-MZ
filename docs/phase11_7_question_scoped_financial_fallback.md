@@ -1,6 +1,6 @@
 # Phase 11.7 — question-scoped financial fallback and answer integrity
 
-- **Status:** implementation in progress
+- **Status:** completed — merged as PR #169; post-merge Q08 acceptance recorded below
 - **Base commit:** `d1b60b5ca8592394683200fc657a67b66fd1bf96` (merged Phase 11.6)
 - **Target:** repair the live Q08 bank/recovery answer without regressing Q07 or the existing financial-attribution safeguards
 - **Production retrieval changes:** none
@@ -129,3 +129,15 @@ The existing Q01–Q10 subset reports remain historical diagnosis artifacts on c
 After the Phase 11.7 code is reviewed and merged, execute the complete nine-batch, 43-case live audit against one clean runner commit and the unchanged accepted namespace/configuration. Save unique report filenames and consolidate using `scripts.merge_chat_answer_source_audit_reports`. Do not mix reports from different runner commits. Do not call the full 43-case acceptance complete until the consolidated quality gate is green.
 
 The PR must remain unmerged until repository CI and the local validation procedure documented in the PR pass. Live acceptance is a separate post-merge execution.
+
+
+## Post-merge status addendum (December 8, 2026)
+
+The original implementation and release instructions above are retained as the contemporaneous Phase 11.7 record. The current status is:
+
+- PR [#169](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/pull/169) was merged on November 5, 2026. Its PR record documents Backend CI run #1499 passing, 30 targeted financial/bank-recovery tests passing, and 1,005 tests passing in the full local suite at that time.
+- The later Phase 14 composite acceptance ledger includes Q08 as an HTTP 200, quality-passed case. It was assembled from the original full-registry run plus separate transport-error recoveries; it was not one single 43-case execution.
+- The current frozen retrieval configuration is still the accepted Phase 10.11 configuration documented in the Phase 14 handoff. Phase 15 does not alter that configuration or rebuild the index.
+- A passing registered quality gate is not a substitute for human readability review. The December 8 Q08 selected answer passed its automated requirements, but its final account/Parliament explanation retained an ASR-corrupted fragment. Treat that as a separate transcript/readability limitation; do not silently normalize or invent the missing words without stronger source evidence.
+
+This addendum supersedes the historical implementation-in-progress status only. The dated November 5 diagnostic facts and original scope boundaries remain unchanged.
