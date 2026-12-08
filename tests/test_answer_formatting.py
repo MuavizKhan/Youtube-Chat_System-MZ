@@ -5,24 +5,31 @@ from Backend.rag_system.answer_formatting import sanitize_answer_formatting
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    "answer",
+    "answer,expected",
     [
-        "The answer contains ** ** an empty bold placeholder.",
-        "The answer contains __ __ an empty bold placeholder.",
-        "The answer contains * * an empty italic placeholder.",
-        "The answer contains _ _ an empty italic placeholder.",
+        (
+            "The answer contains ** ** an empty bold placeholder.",
+            "The answer contains an empty bold placeholder.",
+        ),
+        (
+            "The answer contains __ __ an empty bold placeholder.",
+            "The answer contains an empty bold placeholder.",
+        ),
+        (
+            "The answer contains * * an empty italic placeholder.",
+            "The answer contains an empty italic placeholder.",
+        ),
+        (
+            "The answer contains _ _ an empty italic placeholder.",
+            "The answer contains an empty italic placeholder.",
+        ),
     ],
 )
-def test_sanitizer_removes_empty_markdown_emphasis_without_rewriting_text(answer):
-    assert "The answer contains" in sanitize_answer_formatting(answer)
-    assert "placeholder." in sanitize_answer_formatting(answer)
-    assert "**" not in sanitize_answer_formatting(answer)
-    assert "__" not in sanitize_answer_formatting(answer)
-    assert "* *" not in sanitize_answer_formatting(answer)
-    assert "_ _" not in sanitize_answer_formatting(answer)
-    assert sanitize_answer_formatting(answer) == (
-        "The answer contains an empty bold placeholder."
-    )
+def test_sanitizer_removes_empty_markdown_emphasis_without_rewriting_text(
+    answer, expected
+):
+    cleaned = sanitize_answer_formatting(answer)
+    assert cleaned == expected
 
 
 def test_sanitizer_removes_empty_timestamp_placeholder_and_dangling_introductory_words():
