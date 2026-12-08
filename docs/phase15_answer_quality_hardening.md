@@ -36,6 +36,9 @@ This is also a generation-repair contract problem, not a vector retrieval/embedd
 - EW04: a numbered introductory item ended with “includes” immediately before the next numbered item, producing a broken list structure.
 - Q08: its selected result passed the registered automated quality gate, but the account/Parliament explanation still contained an ASR-corrupted phrase. This is a transcript/readability limitation, not permission to invent the missing words. Keep it visible for manual QA.
 - Provider HTTP 429/503 failures during the broad Phase 14 run were transport/provider failures, not automatically answer-quality failures. Retries and distributed quota recovery must remain separately visible.
+- Phase 15's first 11-case live smoke (runner `169d9e325cf372bc99f55b83bfed17e00db55ea1`) returned four HTTP 429 cases (Q02, Q03, Q07, Q08) and one semantic quality failure (AR09). The seven HTTP 200 responses all used the same expected configuration; the aggregate consistency flag was false only because the four 429 responses had no effective retrieval-config object. The report's `effective_server_configuration_matches_expected` remained true.
+- AR09's prompt contained the primary sound/perception source group, but the original Phase 15 semantic threshold reused the generic answer threshold across all three registered semantic groups. That over-required related claims beyond the focused question. AR09 now has a separate semantic coverage threshold of one of its three source groups; other cases retain the existing generic semantic threshold unless explicitly configured.
+- The same first live report exposed a registry ambiguity: HI03 and HI08 have identical question text, so exact-text question lookup labels the HI08 request as `HI03` in generation diagnostics. The live audit case still passed its HI08 requirement (84 taxes). Keep this as a diagnostic identity issue; do not misclassify it as a retrieval or answer failure.
 
 ## 3. P1 — generation-repair instructions are evidence-aware and answer-aware
 
@@ -52,6 +55,10 @@ The same generic helper is applied to both:
 - `generation_claim_source_groups` / `generation_claim_answer_groups`; and
 - `generation_semantic_source_groups` / `generation_semantic_answer_groups`.
 
+Semantic relationships now have an optional `min_generation_semantic_answer_group_coverage` setting, independent from ordinary registered answer-claim coverage. When unset, the existing generic answer threshold remains the default. AR09 explicitly uses one-of-three semantic group coverage because the live question asks for the sound/perception relationship, while the transcript contains additional related observations that need not all be asserted to answer that question. The repair still only cites source groups actually present in prompt-visible context.
+
+Diagnostics now expose semantic-contract availability, required group count, prompt-visible semantic group indices, answer-covered group indices, and missing semantic groups. This makes a semantic-repair rejection explainable without retaining the prompt or generated draft text.
+
 This avoids relying solely on Q03-specific wording for the semantic-relationship repair. Existing Q03 entity-role and Air Deccan / Kingfisher Red assertions remain as additional focused guardrails.
 
 ### Safety invariants
@@ -67,7 +74,9 @@ This avoids relying solely on Q03-specific wording for the semantic-relationship
 
 - Q02 repair instruction includes each missing approved answer phrasing and preserves the already-covered Force India naming claim.
 - Q03 semantic repair instruction exposes the approved acquisition, rebranding, low-cost airline, and RCB/Royal Challenge relationship formulations.
-- Arabic AR09 verifies the same generic semantic-repair path presents the registered English answer formulations for prompt-visible Arabic transcript phrases.
+- Arabic AR09 verifies the generic semantic-repair path presents the registered English answer formulation for the one relevant Arabic source group actually present in prompt context, without demanding unrelated semantic groups.
+- AR09 verifies that a complete answer to the asked sound/perception relationship does not trigger repair for the other semantic groups.
+- AR09 repair diagnostics expose the prompt-visible and answer-covered semantic indices.
 - Existing Q03 entity-role and registered-fallback tests remain unchanged.
 
 ## 4. P2 — final-answer presentation integrity
@@ -130,7 +139,7 @@ The Phase 15 PR must remain unmerged until every gate is reviewed.
 2. The related evidence-contract, answer-quality, audit, and timestamp test modules are included in the passing full CI suite.
 3. [x] Full backend suite: **1,553 passed, 79 warnings** in GitHub Actions Backend CI run [#3221](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/48037413757), on code head `67e3f9e656fe7e0050f40ee339c9887b70e699c5`.
 4. [x] GitHub Actions Backend CI completed successfully: dependency consistency, Python compilation, extension JavaScript syntax, and automated tests passed.
-5. [ ] Focused live regression run against one clean Phase 15 runner commit, at minimum Q02, Q03, Q04, Q08, Q11, EW04, and the applicable Hindi/Arabic language cases affected by shared answer assembly.
+5. [ ] Focused live regression run against one clean Phase 15 runner commit, at minimum Q02, Q03, Q04, Q07, Q08, Q11, EW04, AR07, AR09, HI08, and the applicable Hindi/Arabic language cases affected by shared answer assembly. Retry HTTP 429 transport failures only after a provider cooldown or with a separately provisioned quota allocation; record these separately from semantic failures.
 6. [ ] Review final live answers and source/timestamp metadata, not only HTTP status and quality booleans. Explicitly inspect Q08 ASR readability.
 7. [ ] Record exact live runner commit, configuration, report paths, case IDs, retries, and final statuses. Do not combine live reports from different runner commits.
 8. [ ] No merge until the owner has reviewed the live validation, CI result, and local/post-merge procedure.
