@@ -67,6 +67,7 @@ This avoids relying solely on Q03-specific wording for the semantic-relationship
 
 - Q02 repair instruction includes each missing approved answer phrasing and preserves the already-covered Force India naming claim.
 - Q03 semantic repair instruction exposes the approved acquisition, rebranding, low-cost airline, and RCB/Royal Challenge relationship formulations.
+- Arabic AR09 verifies the same generic semantic-repair path presents the registered English answer formulations for prompt-visible Arabic transcript phrases.
 - Existing Q03 entity-role and registered-fallback tests remain unchanged.
 
 ## 4. P2 — final-answer presentation integrity
