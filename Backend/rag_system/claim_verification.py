@@ -8,7 +8,14 @@ import unicodedata
 from typing import Any, Sequence
 
 from .evidence_assessment import AssessmentRunStatus, EvidencePassage, assess_evidence_support
-from .evidence_contracts import EvidenceAspect, EvidenceReference, QuestionAnalysis, QuestionIntent
+from .evidence_contracts import (
+    EvidenceAspect,
+    EvidenceAssessment,
+    EvidenceReference,
+    EvidenceSupportStatus,
+    QuestionAnalysis,
+    QuestionIntent,
+)
 from .overview_summarization import (
     MAX_OVERVIEW_VERIFICATION_CLAIMS,
     OVERVIEW_SAMPLING_DISCLOSURE,
@@ -728,6 +735,75 @@ def _registered_interpretations_for_visible_passage(
             registered_source_interpretations,
         )
     )
+
+
+def _normalize_registered_answer_phrase(value: str) -> str:
+    """Normalize wording for exact registered-answer alias matching."""
+    if not isinstance(value, str):
+        return ""
+    normalized = unicodedata.normalize("NFKC", value)
+    normalized = re.sub(r"[^\w]+", " ", normalized, flags=re.UNICODE)
+    return " ".join(normalized.casefold().split())
+
+
+def _registered_interpretation_support_references(
+    claim: str,
+    passages: Sequence[EvidencePassage],
+    registered_source_interpretations: Sequence[dict] | None,
+    video_id: str,
+) -> tuple[EvidenceReference, ...]:
+    """Return same-passage references for an exact, video-scoped registered claim alias.
+
+    This is deliberately stricter than retrieval ranking: the complete normalized
+    answer claim must equal an approved answer phrase, and its exact registered
+    source phrase must appear in the same passage that carries the interpretation.
+    """
+    normalized_claim = _normalize_registered_answer_phrase(claim)
+    if not normalized_claim:
+        return ()
+
+    references = []
+    seen_references = set()
+    for mapping in registered_source_interpretations or ():
+        if not isinstance(mapping, dict):
+            continue
+        canonical_claim = mapping.get("canonical_claim")
+        answer_phrases = mapping.get("answer_phrases")
+        if not isinstance(answer_phrases, (list, tuple)):
+            answer_phrases = (canonical_claim,)
+        approved_answers = {
+            _normalize_registered_answer_phrase(phrase)
+            for phrase in answer_phrases
+            if isinstance(phrase, str)
+        }
+        if normalized_claim not in approved_answers:
+            continue
+
+        for passage in passages:
+            if passage.video_id != video_id:
+                continue
+            matched = _matched_registered_source_interpretations(
+                passage.text,
+                (mapping,),
+            )
+            for matched_phrase, matched_claim in matched:
+                expected_note = (
+                    f"The exact transcript phrase {matched_phrase!r} in this passage "
+                    f"is a curated, video-scoped caption alias for {matched_claim!r}. "
+                    "This mapping applies only to that stated relationship."
+                )
+                if expected_note not in passage.registered_interpretations:
+                    continue
+                for reference in passage.references:
+                    if reference.video_id != video_id:
+                        continue
+                    identity = (reference.video_id, reference.chunk_id)
+                    if identity in seen_references:
+                        continue
+                    seen_references.add(identity)
+                    references.append(reference)
+
+    return tuple(references)
 
 
 def _registered_claim_mapping_score(
@@ -1467,9 +1543,39 @@ def verify_answer_claims(
                     "assessment_summary": None,
                 })
                 continue
+            registered_references = _registered_interpretation_support_references(
+                _claim,
+                passages,
+                registered_source_interpretations,
+                video_id,
+            )
+            registered_interpretation_applied = False
+            if (
+                registered_references
+                and item.status in {
+                    EvidenceSupportStatus.MISSING,
+                    EvidenceSupportStatus.UNKNOWN,
+                    EvidenceSupportStatus.PARTIAL,
+                }
+            ):
+                # Exact, reviewed registry evidence is an application-level
+                # support contract. It may resolve an assessor omission, but it
+                # must never override a contradiction or provider failure.
+                item = EvidenceAssessment(
+                    aspect_id=item.aspect_id,
+                    status=EvidenceSupportStatus.SUPPORTED,
+                    support_score=1.0,
+                    supporting_evidence=registered_references,
+                    method="registered_interpretation_exact_match",
+                )
+                registered_interpretation_applied = True
+
             references = (
                 item.supporting_evidence
-                if item.status.value in {"supported", "partial"}
+                if item.status in {
+                    EvidenceSupportStatus.SUPPORTED,
+                    EvidenceSupportStatus.PARTIAL,
+                }
                 else ()
             )
             claim_chunk_ids = list(dict.fromkeys(
@@ -1477,8 +1583,23 @@ def verify_answer_claims(
                 for reference in references
                 if reference.video_id == video_id
             ))
+            registered_chunk_ids = (
+                list(dict.fromkeys(
+                    str(reference.chunk_id)
+                    for reference in registered_references
+                    if reference.video_id == video_id
+                ))
+                if registered_interpretation_applied
+                else []
+            )
             note = notes_by_id.get(f"claim_{local_index:02d}")
             support_score = getattr(item, "support_score", None)
+            assessment_summary = (
+                "Supported by an exact registered interpretation in the same "
+                f"prompt-visible passage(s): {', '.join(registered_chunk_ids)}."
+                if registered_interpretation_applied
+                else getattr(note, "summary", None)
+            )
             all_claim_evidence.append({
                 "claim_index": global_index,
                 "status": item.status.value,
@@ -1489,7 +1610,14 @@ def verify_answer_claims(
                     and not isinstance(support_score, bool)
                     else None
                 ),
-                "assessment_summary": getattr(note, "summary", None),
+                "assessment_summary": assessment_summary,
+                "registered_interpretation_applied": registered_interpretation_applied,
+                "registered_interpretation_chunk_ids": registered_chunk_ids,
+                "verification_method": (
+                    item.method
+                    if registered_interpretation_applied
+                    else "independent_assessor"
+                ),
             })
             all_supported_chunk_ids.extend(claim_chunk_ids)
 
@@ -1547,6 +1675,10 @@ def verify_answer_claims(
         "removed_claim_count": removed,
         "supported_chunk_ids": all_supported_chunk_ids,
         "claim_evidence": all_claim_evidence,
+        "registered_interpretation_applied_claim_count": sum(
+            item.get("registered_interpretation_applied") is True
+            for item in all_claim_evidence
+        ),
         "error_code": None,
         "assessment_batch_count": len(batch_diagnostics),
         "assessment_request_count": sum(item["request_count"] for item in batch_diagnostics),
