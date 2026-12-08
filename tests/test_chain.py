@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from datetime import datetime, timezone
 import re
 import pytest
 from langchain_core.documents import Document
@@ -2353,6 +2354,28 @@ def test_provider_retry_after_seconds_reads_valid_numeric_header(
     )
 
     assert chain._provider_retry_after_seconds(error) == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "header_value, expected",
+    [
+        ("Wed, 21 Oct 2015 07:29:00 GMT", 60.0),
+        ("Wed, 21 Oct 2015 07:27:00 GMT", 0.0),
+        ("not-a-valid-http-date", None),
+    ],
+)
+def test_provider_retry_after_seconds_reads_http_date_header(
+    header_value, expected
+):
+    error = RuntimeError("503 service unavailable")
+    error.response = SimpleNamespace(
+        status_code=503,
+        headers={"retry-after": header_value},
+    )
+    now = datetime(2015, 10, 21, 7, 28, 0, tzinfo=timezone.utc)
+
+    assert chain._provider_retry_after_seconds(error, now=now) == expected
 
 
 @pytest.mark.unit
