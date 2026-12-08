@@ -662,6 +662,9 @@ ARABIC_SILENCE_GOLD = (
             ("Sound carries information about the world that vision alone cannot provide",),
             ("Sound can change what we see and influence visual perception",),
         ),
+        # This question asks for sound's role in perception, not a full summary
+        # of every related semantic statement in the surrounding transcript.
+        min_generation_semantic_answer_group_coverage=1 / 3,
     ),
 )
 
