@@ -154,3 +154,23 @@ A successful response must still distinguish transport success, generation succe
 ## 8. Phase 16 / Urdu dependency
 
 Urdu remains outside Phase 15. Start the Urdu blockage work only after Phase 15 changes are reviewed, merged, and post-merge verified. Urdu support must continue to require a verified publisher-uploaded Urdu caption/script track; unverified automatic translation is not an acceptable substitute.
+
+
+## Addendum — December 9, 2026: shared Groq wait-budget alignment
+
+### Live root cause
+
+The Q02 and Q03 backend traces show successful Groq generation responses followed by evidence assessment being stopped before its next provider request. The evidence-assessment call enters the shared SQLite token pacer. The pacer calculates a further approximately 37-40 second token-window wait, but the request-scoped retry budget has already been partly consumed by earlier pacing. The existing 60-second request-wide cap rejects the additional reservation and raises `ProviderQuotaWaitError`. The API maps that bounded local wait refusal to the existing HTTP 429 response.
+
+This is distinct from a confirmed upstream HTTP 429. The evidence-assessment retry diagnostic now logs local token-pacer budget refusal separately from a provider-returned rate-limit response. The assessor module documentation also reflects that this assessment is part of the live answer path.
+
+### Policy adjustment
+
+- Shared per-model-call cumulative retry-wait ceiling: **45 seconds**, used by generation and evidence-assessment provider retries.
+- Default cumulative request-scoped deliberate-wait budget: **90 seconds**, shared by generation, token pacing, repair and evidence assessment.
+- Existing retry count, daily-token-quota hard stop, provider error handling and fail-closed evidence verification remain unchanged.
+- The 90-second wait budget remains below the live audit runner's 120-second per-request timeout, leaving time for model/network processing. It is a cap on deliberate wait time, not a promise that every request will complete within 90 seconds.
+
+### Regression coverage
+
+Added tests cover a 38-second provider Retry-After and the observed combined sequence of approximately 30.17 seconds of prior pacing followed by a 38-second evidence-assessment pacing window. The existing insufficient-budget test and daily-quota non-retry test remain in place. No retrieval, index, embedding, prompt-context, or evidence-acceptance thresholds are changed.
