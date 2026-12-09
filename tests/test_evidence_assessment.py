@@ -794,7 +794,7 @@ def test_groq_assessment_retry_wait_is_bounded(monkeypatch):
     rate_limit_error = RuntimeError("429 rate limit")
     rate_limit_error.status_code = 429
     rate_limit_error.response = SimpleNamespace(
-        headers={"retry-after": "20"}
+        headers={"retry-after": "25"}
     )
 
     class AlwaysLimitedCompletions:
@@ -819,9 +819,9 @@ def test_groq_assessment_retry_wait_is_bounded(monkeypatch):
     assert result.diagnostics.status is AssessmentRunStatus.PROVIDER_ERROR
     assert result.diagnostics.error_code == "provider_rate_limited"
     assert result.diagnostics.request_count == 2
-    assert result.diagnostics.retry_after_seconds == 20.0
+    assert result.diagnostics.retry_after_seconds == 25.0
     assert len(completions.calls) == 2
-    assert sleeps == [20.0]
+    assert sleeps == [25.0]
     assert result.assessments[0].status is EvidenceSupportStatus.UNKNOWN
 
 
@@ -901,6 +901,128 @@ def test_groq_assessment_honors_request_wide_retry_budget(monkeypatch):
     assert result.diagnostics.request_count == 1
     assert len(completions.calls) == 1
     assert sleeps == []
+
+
+@pytest.mark.regression
+def test_groq_assessment_retries_a_38_second_provider_retry_after(monkeypatch):
+    monkeypatch.setattr(config, "LLM_PROVIDER", "groq")
+    monkeypatch.setattr(config, "GROQ_MAX_RETRIES", 2)
+    monkeypatch.setattr(config, "GROQ_RETRY_DELAY_SECONDS", 1.0)
+
+    parsed = make_analysis(EvidenceAspect("a", "Aspect A"))
+    source = make_passage("p1", "The transcript supports aspect A.", "c1")
+    rate_limit_error = RuntimeError("429 rate limit")
+    rate_limit_error.status_code = 429
+    rate_limit_error.response = SimpleNamespace(headers={"retry-after": "38"})
+
+    class RetryCompletions:
+        def __init__(self):
+            self.calls = []
+
+        def create(self, **kwargs):
+            self.calls.append(kwargs)
+            if len(self.calls) == 1:
+                raise rate_limit_error
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(content=output(
+                            output_item("a", "supported", 0.91, support=("p1",))
+                        )),
+                        finish_reason="stop",
+                    )
+                ],
+                usage=SimpleNamespace(prompt_tokens=120, completion_tokens=60),
+            )
+
+    completions = RetryCompletions()
+    client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+    sleeps = []
+
+    def direct_completion_create(client, request_kwargs, *, reserve_wait=None):
+        return client.chat.completions.create(**request_kwargs)
+
+    monkeypatch.setattr(
+        evidence_assessment,
+        "groq_completion_create",
+        direct_completion_create,
+    )
+    monkeypatch.setattr(
+        evidence_assessment.time,
+        "sleep",
+        lambda seconds: sleeps.append(seconds),
+    )
+
+    result = assess_evidence_support(parsed, (source,), client)
+
+    assert result.diagnostics.status is AssessmentRunStatus.COMPLETED
+    assert result.diagnostics.request_count == 2
+    assert len(completions.calls) == 2
+    assert sleeps == [38.0]
+    assert result.assessments[0].status is EvidenceSupportStatus.SUPPORTED
+
+
+@pytest.mark.regression
+def test_groq_assessment_allows_token_pacing_then_evidence_wait_within_request_budget(monkeypatch):
+    from Backend.rag_system.provider_retry_budget import (
+        DEFAULT_GROQ_REQUEST_RETRY_WAIT_SECONDS,
+        begin_groq_retry_budget,
+        current_groq_retry_budget,
+        end_groq_retry_budget,
+        reserve_groq_retry_wait,
+    )
+    from Backend.rag_system.provider_rate_limiter import ProviderQuotaWaitError
+
+    monkeypatch.setattr(config, "LLM_PROVIDER", "groq")
+    monkeypatch.setattr(config, "GROQ_MAX_RETRIES", 2)
+    monkeypatch.setattr(config, "GROQ_RETRY_DELAY_SECONDS", 1.0)
+
+    parsed = make_analysis(EvidenceAspect("a", "Aspect A"))
+    source = make_passage("p1", "The transcript supports aspect A.", "c1")
+    client, completions = fake_client(output(output_item(
+        "a",
+        "supported",
+        0.91,
+        support=("p1",),
+    )))
+    pacer_waits = []
+    pacer_sleeps = []
+
+    def paced_completion_create(client, request_kwargs, *, reserve_wait=None):
+        required_wait = 38.0
+        pacer_waits.append(required_wait)
+        if reserve_wait is None or not reserve_wait(required_wait):
+            raise ProviderQuotaWaitError(required_wait)
+        pacer_sleeps.append(required_wait + 0.25)
+        return client.chat.completions.create(**request_kwargs)
+
+    monkeypatch.setattr(
+        evidence_assessment,
+        "groq_completion_create",
+        paced_completion_create,
+    )
+
+    token = begin_groq_retry_budget(
+        max_wait_seconds=DEFAULT_GROQ_REQUEST_RETRY_WAIT_SECONDS
+    )
+    try:
+        assert reserve_groq_retry_wait(30.17)
+        result = assess_evidence_support(parsed, (source,), client)
+        budget_snapshot = current_groq_retry_budget()
+    finally:
+        end_groq_retry_budget(token)
+
+    assert DEFAULT_GROQ_REQUEST_RETRY_WAIT_SECONDS == 90.0
+    assert result.diagnostics.status is AssessmentRunStatus.COMPLETED
+    assert result.diagnostics.request_count == 1
+    assert len(completions.calls) == 1
+    assert pacer_waits == [38.0]
+    assert pacer_sleeps == [38.25]
+    assert budget_snapshot == {
+        "max_wait_seconds": 90.0,
+        "waited_seconds": pytest.approx(68.17),
+    }
+    assert result.assessments[0].status is EvidenceSupportStatus.SUPPORTED
 
 
 
