@@ -11,6 +11,16 @@ import math
 from typing import Any
 
 
+# Permit one provider-directed retry window of up to 45 seconds. Recent live
+# pacing diagnostics have requested approximately 37-40 seconds.
+MAX_GROQ_SINGLE_RETRY_WAIT_SECONDS = 45.0
+
+# One chat request can need both token-window pacing and a provider retry.
+# The live audit client has a 120-second per-request timeout; cap deliberate
+# waiting at 90 seconds so there is still time for model and network latency.
+DEFAULT_GROQ_REQUEST_RETRY_WAIT_SECONDS = 90.0
+
+
 _GROQ_RETRY_BUDGET: ContextVar[dict[str, float] | None] = ContextVar(
     "youtube_rag_groq_retry_budget",
     default=None,
