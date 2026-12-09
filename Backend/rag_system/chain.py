@@ -149,6 +149,8 @@ from .video_metadata import (
     get_index_video_metadata,
 )
 from .provider_retry_budget import (
+    DEFAULT_GROQ_REQUEST_RETRY_WAIT_SECONDS,
+    MAX_GROQ_SINGLE_RETRY_WAIT_SECONDS,
     begin_groq_retry_budget,
     end_groq_retry_budget,
     reserve_groq_retry_wait,
@@ -190,12 +192,10 @@ class ProviderRateLimitError(RuntimeError):
         super().__init__(message)
 
 
-# Bound total sleeping on repeated Groq 429 responses for each model call.
-# Allow one provider window slightly longer than 30 seconds (the live API has
-# returned Retry-After values around 33 seconds), while keeping the cumulative
-# request-wide budget independently capped at 60 seconds.
-MAX_GROQ_RETRY_WAIT_SECONDS = 45.0
-MAX_GROQ_REQUEST_RETRY_WAIT_SECONDS = 60.0
+# Preserve the existing names used by generation retries and diagnostics while
+# sharing one retry policy across generation and evidence assessment.
+MAX_GROQ_RETRY_WAIT_SECONDS = MAX_GROQ_SINGLE_RETRY_WAIT_SECONDS
+MAX_GROQ_REQUEST_RETRY_WAIT_SECONDS = DEFAULT_GROQ_REQUEST_RETRY_WAIT_SECONDS
 
 
 # ============================================================
