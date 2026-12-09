@@ -1,7 +1,6 @@
 """Bounded semantic assessment of transcript evidence for question aspects.
 
-This module is deliberately not wired into the production RAG chain yet. It
-uses one structured model call, validates the complete response against the
+It uses one structured model call, validates the complete response against the
 submitted aspects and passage provenance, and fails closed to UNKNOWN whenever
 the provider output cannot be trusted.
 """
@@ -18,7 +17,7 @@ import time
 from typing import Any, Sequence
 
 from .provider_retry_budget import (
-    MAX_GROQ_SINGLE_RETRY_WAIT_SECONDS,
+    MAX_GROQ_CALL_RETRY_WAIT_SECONDS,
     current_groq_retry_budget,
     reserve_groq_retry_wait,
 )
