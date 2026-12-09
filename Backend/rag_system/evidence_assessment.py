@@ -1053,7 +1053,7 @@ def assess_evidence_support(
                 and not quota_wait_exhausted
                 and request_count <= config.GROQ_MAX_RETRIES
                 and cumulative_retry_wait_seconds + retry_delay
-                <= MAX_GROQ_SINGLE_RETRY_WAIT_SECONDS
+                <= MAX_GROQ_CALL_RETRY_WAIT_SECONDS
             )
             if can_retry and not reserve_groq_retry_wait(retry_delay):
                 can_retry = False
