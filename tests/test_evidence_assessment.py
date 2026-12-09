@@ -963,7 +963,9 @@ def test_groq_assessment_retries_a_38_second_provider_retry_after(monkeypatch):
 
 
 @pytest.mark.regression
-def test_groq_assessment_allows_token_pacing_then_evidence_wait_within_request_budget(monkeypatch):
+def test_groq_assessment_allows_token_pacing_then_evidence_wait_within_request_budget(
+    monkeypatch,
+):
     from Backend.rag_system.provider_retry_budget import (
         DEFAULT_GROQ_REQUEST_RETRY_WAIT_SECONDS,
         begin_groq_retry_budget,
