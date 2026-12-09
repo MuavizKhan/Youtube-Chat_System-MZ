@@ -194,7 +194,7 @@ class ProviderRateLimitError(RuntimeError):
 
 # Preserve the existing names used by generation retries and diagnostics while
 # sharing one retry policy across generation and evidence assessment.
-MAX_GROQ_RETRY_WAIT_SECONDS = MAX_GROQ_SINGLE_RETRY_WAIT_SECONDS
+MAX_GROQ_RETRY_WAIT_SECONDS = MAX_GROQ_CALL_RETRY_WAIT_SECONDS
 MAX_GROQ_REQUEST_RETRY_WAIT_SECONDS = DEFAULT_GROQ_REQUEST_RETRY_WAIT_SECONDS
 
 
