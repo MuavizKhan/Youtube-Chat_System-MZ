@@ -162,11 +162,11 @@ Urdu remains outside Phase 15. Start the Urdu blockage work only after Phase 15 
 
 The Q02 and Q03 backend traces show successful Groq generation responses followed by evidence assessment being stopped before its next provider request. The evidence-assessment call enters the shared SQLite token pacer. The pacer calculates a further approximately 37-40 second token-window wait, but the request-scoped retry budget has already been partly consumed by earlier pacing. The existing 60-second request-wide cap rejects the additional reservation and raises `ProviderQuotaWaitError`. The API maps that bounded local wait refusal to the existing HTTP 429 response.
 
-This is distinct from a confirmed upstream HTTP 429. The evidence-assessment retry diagnostic now logs local token-pacer budget refusal separately from a provider-returned rate-limit response.
+This is distinct from a confirmed upstream HTTP 429. The evidence-assessment retry diagnostic now logs local token-pacer budget refusal separately from a provider-returned rate-limit response. The assessor module documentation also reflects that this assessment is part of the live answer path.
 
 ### Policy adjustment
 
-- Shared single-window retry ceiling: **45 seconds**, used by generation and evidence-assessment provider retries.
+- Shared per-model-call cumulative retry-wait ceiling: **45 seconds**, used by generation and evidence-assessment provider retries.
 - Default cumulative request-scoped deliberate-wait budget: **90 seconds**, shared by generation, token pacing, repair and evidence assessment.
 - Existing retry count, daily-token-quota hard stop, provider error handling and fail-closed evidence verification remain unchanged.
 - The 90-second wait budget remains below the live audit runner's 120-second per-request timeout, leaving time for model/network processing. It is a cap on deliberate wait time, not a promise that every request will complete within 90 seconds.
