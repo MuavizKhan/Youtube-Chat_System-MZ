@@ -1,8 +1,8 @@
 """Request-scoped retry budget shared by Groq overview generation and evidence audits.
 
 The budget is stored in a ContextVar so concurrent API requests never share
-retry time. It counts only deliberate Retry-After/backoff sleeps, not provider
-request latency.
+retry time. It counts deliberate token-pacing and Retry-After/backoff waits,
+not provider request latency.
 """
 from __future__ import annotations
 
@@ -11,9 +11,9 @@ import math
 from typing import Any
 
 
-# Permit one provider-directed retry window of up to 45 seconds. Recent live
-# pacing diagnostics have requested approximately 37-40 seconds.
-MAX_GROQ_SINGLE_RETRY_WAIT_SECONDS = 45.0
+# Bound cumulative deliberate retry waits within one Groq model call. Recent
+# live provider windows have requested approximately 37-40 seconds.
+MAX_GROQ_CALL_RETRY_WAIT_SECONDS = 45.0
 
 # One chat request can need both token-window pacing and a provider retry.
 # The live audit client has a 120-second per-request timeout; cap deliberate
