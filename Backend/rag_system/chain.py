@@ -150,7 +150,7 @@ from .video_metadata import (
 )
 from .provider_retry_budget import (
     DEFAULT_GROQ_REQUEST_RETRY_WAIT_SECONDS,
-    MAX_GROQ_SINGLE_RETRY_WAIT_SECONDS,
+    MAX_GROQ_CALL_RETRY_WAIT_SECONDS,
     begin_groq_retry_budget,
     end_groq_retry_budget,
     reserve_groq_retry_wait,
