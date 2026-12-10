@@ -669,6 +669,112 @@ def _timestamp_range_covered_by_sources(
     return False
 
 
+def _supported_claim_chunk_ids(
+    generation: dict[str, Any],
+) -> set[str] | None:
+    """Return chunks independently supporting final claims, when verification ran."""
+    verification = generation.get("answer_evidence_verification")
+    if (
+        not isinstance(verification, dict)
+        or verification.get("performed") is not True
+        or verification.get("status") != "completed"
+    ):
+        return None
+
+    claims = verification.get("claim_evidence")
+    if not isinstance(claims, list):
+        return None
+
+    chunk_ids = set()
+    for claim in claims:
+        if not isinstance(claim, dict) or claim.get("status") != "supported":
+            continue
+        supporting_ids = claim.get("supporting_chunk_ids")
+        if not isinstance(supporting_ids, (list, tuple, set)):
+            continue
+        chunk_ids.update(
+            str(chunk_id)
+            for chunk_id in supporting_ids
+            if chunk_id is not None
+        )
+    return chunk_ids or None
+
+
+def _claim_source_timestamp_coverage(
+    generation: dict[str, Any],
+    retrieval: dict[str, Any],
+    source_ranges: list[dict[str, Any]],
+    timestamp_ranges: list[str],
+    returned_source_ids: list[str],
+) -> dict[str, Any]:
+    """Require the timestamp footer to cover every returned source backing a supported claim."""
+    if retrieval.get("route") == "temporal_window":
+        return {
+            "applicable": False,
+            "passed": None,
+            "reason": "explicit_temporal_window_takes_precedence",
+            "supported_claim_chunk_ids": [],
+            "matched_returned_source_chunk_ids": [],
+            "unmapped_supported_chunk_ids": [],
+            "claim_bearing_source_ranges": [],
+            "missing_source_ranges": [],
+        }
+
+    supported_chunk_ids = _supported_claim_chunk_ids(generation)
+    if not supported_chunk_ids:
+        return {
+            "applicable": False,
+            "passed": None,
+            "reason": "completed_independent_claim_verification_unavailable",
+            "supported_claim_chunk_ids": [],
+            "matched_returned_source_chunk_ids": [],
+            "unmapped_supported_chunk_ids": [],
+            "claim_bearing_source_ranges": [],
+            "missing_source_ranges": [],
+        }
+
+    returned_chunk_ids = set(returned_source_ids)
+    matched_chunk_ids = supported_chunk_ids & returned_chunk_ids
+    unmapped_chunk_ids = supported_chunk_ids - returned_chunk_ids
+    claim_bearing_ranges = [
+        source
+        for source in source_ranges
+        if set(source.get("chunk_ids", [])) & matched_chunk_ids
+    ]
+    summary_sources = [
+        {"display_range": timestamp_range}
+        for timestamp_range in timestamp_ranges
+    ]
+    missing_source_ranges = [
+        {
+            "source_id": source.get("source_id"),
+            "display_range": source.get("display_range"),
+            "chunk_ids": source.get("chunk_ids", []),
+        }
+        for source in claim_bearing_ranges
+        if not isinstance(source.get("display_range"), str)
+        or not _timestamp_range_covered_by_sources(
+            source["display_range"],
+            summary_sources,
+        )
+    ]
+    passed = bool(claim_bearing_ranges) and not missing_source_ranges
+    return {
+        "applicable": True,
+        "passed": passed,
+        "reason": None if passed else (
+            "no_returned_source_matches_supported_claims"
+            if not claim_bearing_ranges
+            else "supported_claim_source_ranges_missing_from_timestamp_summary"
+        ),
+        "supported_claim_chunk_ids": sorted(supported_chunk_ids),
+        "matched_returned_source_chunk_ids": sorted(matched_chunk_ids),
+        "unmapped_supported_chunk_ids": sorted(unmapped_chunk_ids),
+        "claim_bearing_source_ranges": claim_bearing_ranges,
+        "missing_source_ranges": missing_source_ranges,
+    }
+
+
 def _substantive_answer(answer: str) -> str:
     """Remove the application timestamp footer before checking answer content."""
     return re.sub(
@@ -1689,6 +1795,13 @@ def analyze_response(case: dict[str, Any], response: dict[str, Any]) -> dict[str
     anchor_set = set(anchor_ids)
     source_set = set(returned_source_ids)
     summary_set = set(summary_source_ids)
+    claim_source_timestamp_coverage = _claim_source_timestamp_coverage(
+        generation,
+        retrieval,
+        source_ranges,
+        timestamp_ranges,
+        returned_source_ids,
+    )
     retrieval_config = response.get("retrieval_config")
     if not isinstance(retrieval_config, dict):
         retrieval_config = {}
@@ -1827,6 +1940,32 @@ def analyze_response(case: dict[str, Any], response: dict[str, Any]) -> dict[str
             else "; ".join(timestamp_alignment_failures)
         ),
     ))
+    if claim_source_timestamp_coverage["applicable"]:
+        missing_claim_source_ranges = claim_source_timestamp_coverage[
+            "missing_source_ranges"
+        ]
+        quality_checks.append(_quality_check(
+            "verified_claim_source_timestamp_coverage",
+            claim_source_timestamp_coverage["passed"] is True,
+            (
+                "Every returned source interval supporting an independently verified claim "
+                "is represented in the timestamp summary."
+                if claim_source_timestamp_coverage["passed"] is True
+                else (
+                    "Missing verified-claim source timestamp coverage: "
+                    + "; ".join(
+                        (
+                            f"source {item.get('source_id')} "
+                            f"{item.get('display_range')} "
+                            f"(chunks: {', '.join(item.get('chunk_ids', []))})"
+                        )
+                        for item in missing_claim_source_ranges
+                    )
+                    if missing_claim_source_ranges
+                    else "No returned source interval maps to the independently supported claim chunks."
+                )
+            ),
+        ))
     if temporal_timestamp_alignment is not None:
         quality_checks.append(_quality_check(
             "timestamp_summary_matches_registered_temporal_evidence",
@@ -1933,6 +2072,7 @@ def analyze_response(case: dict[str, Any], response: dict[str, Any]) -> dict[str
         "unverified_model_timestamp_claims_present": has_unverified_timestamp_claims,
         "temporal_timestamp_alignment": temporal_timestamp_alignment,
         "source_ranges": source_ranges,
+        "claim_source_timestamp_coverage": claim_source_timestamp_coverage,
         "answer_text_encoding_suspect": bool(mojibake_markers),
         "possible_mojibake_markers": mojibake_markers,
         "annotated_evidence_groups": evidence_group_results,
