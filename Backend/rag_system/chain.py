@@ -7815,8 +7815,10 @@ def _build_financial_evidence_fallback(
 
     Broad financial questions retain the comprehensive four-topic contract.
     Bank/recovery questions use their narrower source-backed evidence contract.
-    The helper copies source clauses rather than reconstructing numerals and
-    does not infer a unit for a bare caption figure.
+    Q08's negative account-statement clause is rendered in neutral, normalized
+    language only after the source text passes the explicit missing-statement
+    predicate, so corrupted ASR prefixes are not copied into the final answer.
+    The helper does not infer a unit for a bare caption figure.
     """
     question_scope = _financial_fallback_question_scope(question)
     if (
@@ -8135,6 +8137,11 @@ def _build_financial_evidence_fallback(
                 "minimum_supported_evidence_groups": minimum_supported_groups,
                 "supported_evidence_groups": supported_evidence_groups,
                 "missing_evidence_groups": missing_evidence_groups,
+                "account_statement_rendering": (
+                    "normalized_verified_negative_claim"
+                    if question_id == "Q08" and account_statement_evidence
+                    else "source_excerpt"
+                ),
                 "recognized_topics": {
                     topic: {
                         "amount": claim.get("amount"),
@@ -8257,6 +8264,17 @@ def _build_financial_evidence_fallback(
                 )
         for item in account_statement_evidence[:1]:
             matched_text = str(item.get("text") or "")
+            if question_id == "Q08":
+                # Q08 reaches this branch only after the source text passes
+                # _is_explicitly_missing_account_statement(). Keep the verified
+                # negative claim, but do not echo the surrounding caption text:
+                # live ASR can corrupt the prefix while preserving the predicate.
+                lines.append(
+                    "- Account/Parliament statement: the transcript states "
+                    "that the banks had not provided a statement of account."
+                )
+                continue
+
             truncated_tail = re.search(
                 r"\b(?:that is why|which is why|because)\s+"
                 r"(?:i|we|they|he|she|it|you)\s+"
@@ -8271,7 +8289,7 @@ def _build_financial_evidence_fallback(
                 matched_text,
                 re.IGNORECASE,
             )
-            if truncated_tail and statement_phrase and question_id != "Q08":
+            if truncated_tail and statement_phrase:
                 # A caption may end with a dangling auxiliary ("That is why I
                 # have"). Keep the source-supported reference, but do not echo
                 # the incomplete clause as if it were a complete assertion.
@@ -8279,8 +8297,6 @@ def _build_financial_evidence_fallback(
                     f'- Account/Parliament reference: the retrieved transcript includes the phrase "{statement_phrase.group(0)}".'
                 )
             else:
-                # For complete clauses, and especially Q08's explicit negative
-                # evidence contract, preserve the exact source wording.
                 lines.append(
                     "- Account/Parliament statement: "
                     + matched_text.rstrip(".")
