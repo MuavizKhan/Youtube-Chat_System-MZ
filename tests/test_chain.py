@@ -15026,3 +15026,28 @@ def test_supported_answer_claim_chunk_ids_use_only_completed_supported_assessmen
             ],
         }
     }) is None
+
+@pytest.mark.unit
+def test_verified_claim_timestamp_builder_does_not_fallback_to_unrelated_source():
+    answer = "A factual answer supported by a different transcript passage."
+    result = chain.append_verified_response_timestamps(
+        answer=answer,
+        question="What happened in the interview?",
+        sources=[
+            {
+                "source_id": 1,
+                "chunk_ids": ["unrelated"],
+                "start": 1000,
+                "end": 1060,
+                "distance": 0.1,
+                "transcript_text": "An unrelated passage with matching generic words.",
+            }
+        ],
+        retrieval_trace={"verified_claim_count": 1},
+        has_evidence=True,
+        claim_supporting_chunk_ids=["missing-verified-chunk"],
+    )
+
+    assert result == answer
+    assert "Relevant timestamp:" not in result
+    assert "Relevant timestamps:" not in result
