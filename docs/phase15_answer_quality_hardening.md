@@ -189,6 +189,7 @@ In the December 10 Q08 response, the 14,100-crore Ministry of Finance claim was 
 - The final timestamp builder now receives independently assessed answer claim support chunk IDs when the assessment completed.
 - Only claims with status supported contribute chunk IDs. Provider errors, partial claims, and removed claims are not treated as verified support.
 - When verified support IDs are available, every returned source interval containing one of those chunks is included in chronological order. Non-claim-bearing returned sources are not appended solely because they were retrieved.
+- If independent verification reports supported chunk IDs but none of them map to a returned source interval, the timestamp builder does not fall back to an unrelated source. The audit fails closed when any supported claim chunk lacks a returned source interval.
 - Explicit user-requested temporal windows retain precedence and are not expanded into a generic multi-source footer.
 - When independent claim-support diagnostics are unavailable, existing temporal, lexical, and distance-ranked timestamp selection remains the compatibility path.
 - The audit now adds a verified-claim source timestamp coverage check: every returned source interval backing an independently supported final claim must be fully covered by the displayed timestamp summary. The diagnostic reports the supported chunk IDs, mapped returned source intervals, any unmapped support IDs, and missing intervals.
