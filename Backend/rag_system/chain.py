@@ -1267,6 +1267,39 @@ def _strip_unverified_timestamp_summary(answer: str) -> str:
     return strip_unverified_timestamp_claims(answer)
 
 
+def _supported_answer_claim_chunk_ids(
+    generation_trace: dict[str, Any] | None,
+) -> list[str] | None:
+    """Return chunks independently supporting final claims, when verification ran."""
+    if not isinstance(generation_trace, dict):
+        return None
+    verification = generation_trace.get("answer_evidence_verification")
+    if (
+        not isinstance(verification, dict)
+        or verification.get("performed") is not True
+        or verification.get("status") != "completed"
+    ):
+        return None
+
+    claims = verification.get("claim_evidence")
+    if not isinstance(claims, list):
+        return None
+
+    chunk_ids = set()
+    for claim in claims:
+        if not isinstance(claim, dict) or claim.get("status") != "supported":
+            continue
+        supporting_ids = claim.get("supporting_chunk_ids")
+        if not isinstance(supporting_ids, (list, tuple, set)):
+            continue
+        chunk_ids.update(
+            str(chunk_id)
+            for chunk_id in supporting_ids
+            if chunk_id is not None
+        )
+    return sorted(chunk_ids) or None
+
+
 def append_relevant_source_timestamps(
     answer: str,
     sources: list[dict[str, Any]],
@@ -1275,6 +1308,7 @@ def append_relevant_source_timestamps(
     max_ranges: int = 3,
     question: str | None = None,
     preverified_source_ranges: bool = False,
+    claim_supporting_chunk_ids: list[str] | tuple[str, ...] | set[str] | None = None,
 ) -> str:
     """Append source-grounded timestamp ranges to a substantive answer.
 
@@ -1341,6 +1375,12 @@ def append_relevant_source_timestamps(
         if not math.isfinite(distance):
             distance = math.inf
 
+        raw_chunk_ids = source.get("chunk_ids")
+        chunk_ids = (
+            [str(chunk_id) for chunk_id in raw_chunk_ids if chunk_id is not None]
+            if isinstance(raw_chunk_ids, (list, tuple, set))
+            else []
+        )
         candidates.append({
             "start": start,
             "end": end,
@@ -1350,13 +1390,34 @@ def append_relevant_source_timestamps(
                 if isinstance(source.get("transcript_text"), str)
                 else ""
             ),
+            "chunk_ids": chunk_ids,
             "candidate_index": len(candidates),
         })
 
     if not candidates:
         return answer
 
-    if preverified_source_ranges:
+    supported_chunk_ids = {
+        str(chunk_id)
+        for chunk_id in (claim_supporting_chunk_ids or ())
+        if chunk_id is not None
+    }
+    claim_supported_candidates = [
+        candidate
+        for candidate in candidates
+        if supported_chunk_ids.intersection(candidate["chunk_ids"])
+    ]
+
+    if claim_supported_candidates:
+        # The independent verifier has tied these returned source chunks to
+        # final supported claims. Include every matching source interval rather
+        # than dropping a distinct claim source because its words overlap an
+        # already-selected source.
+        selected = sorted(
+            claim_supported_candidates,
+            key=lambda item: (item["start"], item["end"]),
+        )
+    elif preverified_source_ranges:
         # Overview sources have already been filtered to chunks attached to fully
         # supported final claims; do not re-align them by cross-language word overlap.
         selected = sorted(
@@ -1503,6 +1564,7 @@ def append_verified_response_timestamps(
     retrieval_trace: dict[str, Any] | None,
     *,
     has_evidence: bool,
+    claim_supporting_chunk_ids: list[str] | tuple[str, ...] | set[str] | None = None,
 ) -> str:
     """Append trusted timestamps without allowing model-authored metadata through.
 
@@ -1546,6 +1608,7 @@ def append_verified_response_timestamps(
             isinstance(retrieval_trace, dict)
             and retrieval_trace.get("route") == "video_wide_overview"
         ),
+        claim_supporting_chunk_ids=claim_supporting_chunk_ids,
     )
 
 
@@ -14179,6 +14242,9 @@ def answer_question(
         sources=timestamp_sources,
         retrieval_trace=result.get("retrieval_trace"),
         has_evidence=has_evidence,
+        claim_supporting_chunk_ids=_supported_answer_claim_chunk_ids(
+            result.get("generation_trace")
+        ),
     )
 
     # An abstention means the answer did not establish usable evidence. Some
