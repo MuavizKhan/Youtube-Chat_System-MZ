@@ -11917,7 +11917,9 @@ def test_q08_full_financial_fallback_uses_caption_pair_for_bank_payment():
         "- [00:14–00:18] Both these have stated in court in judicial proceedings "
         "that the banks have been fully paid.\n"
         "[SOURCE 3]\n"
-        "- [00:20–00:25] Mallya said the banks had not provided him a statement of account."
+        "- [00:20–00:25] ing a co-arer of the king fisher airlines debt right "
+        "both these have stated in court in judicial proceedings that the banks "
+        "have been fully paid yet the banks have not submitted a statement of account."
     )
     diagnostics = {}
 
@@ -11932,7 +11934,15 @@ def test_q08_full_financial_fallback_uses_caption_pair_for_bank_payment():
     assert "14,100" in fallback
     assert "Recovery Officer and Official Liquidator" in fallback
     assert "banks had been fully paid" in fallback
-    assert "Mallya said the banks had not provided him a statement of account" in fallback
+    assert (
+        "the transcript states that the banks had not provided a statement of account"
+        in fallback.casefold()
+    )
+    assert "co-arer" not in fallback.casefold()
+    assert "king fisher airlines debt right" not in fallback.casefold()
+    assert diagnostics["account_statement_rendering"] == (
+        "normalized_verified_negative_claim"
+    )
     assert diagnostics["minimum_supported_evidence_groups"] == 3
     assert diagnostics["supported_evidence_groups"] == [
         "recovery_amount", "bank_payment", "account_statement"
@@ -13677,8 +13687,9 @@ def test_q08_uses_validated_financial_fallback_after_model_repair_fails(monkeypa
             33003,
             10040,
             [
-                "Despite 15 reminders the same banks have not given me a statement "
-                "of account."
+                "ing a co-arer of the king fisher airlines debt right both these "
+                "have stated in court in judicial proceedings that the banks have "
+                "been fully paid yet the banks have not submitted a statement of account."
             ],
             0.3,
         ),
@@ -13752,6 +13763,14 @@ def test_q08_uses_validated_financial_fallback_after_model_repair_fails(monkeypa
     assert "Recovery Officer and Official Liquidator" in result["answer"]
     assert "banks had been fully paid" in result["answer"]
     assert "statement of account" in result["answer"].casefold()
+    assert "the transcript states that the banks had not provided a statement of account" in (
+        result["answer"].casefold()
+    )
+    assert "co-arer" not in result["answer"].casefold()
+    assert "king fisher airlines debt right" not in result["answer"].casefold()
+    assert trace["financial_fallback_diagnostics"]["account_statement_rendering"] == (
+        "normalized_verified_negative_claim"
+    )
     assert chain._is_abstention_answer(result["answer"]) is False
 
 
