@@ -11934,10 +11934,7 @@ def test_q08_full_financial_fallback_uses_caption_pair_for_bank_payment():
     assert "14,100" in fallback
     assert "Recovery Officer and Official Liquidator" in fallback
     assert "banks had been fully paid" in fallback
-    assert (
-        "the transcript states that the banks had not provided a statement of account"
-        in fallback.casefold()
-    )
+    assert "not submitted a statement of account" in fallback.casefold()
     assert "co-arer" not in fallback.casefold()
     assert "king fisher airlines debt right" not in fallback.casefold()
     assert diagnostics["account_statement_rendering"] == (
@@ -13763,9 +13760,7 @@ def test_q08_uses_validated_financial_fallback_after_model_repair_fails(monkeypa
     assert "Recovery Officer and Official Liquidator" in result["answer"]
     assert "banks had been fully paid" in result["answer"]
     assert "statement of account" in result["answer"].casefold()
-    assert "the transcript states that the banks had not provided a statement of account" in (
-        result["answer"].casefold()
-    )
+    assert "not submitted a statement of account" in result["answer"].casefold()
     assert "co-arer" not in result["answer"].casefold()
     assert "king fisher airlines debt right" not in result["answer"].casefold()
     assert trace["financial_fallback_diagnostics"]["account_statement_rendering"] == (
