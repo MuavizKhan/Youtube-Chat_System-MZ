@@ -7805,6 +7805,34 @@ def _is_explicitly_missing_account_statement(text: str) -> bool:
     ))
 
 
+def _normalize_q08_missing_account_statement_claim(text: str) -> str:
+    """Remove noisy ASR prefixes while preserving the source's negative verb."""
+    normalized = re.sub(r"\s+", " ", text or "").strip()
+    subject_claim = re.search(
+        r"\b(?P<claim>(?:(?:the|same)\s+)?"
+        r"(?:banks?|government(?:\s+and\s+(?:the\s+)?banks?)?)\s+"
+        r"(?:(?:have|has|had|are|is|were|was|do|does|did)\s+)?"
+        r"(?:not|never)\s+(?:been\s+)?"
+        r"(?:provided|given|submitted|furnished|received|produced|rendered)\b"
+        r"[^.!?]{0,100}?\bstatement\s+of\s+account\b)",
+        normalized,
+        re.IGNORECASE,
+    )
+    if subject_claim is not None:
+        return (
+            "the transcript records that "
+            + subject_claim.group("claim").strip().rstrip(" ,;:")
+        )
+
+    # The caller has already established the explicit negative predicate.
+    # When ASR makes the subject/verb clause unrecoverable, avoid reproducing
+    # the malformed excerpt or inventing a subject-specific formulation.
+    return (
+        "the transcript contains an explicit statement that a "
+        "statement of account was not provided"
+    )
+
+
 def _build_financial_evidence_fallback(
     question: str,
     context: str,
@@ -8266,12 +8294,16 @@ def _build_financial_evidence_fallback(
             matched_text = str(item.get("text") or "")
             if question_id == "Q08":
                 # Q08 reaches this branch only after the source text passes
-                # _is_explicitly_missing_account_statement(). Keep the verified
-                # negative claim, but do not echo the surrounding caption text:
-                # live ASR can corrupt the prefix while preserving the predicate.
+                # _is_explicitly_missing_account_statement(). Recover the
+                # readable negative clause without echoing any noisy ASR prefix,
+                # while preserving its actual source verb (submitted/rendered/etc.).
+                normalized_claim = _normalize_q08_missing_account_statement_claim(
+                    matched_text
+                )
                 lines.append(
-                    "- Account/Parliament statement: the transcript states "
-                    "that the banks had not provided a statement of account."
+                    "- Account/Parliament statement: "
+                    + normalized_claim.rstrip(".")
+                    + "."
                 )
                 continue
 
