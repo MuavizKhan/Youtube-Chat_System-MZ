@@ -758,15 +758,23 @@ def _claim_source_timestamp_coverage(
             summary_sources,
         )
     ]
-    passed = bool(claim_bearing_ranges) and not missing_source_ranges
+    passed = (
+        bool(claim_bearing_ranges)
+        and not unmapped_chunk_ids
+        and not missing_source_ranges
+    )
+    if passed:
+        reason = None
+    elif unmapped_chunk_ids:
+        reason = "supported_claim_chunks_missing_returned_source_intervals"
+    elif not claim_bearing_ranges:
+        reason = "no_returned_source_matches_supported_claims"
+    else:
+        reason = "supported_claim_source_ranges_missing_from_timestamp_summary"
     return {
         "applicable": True,
         "passed": passed,
-        "reason": None if passed else (
-            "no_returned_source_matches_supported_claims"
-            if not claim_bearing_ranges
-            else "supported_claim_source_ranges_missing_from_timestamp_summary"
-        ),
+        "reason": reason,
         "supported_claim_chunk_ids": sorted(supported_chunk_ids),
         "matched_returned_source_chunk_ids": sorted(matched_chunk_ids),
         "unmapped_supported_chunk_ids": sorted(unmapped_chunk_ids),
