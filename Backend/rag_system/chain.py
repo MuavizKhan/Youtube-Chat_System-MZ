@@ -1408,7 +1408,12 @@ def append_relevant_source_timestamps(
         if supported_chunk_ids.intersection(candidate["chunk_ids"])
     ]
 
-    if claim_supported_candidates:
+    if supported_chunk_ids:
+        if not claim_supported_candidates:
+            # Completed independent verification exists, but none of its
+            # supporting chunks can be linked to a returned source interval.
+            # Do not invent a timestamp from an unrelated candidate.
+            return answer
         # The independent verifier has tied these returned source chunks to
         # final supported claims. Include every matching source interval rather
         # than dropping a distinct claim source because its words overlap an
