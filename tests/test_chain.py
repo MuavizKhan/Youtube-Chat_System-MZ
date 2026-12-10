@@ -14944,3 +14944,85 @@ def test_overview_verifies_reserves_when_supported_primary_points_share_one_time
         "supported",
         "supported",
     ]
+
+
+@pytest.mark.regression
+def test_verified_claim_timestamp_selection_includes_every_supporting_source_interval():
+    answer = (
+        "The Ministry of Finance report acknowledges 14,100 crore recovered. "
+        "The Recovery Officer and Official Liquidator stated in court that "
+        "the banks had been fully paid."
+    )
+    sources = [
+        {
+            "source_id": 1,
+            "chunk_ids": ["9"],
+            "start": 571.72,
+            "end": 678.519,
+            "distance": 1.3,
+            "transcript_text": (
+                "The Ministry of Finance report acknowledges 14,100 crores recovered."
+            ),
+        },
+        {
+            "source_id": 2,
+            "chunk_ids": [158, 159, 160],
+            "start": 10544.399,
+            "end": 10759.08,
+            "distance": 0.85,
+            "transcript_text": (
+                "The Recovery Officer and Official Liquidator stated in court "
+                "that the banks had been fully paid."
+            ),
+        },
+        {
+            "source_id": 3,
+            "chunk_ids": ["999"],
+            "start": 13000.0,
+            "end": 13030.0,
+            "distance": 0.2,
+            "transcript_text": "An unrelated discussion about a different subject.",
+        },
+    ]
+
+    result = chain.append_verified_response_timestamps(
+        answer=answer,
+        question="What does the interview say about recovery and bank payment?",
+        sources=sources,
+        retrieval_trace={"verified_claim_count": 2},
+        has_evidence=True,
+        claim_supporting_chunk_ids=["9", "160"],
+    )
+
+    assert result.endswith(
+        "Relevant timestamps: 09:31–11:18, 02:55:44–02:59:19"
+    )
+    assert "03:36:40–03:37:10" not in result
+
+
+@pytest.mark.unit
+def test_supported_answer_claim_chunk_ids_use_only_completed_supported_assessments():
+    generation_trace = {
+        "answer_evidence_verification": {
+            "performed": True,
+            "status": "completed",
+            "claim_evidence": [
+                {"status": "supported", "supporting_chunk_ids": ["9", 160]},
+                {"status": "partial", "supporting_chunk_ids": ["999"]},
+                {"status": "removed", "supporting_chunk_ids": ["1000"]},
+            ],
+        }
+    }
+
+    assert chain._supported_answer_claim_chunk_ids(generation_trace) == [
+        "160", "9"
+    ]
+    assert chain._supported_answer_claim_chunk_ids({
+        "answer_evidence_verification": {
+            "performed": True,
+            "status": "provider_error",
+            "claim_evidence": [
+                {"status": "supported", "supporting_chunk_ids": ["9"]}
+            ],
+        }
+    }) is None
