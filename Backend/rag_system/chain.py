@@ -4296,6 +4296,7 @@ def _normalize_registered_transcript_answer(
     return corrected, corrections
 
 
+
 def _append_q07_financial_relationship_disclosure(
     *,
     question: str,
@@ -4311,10 +4312,10 @@ def _append_q07_financial_relationship_disclosure(
         return answer, False
 
     substantive = _strip_unverified_timestamp_summary(answer)
-    has_drt_amount = bool(re.search(r"(?<!\\d)4[ ,\\u202f]?999(?!\\d)", substantive))
-    has_certificate_amount = bool(re.search(r"(?<!\\d)6[ ,\\u202f]?203(?!\\d)", substantive))
+    has_drt_amount = bool(re.search(r"(?<!\d)4[ ,\u202f]?999(?!\d)", substantive))
+    has_certificate_amount = bool(re.search(r"(?<!\d)6[ ,\u202f]?203(?!\d)", substantive))
     uncertainty_terms = (
-        r"\\bunclear\\b|\\bnot clear\\b|"
+        r"\bunclear\b|\bnot clear\b|"
         r"does not (?:clearly )?(?:explain|establish|reconcile)|"
         r"doesn't (?:clearly )?(?:explain|establish|reconcile)|not explained|"
         r"cannot reconcile|can't reconcile|cannot determine|can't determine|"
@@ -4336,8 +4337,7 @@ def _append_q07_financial_relationship_disclosure(
         "different calculations. I leave them as separately reported figures "
         "rather than reconciling them."
     )
-    return f"{answer.rstrip()}\\n\\n{disclosure}", True
-
+    return f"{answer.rstrip()}\n\n{disclosure}", True
 
 def _text_assigns_black_gold_to_kingfisher(text: str) -> bool:
     """Detect black/gold attribution to Kingfisher, not to a nearby brand."""
