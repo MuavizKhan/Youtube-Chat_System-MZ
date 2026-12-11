@@ -2759,3 +2759,186 @@ def test_q05_audit_accepts_live_unpaid_bills_oil_bills_wording():
     }
     assert generic_checks["answer_requirement_oil_bill_nonpayment"] is False
 
+
+@pytest.mark.regression
+def test_audit_requires_every_returned_supported_claim_source_in_timestamp_footer():
+    case = {
+        "id": "CLAIM_TIMESTAMP_COVERAGE",
+        "video_id": "video-test",
+        "question": "What does the interview say about recovery and bank payment?",
+        "expected_behavior": "answerable",
+        "answer_requirements": [],
+        "evidence_groups": [],
+        "answer_language": "en",
+    }
+    response = {
+        "answer": (
+            "The Ministry of Finance report acknowledges 14,100 crore recovered. "
+            "The Recovery Officer and Official Liquidator stated in court that "
+            "the banks had been fully paid.\n\n"
+            "Relevant timestamps: 02:55:44–02:59:19"
+        ),
+        "video_id": "video-test",
+        "retrieval_config": {"citation_policy": "prompt_included_chunks"},
+        "sources": [
+            {
+                "source_id": 1,
+                "chunk_ids": ["9"],
+                "start": 571.72,
+                "end": 678.519,
+            },
+            {
+                "source_id": 2,
+                "chunk_ids": ["160"],
+                "start": 10544.399,
+                "end": 10759.08,
+            },
+            {
+                "source_id": 3,
+                "chunk_ids": ["999"],
+                "start": 13000.0,
+                "end": 13030.0,
+            },
+        ],
+        "observability": {
+            "retrieval": {
+                "final_chunk_ids": ["9", "160", "999"],
+                "citation_chunk_ids": ["9", "160", "999"],
+            },
+            "generation": {
+                "context_budget": {
+                    "included_chunk_ids": ["9", "160", "999"],
+                    "budget_chars": 8000,
+                    "final_chars": 600,
+                },
+                "answer_evidence_verification": {
+                    "performed": True,
+                    "status": "completed",
+                    "claim_count": 2,
+                    "claim_evidence": [
+                        {
+                            "claim_index": 1,
+                            "status": "supported",
+                            "supporting_chunk_ids": ["9"],
+                        },
+                        {
+                            "claim_index": 2,
+                            "status": "supported",
+                            "supporting_chunk_ids": ["160"],
+                        },
+                    ],
+                },
+            },
+        },
+    }
+
+    incomplete = analyze_response(case, response)
+    incomplete_checks = {
+        item["name"]: item["passed"]
+        for item in incomplete["quality"]["checks"]
+    }
+
+    assert incomplete_checks["timestamp_summary_matches_returned_sources"] is True
+    assert incomplete_checks["verified_claim_source_timestamp_coverage"] is False
+    assert incomplete["claim_source_timestamp_coverage"]["missing_source_ranges"] == [
+        {
+            "source_id": 1,
+            "display_range": "09:31–11:18",
+            "chunk_ids": ["9"],
+        }
+    ]
+    assert [
+        item["source_id"]
+        for item in incomplete["claim_source_timestamp_coverage"][
+            "claim_bearing_source_ranges"
+        ]
+    ] == [1, 2]
+
+    response["answer"] = response["answer"].replace(
+        "Relevant timestamps: 02:55:44–02:59:19",
+        "Relevant timestamps: 09:31–11:18, 02:55:44–02:59:19",
+    )
+    complete = analyze_response(case, response)
+    complete_checks = {
+        item["name"]: item["passed"]
+        for item in complete["quality"]["checks"]
+    }
+
+    assert complete_checks["timestamp_summary_matches_returned_sources"] is True
+    assert complete_checks["verified_claim_source_timestamp_coverage"] is True
+    assert complete["claim_source_timestamp_coverage"]["missing_source_ranges"] == []
+    assert "999" not in complete["claim_source_timestamp_coverage"][
+        "supported_claim_chunk_ids"
+    ]
+
+@pytest.mark.regression
+def test_audit_rejects_verified_claim_chunks_without_returned_source_intervals():
+    case = {
+        "id": "UNMAPPED_CLAIM_TIMESTAMP",
+        "video_id": "video-test",
+        "question": "What happened in the interview?",
+        "expected_behavior": "answerable",
+        "answer_requirements": [],
+        "evidence_groups": [],
+        "answer_language": "en",
+    }
+    response = {
+        "answer": (
+            "The interview discusses the airline's financial difficulties.\n\n"
+            "Relevant timestamps: 02:55:44–02:59:19"
+        ),
+        "video_id": "video-test",
+        "retrieval_config": {"citation_policy": "prompt_included_chunks"},
+        "sources": [
+            {
+                "source_id": 1,
+                "chunk_ids": ["160"],
+                "start": 10544.399,
+                "end": 10759.08,
+            }
+        ],
+        "observability": {
+            "retrieval": {
+                "final_chunk_ids": ["160"],
+                "citation_chunk_ids": ["160"],
+            },
+            "generation": {
+                "context_budget": {
+                    "included_chunk_ids": ["160"],
+                    "budget_chars": 8000,
+                    "final_chars": 300,
+                },
+                "answer_evidence_verification": {
+                    "performed": True,
+                    "status": "completed",
+                    "claim_count": 2,
+                    "claim_evidence": [
+                        {
+                            "claim_index": 1,
+                            "status": "supported",
+                            "supporting_chunk_ids": ["160"],
+                        },
+                        {
+                            "claim_index": 2,
+                            "status": "supported",
+                            "supporting_chunk_ids": ["missing-chunk"],
+                        },
+                    ],
+                },
+            },
+        },
+    }
+
+    audit = analyze_response(case, response)
+    check = next(
+        item for item in audit["quality"]["checks"]
+        if item["name"] == "verified_claim_source_timestamp_coverage"
+    )
+
+    assert check["passed"] is False
+    assert audit["claim_source_timestamp_coverage"]["reason"] == (
+        "supported_claim_chunks_missing_returned_source_intervals"
+    )
+    assert audit["claim_source_timestamp_coverage"]["unmapped_supported_chunk_ids"] == [
+        "missing-chunk"
+    ]

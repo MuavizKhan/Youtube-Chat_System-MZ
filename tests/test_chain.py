@@ -11917,7 +11917,9 @@ def test_q08_full_financial_fallback_uses_caption_pair_for_bank_payment():
         "- [00:14–00:18] Both these have stated in court in judicial proceedings "
         "that the banks have been fully paid.\n"
         "[SOURCE 3]\n"
-        "- [00:20–00:25] Mallya said the banks had not provided him a statement of account."
+        "- [00:20–00:25] ing a co-arer of the king fisher airlines debt right "
+        "both these have stated in court in judicial proceedings that the banks "
+        "have been fully paid yet the banks have not submitted a statement of account."
     )
     diagnostics = {}
 
@@ -11932,7 +11934,12 @@ def test_q08_full_financial_fallback_uses_caption_pair_for_bank_payment():
     assert "14,100" in fallback
     assert "Recovery Officer and Official Liquidator" in fallback
     assert "banks had been fully paid" in fallback
-    assert "Mallya said the banks had not provided him a statement of account" in fallback
+    assert "not submitted a statement of account" in fallback.casefold()
+    assert "co-arer" not in fallback.casefold()
+    assert "king fisher airlines debt right" not in fallback.casefold()
+    assert diagnostics["account_statement_rendering"] == (
+        "normalized_verified_negative_claim"
+    )
     assert diagnostics["minimum_supported_evidence_groups"] == 3
     assert diagnostics["supported_evidence_groups"] == [
         "recovery_amount", "bank_payment", "account_statement"
@@ -13677,8 +13684,9 @@ def test_q08_uses_validated_financial_fallback_after_model_repair_fails(monkeypa
             33003,
             10040,
             [
-                "Despite 15 reminders the same banks have not given me a statement "
-                "of account."
+                "ing a co-arer of the king fisher airlines debt right both these "
+                "have stated in court in judicial proceedings that the banks have "
+                "been fully paid yet the banks have not submitted a statement of account."
             ],
             0.3,
         ),
@@ -13752,6 +13760,12 @@ def test_q08_uses_validated_financial_fallback_after_model_repair_fails(monkeypa
     assert "Recovery Officer and Official Liquidator" in result["answer"]
     assert "banks had been fully paid" in result["answer"]
     assert "statement of account" in result["answer"].casefold()
+    assert "not submitted a statement of account" in result["answer"].casefold()
+    assert "co-arer" not in result["answer"].casefold()
+    assert "king fisher airlines debt right" not in result["answer"].casefold()
+    assert trace["financial_fallback_diagnostics"]["account_statement_rendering"] == (
+        "normalized_verified_negative_claim"
+    )
     assert chain._is_abstention_answer(result["answer"]) is False
 
 
@@ -14930,3 +14944,110 @@ def test_overview_verifies_reserves_when_supported_primary_points_share_one_time
         "supported",
         "supported",
     ]
+
+
+@pytest.mark.regression
+def test_verified_claim_timestamp_selection_includes_every_supporting_source_interval():
+    answer = (
+        "The Ministry of Finance report acknowledges 14,100 crore recovered. "
+        "The Recovery Officer and Official Liquidator stated in court that "
+        "the banks had been fully paid."
+    )
+    sources = [
+        {
+            "source_id": 1,
+            "chunk_ids": ["9"],
+            "start": 571.72,
+            "end": 678.519,
+            "distance": 1.3,
+            "transcript_text": (
+                "The Ministry of Finance report acknowledges 14,100 crores recovered."
+            ),
+        },
+        {
+            "source_id": 2,
+            "chunk_ids": [158, 159, 160],
+            "start": 10544.399,
+            "end": 10759.08,
+            "distance": 0.85,
+            "transcript_text": (
+                "The Recovery Officer and Official Liquidator stated in court "
+                "that the banks had been fully paid."
+            ),
+        },
+        {
+            "source_id": 3,
+            "chunk_ids": ["999"],
+            "start": 13000.0,
+            "end": 13030.0,
+            "distance": 0.2,
+            "transcript_text": "An unrelated discussion about a different subject.",
+        },
+    ]
+
+    result = chain.append_verified_response_timestamps(
+        answer=answer,
+        question="What does the interview say about recovery and bank payment?",
+        sources=sources,
+        retrieval_trace={"verified_claim_count": 2},
+        has_evidence=True,
+        claim_supporting_chunk_ids=["9", "160"],
+    )
+
+    assert result.endswith(
+        "Relevant timestamps: 09:31–11:18, 02:55:44–02:59:19"
+    )
+    assert "03:36:40–03:37:10" not in result
+
+
+@pytest.mark.unit
+def test_supported_answer_claim_chunk_ids_use_only_completed_supported_assessments():
+    generation_trace = {
+        "answer_evidence_verification": {
+            "performed": True,
+            "status": "completed",
+            "claim_evidence": [
+                {"status": "supported", "supporting_chunk_ids": ["9", 160]},
+                {"status": "partial", "supporting_chunk_ids": ["999"]},
+                {"status": "removed", "supporting_chunk_ids": ["1000"]},
+            ],
+        }
+    }
+
+    assert chain._supported_answer_claim_chunk_ids(generation_trace) == [
+        "160", "9"
+    ]
+    assert chain._supported_answer_claim_chunk_ids({
+        "answer_evidence_verification": {
+            "performed": True,
+            "status": "provider_error",
+            "claim_evidence": [
+                {"status": "supported", "supporting_chunk_ids": ["9"]}
+            ],
+        }
+    }) is None
+
+@pytest.mark.unit
+def test_verified_claim_timestamp_builder_does_not_fallback_to_unrelated_source():
+    answer = "A factual answer supported by a different transcript passage."
+    result = chain.append_verified_response_timestamps(
+        answer=answer,
+        question="What happened in the interview?",
+        sources=[
+            {
+                "source_id": 1,
+                "chunk_ids": ["unrelated"],
+                "start": 1000,
+                "end": 1060,
+                "distance": 0.1,
+                "transcript_text": "An unrelated passage with matching generic words.",
+            }
+        ],
+        retrieval_trace={"verified_claim_count": 1},
+        has_evidence=True,
+        claim_supporting_chunk_ids=["missing-verified-chunk"],
+    )
+
+    assert result == answer
+    assert "Relevant timestamp:" not in result
+    assert "Relevant timestamps:" not in result

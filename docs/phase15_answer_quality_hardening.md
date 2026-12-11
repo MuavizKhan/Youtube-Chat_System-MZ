@@ -174,3 +174,49 @@ This is distinct from a confirmed upstream HTTP 429. The evidence-assessment ret
 ### Regression coverage
 
 Added tests cover a 38-second provider Retry-After and the observed combined sequence of approximately 30.17 seconds of prior pacing followed by a 38-second evidence-assessment pacing window. The existing insufficient-budget test and daily-quota non-retry test remain in place. No retrieval, index, embedding, prompt-context, or evidence-acceptance thresholds are changed.
+
+
+## Addendum — December 10, 2026: verified-claim timestamp completeness
+
+### Finding
+
+The focused Q04/Q08 live audit passed its original quality checks, but manual source review exposed a gap in the timestamp-footer contract. The existing check proved that every displayed timestamp was backed by a returned source; it did not prove that every returned source interval supporting a final verified claim appeared in the footer.
+
+In the December 10 Q08 response, the 14,100-crore Ministry of Finance claim was independently supported by chunk 9 in source 1 (09:31–11:18), while the displayed footer included only the later bank-recovery interval (02:55:44–02:59:19). Q04 likewise had a returned source interval supporting the bank-support statement at 03:27:07–03:28:23 that was absent from its footer. These were source-to-footer completeness omissions, not evidence-assessor failures.
+
+### Implementation
+
+- The final timestamp builder now receives independently assessed answer claim support chunk IDs when the assessment completed.
+- Only claims with status supported contribute chunk IDs. Provider errors, partial claims, and removed claims are not treated as verified support.
+- When verified support IDs are available, every returned source interval containing one of those chunks is included in chronological order. Non-claim-bearing returned sources are not appended solely because they were retrieved.
+- If independent verification reports supported chunk IDs but none of them map to a returned source interval, the timestamp builder does not fall back to an unrelated source. The audit fails closed when any supported claim chunk lacks a returned source interval.
+- Explicit user-requested temporal windows retain precedence and are not expanded into a generic multi-source footer.
+- When independent claim-support diagnostics are unavailable, existing temporal, lexical, and distance-ranked timestamp selection remains the compatibility path.
+- The audit now adds a verified-claim source timestamp coverage check: every returned source interval backing an independently supported final claim must be fully covered by the displayed timestamp summary. The diagnostic reports the supported chunk IDs, mapped returned source intervals, any unmapped support IDs, and missing intervals.
+
+This does not change retrieval, index settings, source selection, embedding configuration, evidence thresholds, claim assessment, or transcript text. It changes only which already-returned, independently verified source intervals are represented in the trusted timestamp footer, and makes the missing-source condition measurable.
+
+### Regression coverage
+
+- The timestamp builder test reproduces two independent supported claims from two returned source intervals and verifies both ranges appear, while an unrelated third returned source remains excluded.
+- A helper test confirms that only completed independent assessments and fully supported claims provide timestamp-selection chunk IDs.
+- The audit regression proves that a footer can pass the old “displayed ranges are source-backed” check while failing the new completeness check, then passes when the omitted claim-bearing source interval is added.
+- The audit regression also proves that a returned source not used to support a verified claim is not required in the footer.
+
+Focused commands:
+
+    .\.venv\Scripts\python.exe -m pytest -q tests/test_chain.py -k "verified_claim_timestamp_selection_includes_every_supporting_source_interval or supported_answer_claim_chunk_ids_use_only_completed_supported_assessments"
+    .\.venv\Scripts\python.exe -m pytest -q tests/test_chat_answer_source_audit.py -k "audit_requires_every_returned_supported_claim_source_in_timestamp_footer"
+
+### Live-validation status
+
+The December 10 pre-change focused Q04/Q08 audit passed 2/2 quality checks and verified the frozen retrieval configuration, but it exposed the timestamp omissions above when source intervals were compared manually. That run is not counted as validation of this timestamp-completeness change.
+
+After the new code passes CI, rerun Q04 and Q08 on the same clean runner commit and verify:
+- Q08 includes both 09:31–11:18 and 02:55:44–02:59:19.
+- Q04 includes the 03:27:07–03:28:23 supporting interval along with its other verified-claim intervals.
+- The new verified-claim source timestamp coverage check passes for both responses.
+- Every displayed timestamp remains covered by returned source metadata.
+- The retrieval configuration remains identical to the frozen Phase 10.10/10.11 baseline.
+
+The broader Phase 15 live list remains open until the same-runner audit of Q02, Q03, Q04, Q07, Q08, Q11, EW04, AR07, and HI08 is complete. Q02/Q03's December 9 retry-window validation and AR09's December 8 strict fallback validation are retained as separate dated results, not represented as one combined run.

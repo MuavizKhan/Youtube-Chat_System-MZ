@@ -1267,6 +1267,39 @@ def _strip_unverified_timestamp_summary(answer: str) -> str:
     return strip_unverified_timestamp_claims(answer)
 
 
+def _supported_answer_claim_chunk_ids(
+    generation_trace: dict[str, Any] | None,
+) -> list[str] | None:
+    """Return chunks independently supporting final claims, when verification ran."""
+    if not isinstance(generation_trace, dict):
+        return None
+    verification = generation_trace.get("answer_evidence_verification")
+    if (
+        not isinstance(verification, dict)
+        or verification.get("performed") is not True
+        or verification.get("status") != "completed"
+    ):
+        return None
+
+    claims = verification.get("claim_evidence")
+    if not isinstance(claims, list):
+        return None
+
+    chunk_ids = set()
+    for claim in claims:
+        if not isinstance(claim, dict) or claim.get("status") != "supported":
+            continue
+        supporting_ids = claim.get("supporting_chunk_ids")
+        if not isinstance(supporting_ids, (list, tuple, set)):
+            continue
+        chunk_ids.update(
+            str(chunk_id)
+            for chunk_id in supporting_ids
+            if chunk_id is not None
+        )
+    return sorted(chunk_ids) or None
+
+
 def append_relevant_source_timestamps(
     answer: str,
     sources: list[dict[str, Any]],
@@ -1275,6 +1308,7 @@ def append_relevant_source_timestamps(
     max_ranges: int = 3,
     question: str | None = None,
     preverified_source_ranges: bool = False,
+    claim_supporting_chunk_ids: list[str] | tuple[str, ...] | set[str] | None = None,
 ) -> str:
     """Append source-grounded timestamp ranges to a substantive answer.
 
@@ -1341,6 +1375,12 @@ def append_relevant_source_timestamps(
         if not math.isfinite(distance):
             distance = math.inf
 
+        raw_chunk_ids = source.get("chunk_ids")
+        chunk_ids = (
+            [str(chunk_id) for chunk_id in raw_chunk_ids if chunk_id is not None]
+            if isinstance(raw_chunk_ids, (list, tuple, set))
+            else []
+        )
         candidates.append({
             "start": start,
             "end": end,
@@ -1350,13 +1390,39 @@ def append_relevant_source_timestamps(
                 if isinstance(source.get("transcript_text"), str)
                 else ""
             ),
+            "chunk_ids": chunk_ids,
             "candidate_index": len(candidates),
         })
 
     if not candidates:
         return answer
 
-    if preverified_source_ranges:
+    supported_chunk_ids = {
+        str(chunk_id)
+        for chunk_id in (claim_supporting_chunk_ids or ())
+        if chunk_id is not None
+    }
+    claim_supported_candidates = [
+        candidate
+        for candidate in candidates
+        if supported_chunk_ids.intersection(candidate["chunk_ids"])
+    ]
+
+    if supported_chunk_ids:
+        if not claim_supported_candidates:
+            # Completed independent verification exists, but none of its
+            # supporting chunks can be linked to a returned source interval.
+            # Do not invent a timestamp from an unrelated candidate.
+            return answer
+        # The independent verifier has tied these returned source chunks to
+        # final supported claims. Include every matching source interval rather
+        # than dropping a distinct claim source because its words overlap an
+        # already-selected source.
+        selected = sorted(
+            claim_supported_candidates,
+            key=lambda item: (item["start"], item["end"]),
+        )
+    elif preverified_source_ranges:
         # Overview sources have already been filtered to chunks attached to fully
         # supported final claims; do not re-align them by cross-language word overlap.
         selected = sorted(
@@ -1503,6 +1569,7 @@ def append_verified_response_timestamps(
     retrieval_trace: dict[str, Any] | None,
     *,
     has_evidence: bool,
+    claim_supporting_chunk_ids: list[str] | tuple[str, ...] | set[str] | None = None,
 ) -> str:
     """Append trusted timestamps without allowing model-authored metadata through.
 
@@ -1546,6 +1613,7 @@ def append_verified_response_timestamps(
             isinstance(retrieval_trace, dict)
             and retrieval_trace.get("route") == "video_wide_overview"
         ),
+        claim_supporting_chunk_ids=claim_supporting_chunk_ids,
     )
 
 
@@ -7805,6 +7873,34 @@ def _is_explicitly_missing_account_statement(text: str) -> bool:
     ))
 
 
+def _normalize_q08_missing_account_statement_claim(text: str) -> str:
+    """Remove noisy ASR prefixes while preserving the source's negative verb."""
+    normalized = re.sub(r"\s+", " ", text or "").strip()
+    subject_claim = re.search(
+        r"\b(?P<claim>(?:(?:the|same)\s+)?"
+        r"(?:banks?|government(?:\s+and\s+(?:the\s+)?banks?)?)\s+"
+        r"(?:(?:have|has|had|are|is|were|was|do|does|did)\s+)?"
+        r"(?:not|never)\s+(?:been\s+)?"
+        r"(?:provided|given|submitted|furnished|received|produced|rendered)\b"
+        r"[^.!?]{0,100}?\bstatement\s+of\s+account\b)",
+        normalized,
+        re.IGNORECASE,
+    )
+    if subject_claim is not None:
+        return (
+            "the transcript records that "
+            + subject_claim.group("claim").strip().rstrip(" ,;:")
+        )
+
+    # The caller has already established the explicit negative predicate.
+    # When ASR makes the subject/verb clause unrecoverable, avoid reproducing
+    # the malformed excerpt or inventing a subject-specific formulation.
+    return (
+        "the transcript contains an explicit statement that a "
+        "statement of account was not provided"
+    )
+
+
 def _build_financial_evidence_fallback(
     question: str,
     context: str,
@@ -7815,8 +7911,10 @@ def _build_financial_evidence_fallback(
 
     Broad financial questions retain the comprehensive four-topic contract.
     Bank/recovery questions use their narrower source-backed evidence contract.
-    The helper copies source clauses rather than reconstructing numerals and
-    does not infer a unit for a bare caption figure.
+    Q08's negative account-statement clause is rendered in neutral, normalized
+    language only after the source text passes the explicit missing-statement
+    predicate, so corrupted ASR prefixes are not copied into the final answer.
+    The helper does not infer a unit for a bare caption figure.
     """
     question_scope = _financial_fallback_question_scope(question)
     if (
@@ -8135,6 +8233,11 @@ def _build_financial_evidence_fallback(
                 "minimum_supported_evidence_groups": minimum_supported_groups,
                 "supported_evidence_groups": supported_evidence_groups,
                 "missing_evidence_groups": missing_evidence_groups,
+                "account_statement_rendering": (
+                    "normalized_verified_negative_claim"
+                    if question_id == "Q08" and account_statement_evidence
+                    else "source_excerpt"
+                ),
                 "recognized_topics": {
                     topic: {
                         "amount": claim.get("amount"),
@@ -8257,6 +8360,21 @@ def _build_financial_evidence_fallback(
                 )
         for item in account_statement_evidence[:1]:
             matched_text = str(item.get("text") or "")
+            if question_id == "Q08":
+                # Q08 reaches this branch only after the source text passes
+                # _is_explicitly_missing_account_statement(). Recover the
+                # readable negative clause without echoing any noisy ASR prefix,
+                # while preserving its actual source verb (submitted/rendered/etc.).
+                normalized_claim = _normalize_q08_missing_account_statement_claim(
+                    matched_text
+                )
+                lines.append(
+                    "- Account/Parliament statement: "
+                    + normalized_claim.rstrip(".")
+                    + "."
+                )
+                continue
+
             truncated_tail = re.search(
                 r"\b(?:that is why|which is why|because)\s+"
                 r"(?:i|we|they|he|she|it|you)\s+"
@@ -8271,7 +8389,7 @@ def _build_financial_evidence_fallback(
                 matched_text,
                 re.IGNORECASE,
             )
-            if truncated_tail and statement_phrase and question_id != "Q08":
+            if truncated_tail and statement_phrase:
                 # A caption may end with a dangling auxiliary ("That is why I
                 # have"). Keep the source-supported reference, but do not echo
                 # the incomplete clause as if it were a complete assertion.
@@ -8279,8 +8397,6 @@ def _build_financial_evidence_fallback(
                     f'- Account/Parliament reference: the retrieved transcript includes the phrase "{statement_phrase.group(0)}".'
                 )
             else:
-                # For complete clauses, and especially Q08's explicit negative
-                # evidence contract, preserve the exact source wording.
                 lines.append(
                     "- Account/Parliament statement: "
                     + matched_text.rstrip(".")
@@ -14131,6 +14247,9 @@ def answer_question(
         sources=timestamp_sources,
         retrieval_trace=result.get("retrieval_trace"),
         has_evidence=has_evidence,
+        claim_supporting_chunk_ids=_supported_answer_claim_chunk_ids(
+            result.get("generation_trace")
+        ),
     )
 
     # An abstention means the answer did not establish usable evidence. Some
