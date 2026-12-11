@@ -2466,6 +2466,55 @@ def test_q01_q11_claim_contract_rejects_unqualified_opening_default_framing(case
     assert by_name[f"{case_id.lower()}_no_unqualified_9000_crore_default"] is True, checks
 
 
+def test_q11_normalizer_qualifies_opening_default_sentence_without_losing_temporal_answer():
+    question = (
+        "Where in the video does Vijay Mallya discuss Kingfisher Airlines, "
+        "and what is discussed there?"
+    )
+    answer = (
+        "1. Vijay Mallya talks about Kingfisher Airlines in the opening minutes of the video.\n"
+        "2. He explains that the airline was once the biggest in India, that he had to downsize it after a meeting with Finance Minister Pranab Mukherjee, and that banks were told not to support the downsizing.\n"
+        "3. He also mentions the 9,000-crore loan default scam that led to the airline’s collapse.\n"
+        "4. Later, he discusses the original vision for Kingfisher when it started in 2005: to provide the best flying experience in India, a premium service focused on passenger comfort and safety, and to connect places that had never been linked before.\n"
+        "5. He notes that the airline was intended to be a premium carrier rather than a low-cost one.\n\n"
+        "Relevant timestamps: 00:00–01:14, 01:10:38–01:12:04, 01:59:54–02:01:17"
+    )
+
+    corrected, corrections = chain_module._normalize_registered_transcript_answer(
+        question=question,
+        answer=answer,
+        video_id="MdeQMVBuGgY",
+    )
+
+    assert "He also mentions the 9,000-crore loan default scam" not in corrected
+    assert (
+        "The opening narrator's framing describes a 9,000-crore loan-default claim"
+        in corrected
+    )
+    assert "not itself a verified statement by Mallya" in corrected
+    assert "1. Vijay Mallya talks about Kingfisher Airlines" in corrected
+    assert "2. He explains that the airline was once the biggest in India" in corrected
+    assert "4. Later, he discusses the original vision for Kingfisher" in corrected
+    assert "5. He notes that the airline was intended to be a premium carrier" in corrected
+    assert (
+        "Relevant timestamps: 00:00–01:14, 01:10:38–01:12:04, 01:59:54–02:01:17"
+        in corrected
+    )
+    assert corrections == ["qualified_unverified_intro_default_from_q11"]
+
+    q11_checks = audit_module._claim_level_semantic_checks("Q11", corrected)
+    q11_by_name = {check["name"]: check["passed"] for check in q11_checks}
+    assert q11_by_name["q11_no_unqualified_9000_crore_default"] is True, q11_checks
+
+    unrelated, unrelated_corrections = chain_module._normalize_registered_transcript_answer(
+        question=question,
+        answer=answer,
+        video_id="UnregisteredVideo",
+    )
+    assert unrelated == answer
+    assert unrelated_corrections == []
+
+
 @pytest.mark.parametrize("case_id", ["AR03", "AR08"])
 def test_ar03_ar08_require_veins_and_reject_arteries_only_substitution(case_id):
     wrong = audit_module._bodily_sound_checks(
