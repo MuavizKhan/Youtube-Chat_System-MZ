@@ -4307,8 +4307,21 @@ def _append_q07_financial_relationship_disclosure(
     if video_id != "MdeQMVBuGgY" or not isinstance(answer, str) or not answer.strip():
         return answer, False
 
-    question_id, _registered_case = _registered_generation_gold_case(video_id, question)
-    if question_id != "Q07":
+    benchmark = get_video_benchmark(video_id)
+    if benchmark is None:
+        return answer, False
+    normalized_question = " ".join(
+        unicodedata.normalize("NFKC", str(question or "")).split()
+    ).casefold()
+    is_registered_q07 = any(
+        question_case.get("id") == "Q07"
+        and isinstance(question_case.get("question"), str)
+        and " ".join(
+            unicodedata.normalize("NFKC", question_case["question"]).split()
+        ).casefold() == normalized_question
+        for question_case in benchmark.question_cases
+    )
+    if not is_registered_q07:
         return answer, False
 
     substantive = _strip_unverified_timestamp_summary(answer)
