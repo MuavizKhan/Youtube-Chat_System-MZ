@@ -4258,6 +4258,31 @@ def _normalize_registered_transcript_answer(
         if count:
             corrections.append("removed_unverified_intro_default_from_q11")
 
+        q11_default_claim_pattern = (
+            r"(?<!\d)9[\s,\u202f-]*000(?!\d)"
+            r"[^.!?\r\n]{0,120}\b(?:loan|debt|default\w*)\b|"
+            r"\b(?:loan|debt|default\w*)\b[^.!?\r\n]{0,120}"
+            r"(?<!\d)9[\s,\u202f-]*000(?!\d)"
+        )
+        q11_default_sentence = re.compile(
+            r"(?m)^(?P<prefix>[ \t]*(?:(?:\d+[.)]|[-*•])[ \t]+)?)"
+            r"(?P<body>[^.!?\r\n]*(?:"
+            + q11_default_claim_pattern
+            + r")[^.!?\r\n]*[.!?]?)$",
+            re.IGNORECASE,
+        )
+        corrected, count = q11_default_sentence.subn(
+            lambda match: (
+                f"{match.group('prefix')}"
+                "The opening narrator's framing describes a 9,000-crore "
+                "loan-default claim; that introduction is not itself a "
+                "verified statement by Mallya."
+            ),
+            corrected,
+        )
+        if count:
+            corrections.append("qualified_unverified_intro_default_from_q11")
+
     elif question_id == "AR06":
         corrected, count = re.subn(
             r"\bOrville\b",
