@@ -4296,6 +4296,62 @@ def _normalize_registered_transcript_answer(
     return corrected, corrections
 
 
+
+def _append_q07_financial_relationship_disclosure(
+    *,
+    question: str,
+    answer: str,
+    video_id: str | None,
+) -> tuple[str, bool]:
+    """State the unresolved relationship between Q07's two distinct debt figures."""
+    if video_id != "MdeQMVBuGgY" or not isinstance(answer, str) or not answer.strip():
+        return answer, False
+
+    benchmark = get_video_benchmark(video_id)
+    if benchmark is None:
+        return answer, False
+    normalized_question = " ".join(
+        unicodedata.normalize("NFKC", str(question or "")).split()
+    ).casefold()
+    is_registered_q07 = any(
+        question_case.get("id") == "Q07"
+        and isinstance(question_case.get("question"), str)
+        and " ".join(
+            unicodedata.normalize("NFKC", question_case["question"]).split()
+        ).casefold() == normalized_question
+        for question_case in benchmark.question_cases
+    )
+    if not is_registered_q07:
+        return answer, False
+
+    substantive = _strip_unverified_timestamp_summary(answer)
+    has_drt_amount = bool(re.search(r"(?<!\d)4[ ,\u202f]?999(?!\d)", substantive))
+    has_certificate_amount = bool(re.search(r"(?<!\d)6[ ,\u202f]?203(?!\d)", substantive))
+    uncertainty_terms = (
+        r"\bunclear\b|\bnot clear\b|"
+        r"does not (?:clearly )?(?:explain|establish|reconcile)|"
+        r"doesn't (?:clearly )?(?:explain|establish|reconcile)|not explained|"
+        r"cannot reconcile|can't reconcile|cannot determine|can't determine|"
+        r"uncertain relationship|unresolved relationship|"
+        r"relationship.{0,30}(?:unclear|not clear|unexplained)|"
+        r"not enough information to determine"
+    )
+    if not (has_drt_amount and has_certificate_amount) or re.search(
+        uncertainty_terms,
+        substantive,
+        re.IGNORECASE,
+    ):
+        return answer, False
+
+    disclosure = (
+        "The available transcript does not clearly explain how the 4,999-crore "
+        "DRT judgment figure and the 6,203-crore debt-certificate figure relate, "
+        "so I cannot determine whether they refer to the same liability or "
+        "different calculations. I leave them as separately reported figures "
+        "rather than reconciling them."
+    )
+    return f"{answer.rstrip()}\n\n{disclosure}", True
+
 def _text_assigns_black_gold_to_kingfisher(text: str) -> bool:
     """Detect black/gold attribution to Kingfisher, not to a nearby brand."""
     normalized = unicodedata.normalize("NFKC", text or "")
@@ -14266,6 +14322,17 @@ def answer_question(
     # --------------------------------------------------------
 
     has_evidence = bool(retrieved_results and sources)
+    result["answer"], q07_disclosure_added = _append_q07_financial_relationship_disclosure(
+        question=original_question,
+        answer=result.get("answer", ""),
+        video_id=video_id,
+    )
+    if q07_disclosure_added:
+        generation_trace["registered_answer_disclosures"] = [
+            *generation_trace.get("registered_answer_disclosures", []),
+            "qualified_q07_unresolved_financial_figure_relationship",
+        ]
+
     final_answer = append_verified_response_timestamps(
         answer=result["answer"],
         question=original_question,

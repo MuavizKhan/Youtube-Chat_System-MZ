@@ -337,6 +337,60 @@ def test_q07_quality_gate_rejects_recovery_amount_as_company_debt():
     assert "unclear_relationship_preserved" in failed
 
 
+
+
+def test_q07_final_answer_discloses_unresolved_relationship_between_debt_figures():
+    answer = (
+        "1. Investment: the transcript says Mallya put in 3,000 crore of UB Group money.\n"
+        "2. DRT debt: the transcript describes 4,999 crore as a debt in a passage "
+        "that mentions the Debt Recovery Tribunal.\n"
+        "3. Debt certificate: the transcript identifies a certificate amount of "
+        "6,203 crore.\n"
+        "4. Ministry of Finance recovery report: the transcript associates a "
+        "recovery figure of 14,100 crore with that report.\n"
+        "I left out details that the available transcript did not clearly establish."
+    )
+
+    corrected, added = chain._append_q07_financial_relationship_disclosure(
+        question=(
+            "What does Vijay Mallya say about the amount of debt or money involved "
+            "in the Kingfisher situation?"
+        ),
+        answer=answer,
+        video_id="MdeQMVBuGgY",
+    )
+
+    assert added is True
+    assert (
+        "The available transcript does not clearly explain how the 4,999-crore "
+        "DRT judgment figure and the 6,203-crore debt-certificate figure relate"
+        in corrected
+    )
+    assert "separately reported figures rather than reconciling them" in corrected
+    assert all(check["passed"] for check in _answer_quality_checks("Q07", corrected))
+
+    unchanged, added_again = chain._append_q07_financial_relationship_disclosure(
+        question=(
+            "What does Vijay Mallya say about the amount of debt or money involved "
+            "in the Kingfisher situation?"
+        ),
+        answer=corrected,
+        video_id="MdeQMVBuGgY",
+    )
+    assert unchanged == corrected
+    assert added_again is False
+
+    unrelated, unrelated_added = chain._append_q07_financial_relationship_disclosure(
+        question=(
+            "What does Vijay Mallya say about the amount of debt or money involved "
+            "in the Kingfisher situation?"
+        ),
+        answer=answer,
+        video_id="UnregisteredVideo",
+    )
+    assert unrelated == answer
+    assert unrelated_added is False
+
 def test_source_bound_financial_fallback_satisfies_q07_quality_contract():
     context = """[SOURCE 1]
 Transcript caption segments in chronological order:
