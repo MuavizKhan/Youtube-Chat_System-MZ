@@ -2423,6 +2423,17 @@ def test_q06_claim_contract_requires_personality_surrogate_and_water_business():
     checks = audit_module._claim_level_semantic_checks("Q06", grounded)
     assert all(check["passed"] for check in checks), checks
 
+    registered_fallback = (
+        "Mallya says a brand needs a personality. "
+        "He says he gave Kingfisher a very colorful personality. "
+        "He used surrogate advertising and built a full water business "
+        "around Kingfisher so the core brand could be advertised."
+    )
+    fallback_checks = audit_module._claim_level_semantic_checks(
+        "Q06", registered_fallback
+    )
+    assert all(check["passed"] for check in fallback_checks), fallback_checks
+
     hyphenated_water_business = (
         "Mallya says a brand needs a personality. He used surrogate advertising "
         "and built a full water-business around Kingfisher to advertise the core brand."
