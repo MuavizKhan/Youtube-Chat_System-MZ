@@ -311,6 +311,19 @@ def test_gold_phrase_matching_is_case_insensitive():
 
 
 @pytest.mark.regression
+def test_q06_registered_fallback_uses_transcript_supported_personality_wording():
+    case = get_gold_evidence_case("Q06")
+    answer = case.generation_fallback_answer
+
+    assert "brand needs a personality" in answer
+    assert "gave Kingfisher a very colorful personality" in answer
+    assert "surrogate advertising" in answer
+    assert "full water business around Kingfisher" in answer
+    assert "fun, exciting and vibrant" not in answer
+    assert matched_gold_groups(answer, case) == {0, 1, 2}
+
+
+@pytest.mark.regression
 @pytest.mark.parametrize(
     ("text", "phrase"),
     [
