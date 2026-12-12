@@ -337,6 +337,60 @@ def test_q07_quality_gate_rejects_recovery_amount_as_company_debt():
     assert "unclear_relationship_preserved" in failed
 
 
+
+
+def test_q07_final_answer_discloses_unresolved_relationship_between_debt_figures():
+    answer = (
+        "1. Investment: the transcript says Mallya put in 3,000 crore of UB Group money.\n"
+        "2. DRT debt: the transcript describes 4,999 crore as a debt in a passage "
+        "that mentions the Debt Recovery Tribunal.\n"
+        "3. Debt certificate: the transcript identifies a certificate amount of "
+        "6,203 crore.\n"
+        "4. Ministry of Finance recovery report: the transcript associates a "
+        "recovery figure of 14,100 crore with that report.\n"
+        "I left out details that the available transcript did not clearly establish."
+    )
+
+    corrected, added = chain._append_q07_financial_relationship_disclosure(
+        question=(
+            "What does Vijay Mallya say about the amount of debt or money involved "
+            "in the Kingfisher situation?"
+        ),
+        answer=answer,
+        video_id="MdeQMVBuGgY",
+    )
+
+    assert added is True
+    assert (
+        "The available transcript does not clearly explain how the 4,999-crore "
+        "DRT judgment figure and the 6,203-crore debt-certificate figure relate"
+        in corrected
+    )
+    assert "separately reported figures rather than reconciling them" in corrected
+    assert all(check["passed"] for check in _answer_quality_checks("Q07", corrected))
+
+    unchanged, added_again = chain._append_q07_financial_relationship_disclosure(
+        question=(
+            "What does Vijay Mallya say about the amount of debt or money involved "
+            "in the Kingfisher situation?"
+        ),
+        answer=corrected,
+        video_id="MdeQMVBuGgY",
+    )
+    assert unchanged == corrected
+    assert added_again is False
+
+    unrelated, unrelated_added = chain._append_q07_financial_relationship_disclosure(
+        question=(
+            "What does Vijay Mallya say about the amount of debt or money involved "
+            "in the Kingfisher situation?"
+        ),
+        answer=answer,
+        video_id="UnregisteredVideo",
+    )
+    assert unrelated == answer
+    assert unrelated_added is False
+
 def test_source_bound_financial_fallback_satisfies_q07_quality_contract():
     context = """[SOURCE 1]
 Transcript caption segments in chronological order:
@@ -2369,6 +2423,17 @@ def test_q06_claim_contract_requires_personality_surrogate_and_water_business():
     checks = audit_module._claim_level_semantic_checks("Q06", grounded)
     assert all(check["passed"] for check in checks), checks
 
+    registered_fallback = (
+        "Mallya says a brand needs a personality. "
+        "He says he gave Kingfisher a very colorful personality. "
+        "He used surrogate advertising and built a full water business "
+        "around Kingfisher so the core brand could be advertised."
+    )
+    fallback_checks = audit_module._claim_level_semantic_checks(
+        "Q06", registered_fallback
+    )
+    assert all(check["passed"] for check in fallback_checks), fallback_checks
+
     hyphenated_water_business = (
         "Mallya says a brand needs a personality. He used surrogate advertising "
         "and built a full water-business around Kingfisher to advertise the core brand."
@@ -2464,6 +2529,55 @@ def test_q01_q11_claim_contract_rejects_unqualified_opening_default_framing(case
     checks = audit_module._claim_level_semantic_checks(case_id, qualified)
     by_name = {c["name"]: c["passed"] for c in checks}
     assert by_name[f"{case_id.lower()}_no_unqualified_9000_crore_default"] is True, checks
+
+
+def test_q11_normalizer_qualifies_opening_default_sentence_without_losing_temporal_answer():
+    question = (
+        "Where in the video does Vijay Mallya discuss Kingfisher Airlines, "
+        "and what is discussed there?"
+    )
+    answer = (
+        "1. Vijay Mallya talks about Kingfisher Airlines in the opening minutes of the video.\n"
+        "2. He explains that the airline was once the biggest in India, that he had to downsize it after a meeting with Finance Minister Pranab Mukherjee, and that banks were told not to support the downsizing.\n"
+        "3. He also mentions the 9,000-crore loan default scam that led to the airline’s collapse.\n"
+        "4. Later, he discusses the original vision for Kingfisher when it started in 2005: to provide the best flying experience in India, a premium service focused on passenger comfort and safety, and to connect places that had never been linked before.\n"
+        "5. He notes that the airline was intended to be a premium carrier rather than a low-cost one.\n\n"
+        "Relevant timestamps: 00:00–01:14, 01:10:38–01:12:04, 01:59:54–02:01:17"
+    )
+
+    corrected, corrections = chain_module._normalize_registered_transcript_answer(
+        question=question,
+        answer=answer,
+        video_id="MdeQMVBuGgY",
+    )
+
+    assert "He also mentions the 9,000-crore loan default scam" not in corrected
+    assert (
+        "The opening narrator's framing describes a 9,000-crore loan-default claim"
+        in corrected
+    )
+    assert "not itself a verified statement by Mallya" in corrected
+    assert "1. Vijay Mallya talks about Kingfisher Airlines" in corrected
+    assert "2. He explains that the airline was once the biggest in India" in corrected
+    assert "4. Later, he discusses the original vision for Kingfisher" in corrected
+    assert "5. He notes that the airline was intended to be a premium carrier" in corrected
+    assert (
+        "Relevant timestamps: 00:00–01:14, 01:10:38–01:12:04, 01:59:54–02:01:17"
+        in corrected
+    )
+    assert corrections == ["qualified_unverified_intro_default_from_q11"]
+
+    q11_checks = audit_module._claim_level_semantic_checks("Q11", corrected)
+    q11_by_name = {check["name"]: check["passed"] for check in q11_checks}
+    assert q11_by_name["q11_no_unqualified_9000_crore_default"] is True, q11_checks
+
+    unrelated, unrelated_corrections = chain_module._normalize_registered_transcript_answer(
+        question=question,
+        answer=answer,
+        video_id="UnregisteredVideo",
+    )
+    assert unrelated == answer
+    assert unrelated_corrections == []
 
 
 @pytest.mark.parametrize("case_id", ["AR03", "AR08"])
@@ -2759,3 +2873,186 @@ def test_q05_audit_accepts_live_unpaid_bills_oil_bills_wording():
     }
     assert generic_checks["answer_requirement_oil_bill_nonpayment"] is False
 
+
+@pytest.mark.regression
+def test_audit_requires_every_returned_supported_claim_source_in_timestamp_footer():
+    case = {
+        "id": "CLAIM_TIMESTAMP_COVERAGE",
+        "video_id": "video-test",
+        "question": "What does the interview say about recovery and bank payment?",
+        "expected_behavior": "answerable",
+        "answer_requirements": [],
+        "evidence_groups": [],
+        "answer_language": "en",
+    }
+    response = {
+        "answer": (
+            "The Ministry of Finance report acknowledges 14,100 crore recovered. "
+            "The Recovery Officer and Official Liquidator stated in court that "
+            "the banks had been fully paid.\n\n"
+            "Relevant timestamps: 02:55:44–02:59:19"
+        ),
+        "video_id": "video-test",
+        "retrieval_config": {"citation_policy": "prompt_included_chunks"},
+        "sources": [
+            {
+                "source_id": 1,
+                "chunk_ids": ["9"],
+                "start": 571.72,
+                "end": 678.519,
+            },
+            {
+                "source_id": 2,
+                "chunk_ids": ["160"],
+                "start": 10544.399,
+                "end": 10759.08,
+            },
+            {
+                "source_id": 3,
+                "chunk_ids": ["999"],
+                "start": 13000.0,
+                "end": 13030.0,
+            },
+        ],
+        "observability": {
+            "retrieval": {
+                "final_chunk_ids": ["9", "160", "999"],
+                "citation_chunk_ids": ["9", "160", "999"],
+            },
+            "generation": {
+                "context_budget": {
+                    "included_chunk_ids": ["9", "160", "999"],
+                    "budget_chars": 8000,
+                    "final_chars": 600,
+                },
+                "answer_evidence_verification": {
+                    "performed": True,
+                    "status": "completed",
+                    "claim_count": 2,
+                    "claim_evidence": [
+                        {
+                            "claim_index": 1,
+                            "status": "supported",
+                            "supporting_chunk_ids": ["9"],
+                        },
+                        {
+                            "claim_index": 2,
+                            "status": "supported",
+                            "supporting_chunk_ids": ["160"],
+                        },
+                    ],
+                },
+            },
+        },
+    }
+
+    incomplete = analyze_response(case, response)
+    incomplete_checks = {
+        item["name"]: item["passed"]
+        for item in incomplete["quality"]["checks"]
+    }
+
+    assert incomplete_checks["timestamp_summary_matches_returned_sources"] is True
+    assert incomplete_checks["verified_claim_source_timestamp_coverage"] is False
+    assert incomplete["claim_source_timestamp_coverage"]["missing_source_ranges"] == [
+        {
+            "source_id": 1,
+            "display_range": "09:31–11:18",
+            "chunk_ids": ["9"],
+        }
+    ]
+    assert [
+        item["source_id"]
+        for item in incomplete["claim_source_timestamp_coverage"][
+            "claim_bearing_source_ranges"
+        ]
+    ] == [1, 2]
+
+    response["answer"] = response["answer"].replace(
+        "Relevant timestamps: 02:55:44–02:59:19",
+        "Relevant timestamps: 09:31–11:18, 02:55:44–02:59:19",
+    )
+    complete = analyze_response(case, response)
+    complete_checks = {
+        item["name"]: item["passed"]
+        for item in complete["quality"]["checks"]
+    }
+
+    assert complete_checks["timestamp_summary_matches_returned_sources"] is True
+    assert complete_checks["verified_claim_source_timestamp_coverage"] is True
+    assert complete["claim_source_timestamp_coverage"]["missing_source_ranges"] == []
+    assert "999" not in complete["claim_source_timestamp_coverage"][
+        "supported_claim_chunk_ids"
+    ]
+
+@pytest.mark.regression
+def test_audit_rejects_verified_claim_chunks_without_returned_source_intervals():
+    case = {
+        "id": "UNMAPPED_CLAIM_TIMESTAMP",
+        "video_id": "video-test",
+        "question": "What happened in the interview?",
+        "expected_behavior": "answerable",
+        "answer_requirements": [],
+        "evidence_groups": [],
+        "answer_language": "en",
+    }
+    response = {
+        "answer": (
+            "The interview discusses the airline's financial difficulties.\n\n"
+            "Relevant timestamps: 02:55:44–02:59:19"
+        ),
+        "video_id": "video-test",
+        "retrieval_config": {"citation_policy": "prompt_included_chunks"},
+        "sources": [
+            {
+                "source_id": 1,
+                "chunk_ids": ["160"],
+                "start": 10544.399,
+                "end": 10759.08,
+            }
+        ],
+        "observability": {
+            "retrieval": {
+                "final_chunk_ids": ["160"],
+                "citation_chunk_ids": ["160"],
+            },
+            "generation": {
+                "context_budget": {
+                    "included_chunk_ids": ["160"],
+                    "budget_chars": 8000,
+                    "final_chars": 300,
+                },
+                "answer_evidence_verification": {
+                    "performed": True,
+                    "status": "completed",
+                    "claim_count": 2,
+                    "claim_evidence": [
+                        {
+                            "claim_index": 1,
+                            "status": "supported",
+                            "supporting_chunk_ids": ["160"],
+                        },
+                        {
+                            "claim_index": 2,
+                            "status": "supported",
+                            "supporting_chunk_ids": ["missing-chunk"],
+                        },
+                    ],
+                },
+            },
+        },
+    }
+
+    audit = analyze_response(case, response)
+    check = next(
+        item for item in audit["quality"]["checks"]
+        if item["name"] == "verified_claim_source_timestamp_coverage"
+    )
+
+    assert check["passed"] is False
+    assert audit["claim_source_timestamp_coverage"]["reason"] == (
+        "supported_claim_chunks_missing_returned_source_intervals"
+    )
+    assert audit["claim_source_timestamp_coverage"]["unmapped_supported_chunk_ids"] == [
+        "missing-chunk"
+    ]

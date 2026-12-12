@@ -1,7 +1,6 @@
 """Bounded semantic assessment of transcript evidence for question aspects.
 
-This module is deliberately not wired into the production RAG chain yet. It
-uses one structured model call, validates the complete response against the
+It uses one structured model call, validates the complete response against the
 submitted aspects and passage provenance, and fails closed to UNKNOWN whenever
 the provider output cannot be trusted.
 """
@@ -17,7 +16,11 @@ import re
 import time
 from typing import Any, Sequence
 
-from .provider_retry_budget import reserve_groq_retry_wait
+from .provider_retry_budget import (
+    MAX_GROQ_CALL_RETRY_WAIT_SECONDS,
+    current_groq_retry_budget,
+    reserve_groq_retry_wait,
+)
 from .provider_rate_limiter import (
     ProviderQuotaWaitError,
     groq_completion_create,
@@ -41,7 +44,6 @@ DEFAULT_MAX_ASSESSMENT_ASPECTS = 8
 DEFAULT_MAX_ASSESSMENT_OUTPUT_TOKENS = 1_800
 DEFAULT_MINIMUM_SUPPORT_SCORE = 0.75
 MAX_ASSESSMENT_SUMMARY_CHARS = 320
-MAX_GROQ_ASSESSMENT_RETRY_WAIT_SECONDS = 30.0
 logger = logging.getLogger(__name__)
 
 _LANGUAGE_TAG_PATTERN = re.compile(r"^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$")
@@ -1051,7 +1053,7 @@ def assess_evidence_support(
                 and not quota_wait_exhausted
                 and request_count <= config.GROQ_MAX_RETRIES
                 and cumulative_retry_wait_seconds + retry_delay
-                <= MAX_GROQ_ASSESSMENT_RETRY_WAIT_SECONDS
+                <= MAX_GROQ_CALL_RETRY_WAIT_SECONDS
             )
             if can_retry and not reserve_groq_retry_wait(retry_delay):
                 can_retry = False
@@ -1076,9 +1078,29 @@ def assess_evidence_support(
                 time.sleep(retry_delay)
                 continue
 
-            if is_groq_rate_limit and request_count <= config.GROQ_MAX_RETRIES:
+            if quota_wait_exhausted:
+                shared_budget = current_groq_retry_budget()
+                shared_waited = (
+                    float(shared_budget["waited_seconds"])
+                    if shared_budget is not None
+                    else cumulative_retry_wait_seconds
+                )
+                shared_limit = (
+                    shared_budget["max_wait_seconds"]
+                    if shared_budget is not None
+                    else None
+                )
                 logger.warning(
-                    "Groq evidence assessment retry budget exhausted "
+                    "Groq evidence assessment blocked by local token pacing; "
+                    "required_wait_seconds=%s request_waited_seconds=%.2f "
+                    "request_wait_limit_seconds=%s",
+                    retry_after,
+                    shared_waited,
+                    shared_limit,
+                )
+            elif is_groq_rate_limit and request_count <= config.GROQ_MAX_RETRIES:
+                logger.warning(
+                    "Groq evidence assessment provider retry budget exhausted "
                     "attempts=%s retry_after_seconds=%s waited_seconds=%.2f",
                     request_count,
                     retry_after,
