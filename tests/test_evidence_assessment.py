@@ -66,6 +66,8 @@ class SequencedCompletions:
         if not self.contents:
             raise AssertionError("No fake provider response remains.")
         content = self.contents.pop(0)
+        if isinstance(content, Exception):
+            raise content
         message = SimpleNamespace(content=content)
         choice = SimpleNamespace(message=message, finish_reason="stop")
         return SimpleNamespace(
@@ -456,6 +458,34 @@ def test_incomplete_aspect_retry_still_fails_closed_for_every_aspect():
 
     assert result.diagnostics.status is AssessmentRunStatus.INVALID_RESPONSE
     assert result.diagnostics.validation_error_code == "missing_aspect_assessments"
+    assert result.diagnostics.validation_retry_count == 1
+    assert result.diagnostics.request_count == 2
+    assert len(completions.calls) == 2
+    assert all(
+        item.status is EvidenceSupportStatus.UNKNOWN
+        and not item.supporting_evidence
+        and not item.contradicting_evidence
+        for item in result.assessments
+    )
+    assert result.coverage.status is CoverageStatus.INSUFFICIENT
+
+
+@pytest.mark.unit
+def test_provider_failure_during_aspect_recovery_discards_provisional_results():
+    parsed = make_analysis(
+        EvidenceAspect("aspect_a", "Aspect A"),
+        EvidenceAspect("aspect_b", "Aspect B"),
+    )
+    source = make_passage("p1", "Transcript passage.", "c1")
+    incomplete_response = output(output_item(
+        "aspect_a", "supported", 0.95, support=("p1",)
+    ))
+    provider_error = RuntimeError("provider unavailable during recovery")
+    client, completions = sequenced_client(incomplete_response, provider_error)
+
+    result = assess_evidence_support(parsed, (source,), client)
+
+    assert result.diagnostics.status is AssessmentRunStatus.PROVIDER_ERROR
     assert result.diagnostics.validation_retry_count == 1
     assert result.diagnostics.request_count == 2
     assert len(completions.calls) == 2

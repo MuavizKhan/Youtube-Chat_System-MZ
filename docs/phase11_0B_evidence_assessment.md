@@ -103,7 +103,7 @@ The assessor fails closed:
 | No required aspects | `indeterminate` coverage, no provider call |
 | Input/item budget exceeded | `unknown`, no provider call |
 | Client unavailable | `unknown`, no provider call |
-| Provider exception / 429 / timeout | `unknown`, one attempted call |
+| Provider exception / 429 / timeout | `unknown` for every aspect; no provisional subset is returned |
 | Invalid JSON or malformed schema | `unknown` for every aspect; no schema retry |
 | Otherwise-valid response with missing aspects | One retry limited to omitted aspects; if recovery is incomplete, `unknown` for every aspect |
 | Duplicate aspect or invented passage ID | `unknown` for every aspect; no partial result accepted |
