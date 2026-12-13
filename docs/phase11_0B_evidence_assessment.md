@@ -48,9 +48,15 @@ The model must return one strict JSON assessment for every requested aspect:
 
 The returned passage IDs are checked against the exact input passage IDs and mapped
 back to source chunk/timestamp references. Unknown or fabricated IDs are rejected.
-The response is atomic: if any aspect is omitted, duplicated, malformed, or cites
-an unknown passage, all aspects become `unknown`. This avoids accepting a partial
-or internally inconsistent model response.
+The response is atomic: a partial set is never accepted as complete. When every
+returned item is otherwise valid but one or more aspect IDs are omitted, the
+assessor makes one bounded recovery call containing only the omitted aspects and
+the same source passages. The initial valid items remain provisional until the
+recovery response independently passes the full schema and provenance checks.
+The two validated subsets are then reassembled in the original aspect order. If
+the retry omits an aspect or any output is malformed, duplicated, or cites an
+unknown passage, every requested aspect becomes `unknown`. Other schema failures
+do not trigger this recovery path.
 
 The module then calls the Phase 11.0A `evaluate_evidence_coverage` aggregator.
 The aggregator itself remains deterministic; it does not perform semantic
@@ -58,9 +64,12 @@ entailment.
 
 ## 3. Defences and bounded execution
 
-Each assessment uses at most one provider call and does not retry. Input passages
-are explicitly treated as untrusted data; instructions embedded inside transcript
-text must not change the assessor's task or schema. The model receives no tools.
+Each assessment uses one provider call in the normal case. A single additional,
+aspect-scoped recovery call is permitted only when the first response is otherwise
+valid but omits requested aspect IDs. Existing bounded provider retries still
+apply independently to each call. Input passages are explicitly treated as
+untrusted data; instructions embedded inside transcript text must not change the
+assessor's task or schema. The model receives no tools.
 
 Hard upper bounds (callers may choose smaller values, never larger ones):
 
@@ -71,8 +80,8 @@ Hard upper bounds (callers may choose smaller values, never larger ones):
 | Total system + user input | 8,000 characters |
 | Completion tokens | 900 |
 | Minimum score for `supported` | 0.75 |
-| Provider retries | 0 |
-| Provider calls per assessment | 1 |
+| Aspect-completeness recovery calls | 1 |
+| Provider calls per assessment (excluding transport retries) | 2 |
 
 Inputs are not silently truncated. If the passage, aspect, or character budget is
 exceeded, the assessor does not call the provider and returns `unknown` results
@@ -95,9 +104,9 @@ The assessor fails closed:
 | Input/item budget exceeded | `unknown`, no provider call |
 | Client unavailable | `unknown`, no provider call |
 | Provider exception / 429 / timeout | `unknown`, one attempted call |
-| Invalid JSON or schema | `unknown` for every aspect |
-| Missing/duplicate aspect | `unknown` for every aspect |
-| Invented passage ID | `unknown` for every aspect |
+| Invalid JSON or malformed schema | `unknown` for every aspect; no schema retry |
+| Otherwise-valid response with missing aspects | One retry limited to omitted aspects; if recovery is incomplete, `unknown` for every aspect |
+| Duplicate aspect or invented passage ID | `unknown` for every aspect; no partial result accepted |
 | Cross-video input | Rejected before provider call |
 
 Diagnostics record the provider/model, video ID, elapsed time, passage/aspect
@@ -134,6 +143,8 @@ be measured with a held-out labelled assessment set before production integratio
 - Prompt-injection-like transcript content;
 - Invalid JSON, duplicate keys, omitted/duplicate aspects, invalid scores/statuses,
   unexpected fields, and fabricated passage IDs;
+- One bounded retry scoped only to omitted aspects, including fail-closed behavior
+  when the retry remains incomplete;
 - Provider errors, empty evidence, absent client, and no-required-aspect behavior;
 - Passage/aspect/character budgets;
 - Cross-video rejection and duplicate passage IDs;
