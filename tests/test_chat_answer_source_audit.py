@@ -1624,15 +1624,6 @@ def test_ew01_accepts_concise_direct_count_answer_but_requires_count_and_unit():
     assert by_name["answer_requirement_three_ways"] is False
 
 
-@pytest.mark.parametrize(
-    "answer",
-    [
-        "I couldn't find enough information about that in the video. "
-        "It may not be covered by this video.",
-        "वीडियो में इस प्रश्न का उत्तर देने के लिए पर्याप्त जानकारी नहीं मिली।",
-        "لم أجد في الفيديو معلومات كافية للإجابة عن هذا السؤال.",
-    ],
-)
 def test_ai04_shipping_pace_accepts_verb_inflections_and_requires_speed_language():
     case = next(
         item for item in PHASE11_0_AUDIT_CASES if item["id"] == "AI04"
@@ -1664,6 +1655,15 @@ def test_ai04_shipping_pace_accepts_verb_inflections_and_requires_speed_language
         assert checks["answer_requirement_shipping_pace"] is False, answer
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "I couldn't find enough information about that in the video. "
+        "It may not be covered by this video.",
+        "वीडियो में इस प्रश्न का उत्तर देने के लिए पर्याप्त जानकारी नहीं मिली।",
+        "لم أجد في الفيديو معلومات كافية للإجابة عن هذا السؤال.",
+    ],
+)
 def test_answerable_case_rejects_localized_abstention(answer):
     case = next(case for case in PHASE10_11_AUDIT_CASES if case["id"] == "EW01")
 
