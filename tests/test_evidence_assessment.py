@@ -433,7 +433,7 @@ def test_omitted_aspect_gets_one_focused_retry_and_complete_atomic_result():
 
     retry_system_prompt = completions.calls[1]["messages"][0]["content"]
     retry_user_prompt = completions.calls[1]["messages"][1]["content"]
-    retry_payload = json.loads(retry_user_prompt.split("\\n", 1)[1])
+    retry_payload = json.loads(retry_user_prompt.split("\n", 1)[1])
     assert '"aspect_5"' in retry_system_prompt
     assert [item[0] for item in retry_payload["claims"]] == ["aspect_5"]
     assert "aspect_1" not in retry_system_prompt
