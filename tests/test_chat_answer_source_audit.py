@@ -1624,6 +1624,37 @@ def test_ew01_accepts_concise_direct_count_answer_but_requires_count_and_unit():
     assert by_name["answer_requirement_three_ways"] is False
 
 
+def test_ai04_shipping_pace_accepts_verb_inflections_and_requires_speed_language():
+    case = next(
+        item for item in PHASE11_0_AUDIT_CASES if item["id"] == "AI04"
+    )
+
+    valid_answers = (
+        "He says he ships everything and that he ships it very quickly.",
+        "He describes what he is shipping and how fast he is shipping it.",
+        "He says he shipped the work rapidly.",
+        "He explains the shipping pace and the speed of his releases.",
+    )
+    for answer in valid_answers:
+        checks = {
+            item["name"]: item["passed"]
+            for item in _answer_quality_checks(case, answer)
+        }
+        assert checks["answer_requirement_shipping_pace"] is True, answer
+
+    incomplete_answers = (
+        "He says he is shipping everything.",
+        "He says the work is moving very quickly.",
+        "He says he shipped everything.",
+    )
+    for answer in incomplete_answers:
+        checks = {
+            item["name"]: item["passed"]
+            for item in _answer_quality_checks(case, answer)
+        }
+        assert checks["answer_requirement_shipping_pace"] is False, answer
+
+
 @pytest.mark.parametrize(
     "answer",
     [

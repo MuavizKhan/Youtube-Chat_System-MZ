@@ -409,7 +409,17 @@ PHASE11_0_ADDITIONAL_CASES: tuple[dict[str, Any], ...] = (
     _make_audit_case(
         "AI04", "A-JBaNvv3Tk",
         expected_behavior="answerable", answer_language="en",
-        answer_requirements=({"name": "shipping_pace", "pattern": r"\bship(?:ping|ped)?\b"},),
+        answer_requirements=(
+            {
+                "name": "shipping_pace",
+                # Require both a shipping verb and a pace/speed statement.
+                # Include "ships" alongside ship/shipping/shipped.
+                "pattern": (
+                    r"(?=.*\bship(?:s|ping|ped)?\b)"
+                    r"(?=.*\b(?:fast(?:er)?|quick(?:ly)?|rapidly|speed|pace)\b)"
+                ),
+            },
+        ),
     ),
     _make_audit_case(
         "HI01", "INpnuL7qnzY",
