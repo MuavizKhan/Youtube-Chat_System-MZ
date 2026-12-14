@@ -1477,6 +1477,10 @@ def verify_answer_claims(
                     "validation_error_code",
                     None,
                 ),
+                "assessment_validation_retry_count": (
+                    sum(item.get("validation_retry_count", 0) for item in batch_diagnostics)
+                    + getattr(diagnostic, "validation_retry_count", 0)
+                ),
                 "assessment_selected_chunk_ids": list(dict.fromkeys(
                     [
                         chunk_id
@@ -1505,6 +1509,7 @@ def verify_answer_claims(
                 "validation_error_code",
                 None,
             ),
+            "validation_retry_count": getattr(diagnostic, "validation_retry_count", 0),
             "compaction_attempts": compaction_attempts,
             "excerpt_limit": selected_excerpt_limit,
             "selected_chunk_ids": [
@@ -1720,6 +1725,9 @@ def verify_answer_claims(
                 if item["validation_error_code"]
             ),
             None,
+        ),
+        "assessment_validation_retry_count": sum(
+            item.get("validation_retry_count", 0) for item in batch_diagnostics
         ),
         "assessment_compaction_attempts": sum(
             item["compaction_attempts"] for item in batch_diagnostics

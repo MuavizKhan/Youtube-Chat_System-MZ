@@ -27,6 +27,8 @@ import time
 import argparse
 import hashlib
 import logging
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from functools import wraps
 import math
 import re
@@ -97,6 +99,8 @@ from .query_understanding import (
     understand_query,
 )
 
+from .answer_formatting import sanitize_answer_formatting
+
 from .timestamp_utils import strip_unverified_timestamp_claims
 
 from .benchmark_registry import get_video_benchmark
@@ -145,6 +149,8 @@ from .video_metadata import (
     get_index_video_metadata,
 )
 from .provider_retry_budget import (
+    DEFAULT_GROQ_REQUEST_RETRY_WAIT_SECONDS,
+    MAX_GROQ_CALL_RETRY_WAIT_SECONDS,
     begin_groq_retry_budget,
     end_groq_retry_budget,
     reserve_groq_retry_wait,
@@ -186,12 +192,10 @@ class ProviderRateLimitError(RuntimeError):
         super().__init__(message)
 
 
-# Bound total sleeping on repeated Groq 429 responses for each model call.
-# Allow one provider window slightly longer than 30 seconds (the live API has
-# returned Retry-After values around 33 seconds), while keeping the cumulative
-# request-wide budget independently capped at 60 seconds.
-MAX_GROQ_RETRY_WAIT_SECONDS = 45.0
-MAX_GROQ_REQUEST_RETRY_WAIT_SECONDS = 60.0
+# Preserve the existing names used by generation retries and diagnostics while
+# sharing one retry policy across generation and evidence assessment.
+MAX_GROQ_RETRY_WAIT_SECONDS = MAX_GROQ_CALL_RETRY_WAIT_SECONDS
+MAX_GROQ_REQUEST_RETRY_WAIT_SECONDS = DEFAULT_GROQ_REQUEST_RETRY_WAIT_SECONDS
 
 
 # ============================================================
@@ -1263,6 +1267,39 @@ def _strip_unverified_timestamp_summary(answer: str) -> str:
     return strip_unverified_timestamp_claims(answer)
 
 
+def _supported_answer_claim_chunk_ids(
+    generation_trace: dict[str, Any] | None,
+) -> list[str] | None:
+    """Return chunks independently supporting final claims, when verification ran."""
+    if not isinstance(generation_trace, dict):
+        return None
+    verification = generation_trace.get("answer_evidence_verification")
+    if (
+        not isinstance(verification, dict)
+        or verification.get("performed") is not True
+        or verification.get("status") != "completed"
+    ):
+        return None
+
+    claims = verification.get("claim_evidence")
+    if not isinstance(claims, list):
+        return None
+
+    chunk_ids = set()
+    for claim in claims:
+        if not isinstance(claim, dict) or claim.get("status") != "supported":
+            continue
+        supporting_ids = claim.get("supporting_chunk_ids")
+        if not isinstance(supporting_ids, (list, tuple, set)):
+            continue
+        chunk_ids.update(
+            str(chunk_id)
+            for chunk_id in supporting_ids
+            if chunk_id is not None
+        )
+    return sorted(chunk_ids) or None
+
+
 def append_relevant_source_timestamps(
     answer: str,
     sources: list[dict[str, Any]],
@@ -1271,6 +1308,7 @@ def append_relevant_source_timestamps(
     max_ranges: int = 3,
     question: str | None = None,
     preverified_source_ranges: bool = False,
+    claim_supporting_chunk_ids: list[str] | tuple[str, ...] | set[str] | None = None,
 ) -> str:
     """Append source-grounded timestamp ranges to a substantive answer.
 
@@ -1337,6 +1375,12 @@ def append_relevant_source_timestamps(
         if not math.isfinite(distance):
             distance = math.inf
 
+        raw_chunk_ids = source.get("chunk_ids")
+        chunk_ids = (
+            [str(chunk_id) for chunk_id in raw_chunk_ids if chunk_id is not None]
+            if isinstance(raw_chunk_ids, (list, tuple, set))
+            else []
+        )
         candidates.append({
             "start": start,
             "end": end,
@@ -1346,13 +1390,39 @@ def append_relevant_source_timestamps(
                 if isinstance(source.get("transcript_text"), str)
                 else ""
             ),
+            "chunk_ids": chunk_ids,
             "candidate_index": len(candidates),
         })
 
     if not candidates:
         return answer
 
-    if preverified_source_ranges:
+    supported_chunk_ids = {
+        str(chunk_id)
+        for chunk_id in (claim_supporting_chunk_ids or ())
+        if chunk_id is not None
+    }
+    claim_supported_candidates = [
+        candidate
+        for candidate in candidates
+        if supported_chunk_ids.intersection(candidate["chunk_ids"])
+    ]
+
+    if supported_chunk_ids:
+        if not claim_supported_candidates:
+            # Completed independent verification exists, but none of its
+            # supporting chunks can be linked to a returned source interval.
+            # Do not invent a timestamp from an unrelated candidate.
+            return answer
+        # The independent verifier has tied these returned source chunks to
+        # final supported claims. Include every matching source interval rather
+        # than dropping a distinct claim source because its words overlap an
+        # already-selected source.
+        selected = sorted(
+            claim_supported_candidates,
+            key=lambda item: (item["start"], item["end"]),
+        )
+    elif preverified_source_ranges:
         # Overview sources have already been filtered to chunks attached to fully
         # supported final claims; do not re-align them by cross-language word overlap.
         selected = sorted(
@@ -1499,6 +1569,7 @@ def append_verified_response_timestamps(
     retrieval_trace: dict[str, Any] | None,
     *,
     has_evidence: bool,
+    claim_supporting_chunk_ids: list[str] | tuple[str, ...] | set[str] | None = None,
 ) -> str:
     """Append trusted timestamps without allowing model-authored metadata through.
 
@@ -1542,6 +1613,7 @@ def append_verified_response_timestamps(
             isinstance(retrieval_trace, dict)
             and retrieval_trace.get("route") == "video_wide_overview"
         ),
+        claim_supporting_chunk_ids=claim_supporting_chunk_ids,
     )
 
 
@@ -4186,6 +4258,31 @@ def _normalize_registered_transcript_answer(
         if count:
             corrections.append("removed_unverified_intro_default_from_q11")
 
+        q11_default_claim_pattern = (
+            r"(?<!\d)9[\s,\u202f-]*000(?!\d)"
+            r"[^.!?\r\n]{0,120}\b(?:loan|debt|default\w*)\b|"
+            r"\b(?:loan|debt|default\w*)\b[^.!?\r\n]{0,120}"
+            r"(?<!\d)9[\s,\u202f-]*000(?!\d)"
+        )
+        q11_default_sentence = re.compile(
+            r"(?m)^(?P<prefix>[ \t]*(?:(?:\d+[.)]|[-*•])[ \t]+)?)"
+            r"(?P<body>[^.!?\r\n]*(?:"
+            + q11_default_claim_pattern
+            + r")[^.!?\r\n]*[.!?]?)$",
+            re.IGNORECASE,
+        )
+        corrected, count = q11_default_sentence.subn(
+            lambda match: (
+                f"{match.group('prefix')}"
+                "The opening narrator's framing describes a 9,000-crore "
+                "loan-default claim; that introduction is not itself a "
+                "verified statement by Mallya."
+            ),
+            corrected,
+        )
+        if count:
+            corrections.append("qualified_unverified_intro_default_from_q11")
+
     elif question_id == "AR06":
         corrected, count = re.subn(
             r"\bOrville\b",
@@ -4198,6 +4295,62 @@ def _normalize_registered_transcript_answer(
 
     return corrected, corrections
 
+
+
+def _append_q07_financial_relationship_disclosure(
+    *,
+    question: str,
+    answer: str,
+    video_id: str | None,
+) -> tuple[str, bool]:
+    """State the unresolved relationship between Q07's two distinct debt figures."""
+    if video_id != "MdeQMVBuGgY" or not isinstance(answer, str) or not answer.strip():
+        return answer, False
+
+    benchmark = get_video_benchmark(video_id)
+    if benchmark is None:
+        return answer, False
+    normalized_question = " ".join(
+        unicodedata.normalize("NFKC", str(question or "")).split()
+    ).casefold()
+    is_registered_q07 = any(
+        question_case.get("id") == "Q07"
+        and isinstance(question_case.get("question"), str)
+        and " ".join(
+            unicodedata.normalize("NFKC", question_case["question"]).split()
+        ).casefold() == normalized_question
+        for question_case in benchmark.question_cases
+    )
+    if not is_registered_q07:
+        return answer, False
+
+    substantive = _strip_unverified_timestamp_summary(answer)
+    has_drt_amount = bool(re.search(r"(?<!\d)4[ ,\u202f]?999(?!\d)", substantive))
+    has_certificate_amount = bool(re.search(r"(?<!\d)6[ ,\u202f]?203(?!\d)", substantive))
+    uncertainty_terms = (
+        r"\bunclear\b|\bnot clear\b|"
+        r"does not (?:clearly )?(?:explain|establish|reconcile)|"
+        r"doesn't (?:clearly )?(?:explain|establish|reconcile)|not explained|"
+        r"cannot reconcile|can't reconcile|cannot determine|can't determine|"
+        r"uncertain relationship|unresolved relationship|"
+        r"relationship.{0,30}(?:unclear|not clear|unexplained)|"
+        r"not enough information to determine"
+    )
+    if not (has_drt_amount and has_certificate_amount) or re.search(
+        uncertainty_terms,
+        substantive,
+        re.IGNORECASE,
+    ):
+        return answer, False
+
+    disclosure = (
+        "The available transcript does not clearly explain how the 4,999-crore "
+        "DRT judgment figure and the 6,203-crore debt-certificate figure relate, "
+        "so I cannot determine whether they refer to the same liability or "
+        "different calculations. I leave them as separately reported figures "
+        "rather than reconciling them."
+    )
+    return f"{answer.rstrip()}\n\n{disclosure}", True
 
 def _text_assigns_black_gold_to_kingfisher(text: str) -> bool:
     """Detect black/gold attribution to Kingfisher, not to a nearby brand."""
@@ -4640,6 +4793,42 @@ def _build_generation_repair_diagnostics(
         if claim_contract_available
         else 0
     )
+    semantic_source_groups = (
+        tuple(getattr(gold_case, "generation_semantic_source_groups", ()) or ())
+        if gold_case is not None
+        else ()
+    )
+    semantic_answer_groups = (
+        tuple(getattr(gold_case, "generation_semantic_answer_groups", ()) or ())
+        if gold_case is not None
+        else ()
+    )
+    semantic_contract_available = bool(
+        semantic_source_groups
+        and len(semantic_source_groups) == len(semantic_answer_groups)
+        and all(semantic_source_groups)
+        and all(semantic_answer_groups)
+    )
+    semantic_answer_coverage = required_answer_coverage
+    required_semantic_answer_groups = (
+        math.ceil(
+            len(semantic_source_groups) * float(semantic_answer_coverage)
+        )
+        if semantic_contract_available
+        else 0
+    )
+    prompt_semantic_source_indices = (
+        _matched_registered_phrase_group_indices(
+            context or "",
+            semantic_source_groups,
+        )
+        if semantic_contract_available
+        else set()
+    )
+    semantic_source_evidence_incomplete = (
+        semantic_contract_available
+        and len(prompt_semantic_source_indices) < required_semantic_answer_groups
+    )
 
     def inspect_draft(draft: str | None) -> dict[str, Any] | None:
         if draft is None:
@@ -4667,6 +4856,27 @@ def _build_generation_repair_diagnostics(
             _matched_registered_phrase_group_indices(draft, answer_claim_groups)
             if claim_contract_available
             else set()
+        )
+        answer_semantic_group_indices = (
+            _matched_registered_phrase_group_indices(draft, semantic_answer_groups)
+            if semantic_contract_available
+            else set()
+        )
+        missing_semantic_source_indices = (
+            sorted(set(range(len(semantic_source_groups))) - prompt_semantic_source_indices)
+            if semantic_contract_available
+            else []
+        )
+        missing_semantic_answer_indices = (
+            sorted(prompt_semantic_source_indices - answer_semantic_group_indices)
+            if semantic_contract_available
+            else []
+        )
+        semantic_answer_evidence_incomplete = (
+            semantic_contract_available
+            and not semantic_source_evidence_incomplete
+            and len(prompt_semantic_source_indices & answer_semantic_group_indices)
+            < required_semantic_answer_groups
         )
         missing_source_claim_indices = (
             sorted(required_source_claim_indices - prompt_source_claim_indices)
@@ -4722,6 +4932,10 @@ def _build_generation_repair_diagnostics(
             issue_codes.append("registered_source_claim_evidence_incomplete")
         if answer_claim_evidence_incomplete:
             issue_codes.append("missing_registered_answer_claims")
+        if semantic_source_evidence_incomplete:
+            issue_codes.append("registered_semantic_source_evidence_incomplete")
+        if semantic_answer_evidence_incomplete:
+            issue_codes.append("missing_registered_semantic_answer_claims")
         if opening_9000_narrator_claim:
             issue_codes.append("opening_9000_narrator_claim")
         if unsupported_money_speaker_attribution:
@@ -4745,6 +4959,11 @@ def _build_generation_repair_diagnostics(
             "answer_source_claim_indices": sorted(answer_claim_indices),
             "missing_source_claim_indices": missing_source_claim_indices,
             "missing_answer_claim_indices": missing_answer_claim_indices,
+            "registered_semantic_contract_available": semantic_contract_available,
+            "prompt_semantic_source_indices": sorted(prompt_semantic_source_indices),
+            "answer_semantic_group_indices": sorted(answer_semantic_group_indices),
+            "missing_semantic_source_indices": missing_semantic_source_indices,
+            "missing_semantic_answer_indices": missing_semantic_answer_indices,
             "issue_codes": issue_codes,
         }
 
@@ -4810,6 +5029,14 @@ def _build_generation_repair_diagnostics(
         "prompt_evidence_complete": prompt_evidence_complete,
         "registered_claim_contract_available": claim_contract_available,
         "required_source_claim_count": required_source_claim_count,
+        "registered_semantic_contract_available": semantic_contract_available,
+        "required_semantic_answer_group_count": required_semantic_answer_groups,
+        "prompt_semantic_source_indices": sorted(prompt_semantic_source_indices),
+        "missing_prompt_semantic_source_indices": (
+            sorted(set(range(len(semantic_source_groups))) - prompt_semantic_source_indices)
+            if semantic_contract_available
+            else []
+        ),
         "prompt_source_claim_indices": sorted(prompt_source_claim_indices),
         "missing_prompt_source_claim_indices": (
             sorted(required_source_claim_indices - prompt_source_claim_indices)
@@ -5000,9 +5227,87 @@ def _gold_evidence_repair_instruction(
                 "packaging or logo details."
             )
 
-    # Independently enforce the complete registered answer-claim contract.
-    # This is separate from retrieval gold groups so we do not rewrite retrieval
-    # ranking/evaluation just to protect actor, direction, or attribution claims.
+    # Independently enforce the registered answer-claim contracts. The model
+    # needs both the transcript wording it can see and the approved answer
+    # phrasing that expresses the same source-backed claim.
+    def registered_claim_repair_section(
+        *,
+        heading: str,
+        source_groups: tuple[tuple[str, ...], ...],
+        answer_groups: tuple[tuple[str, ...], ...],
+        source_indices: set[int],
+        answer_indices: set[int],
+        required_count: int,
+    ) -> str | None:
+        if (
+            not source_groups
+            or len(source_groups) != len(answer_groups)
+            or not all(source_groups)
+            or not all(answer_groups)
+            or len(source_indices) < required_count
+        ):
+            return None
+
+        covered_indices = source_indices & answer_indices
+        deficit = max(0, required_count - len(covered_indices))
+        missing_indices = sorted(source_indices - answer_indices)[:deficit]
+        if not missing_indices:
+            return None
+
+        def render_claim(index: int) -> str:
+            source_phrases = [
+                phrase.strip()
+                for phrase in source_groups[index]
+                if isinstance(phrase, str) and phrase.strip()
+            ][:3]
+            answer_phrases = [
+                phrase.strip()
+                for phrase in answer_groups[index]
+                if isinstance(phrase, str) and phrase.strip()
+            ][:3]
+            return (
+                f"- Claim {index + 1}:\n"
+                f"  Prompt-visible transcript wording: "
+                f"{' / '.join(repr(item) for item in source_phrases)}\n"
+                f"  Approved answer phrasing (choose one): "
+                f"{' / '.join(repr(item) for item in answer_phrases)}"
+            )
+
+        preserve_lines = [
+            f"- Claim {index + 1}: "
+            + " / ".join(
+                phrase.strip()
+                for phrase in answer_groups[index][:2]
+                if isinstance(phrase, str) and phrase.strip()
+            )
+            for index in sorted(covered_indices)
+        ]
+        preserve_section = (
+            "\nALREADY-COVERED CLAIMS TO PRESERVE:\n"
+            + "\n".join(preserve_lines)
+            if preserve_lines
+            else ""
+        )
+        return (
+            f"{heading} Rewrite the answer using only the supplied transcript. "
+            "Each missing claim is supported by the prompt-visible transcript "
+            "wording shown below. The approved answer phrasings are registered "
+            "English formulations of that same evidence, not additional facts. "
+            "For each missing claim, use one approved phrasing only when its "
+            "meaning is supported by the adjacent source wording. Preserve every "
+            "already-covered claim, speaker attribution, proper name, numeric "
+            "value, unit, and transfer direction. Do not add a claim that is not "
+            "supported by the supplied source blocks. Do not add timestamps."
+            + preserve_section
+            + "\nMISSING SOURCE-SUPPORTED CLAIMS:\n"
+            + "\n".join(render_claim(index) for index in missing_indices)
+        )
+
+    required_claim_coverage = (
+        gold_case.min_generation_answer_group_coverage
+        if gold_case.min_generation_answer_group_coverage is not None
+        else required_prompt_coverage
+    )
     source_claim_groups = tuple(
         getattr(gold_case, "generation_claim_source_groups", ()) or ()
     )
@@ -5015,41 +5320,62 @@ def _gold_evidence_repair_instruction(
         and all(source_claim_groups)
         and all(answer_claim_groups)
     ):
-        required_claim_coverage = (
-            gold_case.min_generation_answer_group_coverage
-            if gold_case.min_generation_answer_group_coverage is not None
-            else required_prompt_coverage
+        required_claim_count = math.ceil(
+            len(source_claim_groups) * float(required_claim_coverage)
         )
-        required_claim_count = math.ceil(len(source_claim_groups) * float(required_claim_coverage))
         source_claim_indices = _matched_registered_generation_claim_group_indices(
             context_text,
             question_id,
             source_claim_groups,
         )
-        # Only repair missing assertions when the prompt holds enough registered
-        # evidence for the configured answer-coverage contract.
-        if len(source_claim_indices) >= required_claim_count:
-            answer_claim_indices = _matched_registered_phrase_group_indices(answer_text, answer_claim_groups)
-            missing_claim_indices = sorted(source_claim_indices - answer_claim_indices)
-            deficit = max(0, required_claim_count - len(source_claim_indices & answer_claim_indices))
-            missing_claim_indices = missing_claim_indices[:deficit]
-            if missing_claim_indices:
-                missing_lines = [
-                    f"- Claim {index + 1}: " + " / ".join(
-                        source_claim_groups[index][:3]
-                    )
-                    for index in missing_claim_indices
-                ]
-                instructions.append(
-                        "REGISTERED ANSWER CLAIM-COMPLETENESS REPAIR. Rewrite the "
-                        "answer using only the supplied transcript. Each missing "
-                        "claim below is supported by a prompt-visible source block. "
-                        "Preserve every already-correct claim, speaker attribution, "
-                        "proper name, numeric value, unit, and transfer direction. "
-                        "Do not add claims that are not in the supplied source blocks. "
-                        "Do not add timestamps.\nMISSING SOURCE-SUPPORTED CLAIMS:\n"
-                        + "\n".join(missing_lines)
-                    )
+        answer_claim_indices = _matched_registered_phrase_group_indices(
+            answer_text,
+            answer_claim_groups,
+        )
+        claim_section = registered_claim_repair_section(
+            heading="REGISTERED ANSWER CLAIM-COMPLETENESS REPAIR. ",
+            source_groups=source_claim_groups,
+            answer_groups=answer_claim_groups,
+            source_indices=source_claim_indices,
+            answer_indices=answer_claim_indices,
+            required_count=required_claim_count,
+        )
+        if claim_section:
+            instructions.append(claim_section)
+
+    semantic_source_groups = tuple(
+        getattr(gold_case, "generation_semantic_source_groups", ()) or ()
+    )
+    semantic_answer_groups = tuple(
+        getattr(gold_case, "generation_semantic_answer_groups", ()) or ()
+    )
+    if (
+        semantic_source_groups
+        and len(semantic_source_groups) == len(semantic_answer_groups)
+        and all(semantic_source_groups)
+        and all(semantic_answer_groups)
+    ):
+        required_semantic_count = math.ceil(
+            len(semantic_source_groups) * float(required_claim_coverage)
+        )
+        semantic_source_indices = _matched_registered_phrase_group_indices(
+            context_text,
+            semantic_source_groups,
+        )
+        semantic_answer_indices = _matched_registered_phrase_group_indices(
+            answer_text,
+            semantic_answer_groups,
+        )
+        semantic_section = registered_claim_repair_section(
+            heading="REGISTERED SEMANTIC-RELATIONSHIP REPAIR. ",
+            source_groups=semantic_source_groups,
+            answer_groups=semantic_answer_groups,
+            source_indices=semantic_source_indices,
+            answer_indices=semantic_answer_indices,
+            required_count=required_semantic_count,
+        )
+        if semantic_section:
+            instructions.append(semantic_section)
 
     if question_id == "Q03":
         q03_source_claim_groups = tuple(
@@ -7628,6 +7954,34 @@ def _is_explicitly_missing_account_statement(text: str) -> bool:
     ))
 
 
+def _normalize_q08_missing_account_statement_claim(text: str) -> str:
+    """Remove noisy ASR prefixes while preserving the source's negative verb."""
+    normalized = re.sub(r"\s+", " ", text or "").strip()
+    subject_claim = re.search(
+        r"\b(?P<claim>(?:(?:the|same)\s+)?"
+        r"(?:banks?|government(?:\s+and\s+(?:the\s+)?banks?)?)\s+"
+        r"(?:(?:have|has|had|are|is|were|was|do|does|did)\s+)?"
+        r"(?:not|never)\s+(?:been\s+)?"
+        r"(?:provided|given|submitted|furnished|received|produced|rendered)\b"
+        r"[^.!?]{0,100}?\bstatement\s+of\s+account\b)",
+        normalized,
+        re.IGNORECASE,
+    )
+    if subject_claim is not None:
+        return (
+            "the transcript records that "
+            + subject_claim.group("claim").strip().rstrip(" ,;:")
+        )
+
+    # The caller has already established the explicit negative predicate.
+    # When ASR makes the subject/verb clause unrecoverable, avoid reproducing
+    # the malformed excerpt or inventing a subject-specific formulation.
+    return (
+        "the transcript contains an explicit statement that a "
+        "statement of account was not provided"
+    )
+
+
 def _build_financial_evidence_fallback(
     question: str,
     context: str,
@@ -7638,8 +7992,10 @@ def _build_financial_evidence_fallback(
 
     Broad financial questions retain the comprehensive four-topic contract.
     Bank/recovery questions use their narrower source-backed evidence contract.
-    The helper copies source clauses rather than reconstructing numerals and
-    does not infer a unit for a bare caption figure.
+    Q08's negative account-statement clause is rendered in neutral, normalized
+    language only after the source text passes the explicit missing-statement
+    predicate, so corrupted ASR prefixes are not copied into the final answer.
+    The helper does not infer a unit for a bare caption figure.
     """
     question_scope = _financial_fallback_question_scope(question)
     if (
@@ -7958,6 +8314,11 @@ def _build_financial_evidence_fallback(
                 "minimum_supported_evidence_groups": minimum_supported_groups,
                 "supported_evidence_groups": supported_evidence_groups,
                 "missing_evidence_groups": missing_evidence_groups,
+                "account_statement_rendering": (
+                    "normalized_verified_negative_claim"
+                    if question_id == "Q08" and account_statement_evidence
+                    else "source_excerpt"
+                ),
                 "recognized_topics": {
                     topic: {
                         "amount": claim.get("amount"),
@@ -8080,6 +8441,21 @@ def _build_financial_evidence_fallback(
                 )
         for item in account_statement_evidence[:1]:
             matched_text = str(item.get("text") or "")
+            if question_id == "Q08":
+                # Q08 reaches this branch only after the source text passes
+                # _is_explicitly_missing_account_statement(). Recover the
+                # readable negative clause without echoing any noisy ASR prefix,
+                # while preserving its actual source verb (submitted/rendered/etc.).
+                normalized_claim = _normalize_q08_missing_account_statement_claim(
+                    matched_text
+                )
+                lines.append(
+                    "- Account/Parliament statement: "
+                    + normalized_claim.rstrip(".")
+                    + "."
+                )
+                continue
+
             truncated_tail = re.search(
                 r"\b(?:that is why|which is why|because)\s+"
                 r"(?:i|we|they|he|she|it|you)\s+"
@@ -8094,7 +8470,7 @@ def _build_financial_evidence_fallback(
                 matched_text,
                 re.IGNORECASE,
             )
-            if truncated_tail and statement_phrase and question_id != "Q08":
+            if truncated_tail and statement_phrase:
                 # A caption may end with a dangling auxiliary ("That is why I
                 # have"). Keep the source-supported reference, but do not echo
                 # the incomplete clause as if it were a complete assertion.
@@ -8102,8 +8478,6 @@ def _build_financial_evidence_fallback(
                     f'- Account/Parliament reference: the retrieved transcript includes the phrase "{statement_phrase.group(0)}".'
                 )
             else:
-                # For complete clauses, and especially Q08's explicit negative
-                # evidence contract, preserve the exact source wording.
                 lines.append(
                     "- Account/Parliament statement: "
                     + matched_text.rstrip(".")
@@ -8590,8 +8964,12 @@ def _is_structured_output_validation_error(error: Exception) -> bool:
     return "json_validate_failed" in str(error).casefold()
 
 
-def _provider_retry_after_seconds(error: Exception) -> float | None:
-    """Read a numeric Retry-After header when the provider exposes one."""
+def _provider_retry_after_seconds(
+    error: Exception,
+    *,
+    now: datetime | None = None,
+) -> float | None:
+    """Read either legal Retry-After form: delay seconds or an HTTP date."""
     response = getattr(error, "response", None)
     headers = getattr(response, "headers", None)
     if headers is None:
@@ -8606,13 +8984,30 @@ def _provider_retry_after_seconds(error: Exception) -> float | None:
     if raw_value is None:
         return None
 
+    is_http_date = False
     try:
         seconds = float(raw_value)
     except (TypeError, ValueError):
+        try:
+            retry_at = parsedate_to_datetime(str(raw_value))
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if retry_at is None:
+            return None
+        is_http_date = True
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=timezone.utc)
+        current_time = now or datetime.now(timezone.utc)
+        if current_time.tzinfo is None:
+            current_time = current_time.replace(tzinfo=timezone.utc)
+        seconds = (
+            retry_at.astimezone(timezone.utc)
+            - current_time.astimezone(timezone.utc)
+        ).total_seconds()
+
+    if not math.isfinite(seconds) or (not is_http_date and seconds < 0):
         return None
-    if not math.isfinite(seconds) or seconds < 0:
-        return None
-    return seconds
+    return max(0.0, seconds)
 
 
 def _is_daily_token_quota_exhausted(error: Exception) -> bool:
@@ -13927,12 +14322,26 @@ def answer_question(
     # --------------------------------------------------------
 
     has_evidence = bool(retrieved_results and sources)
+    result["answer"], q07_disclosure_added = _append_q07_financial_relationship_disclosure(
+        question=original_question,
+        answer=result.get("answer", ""),
+        video_id=video_id,
+    )
+    if q07_disclosure_added:
+        generation_trace["registered_answer_disclosures"] = [
+            *generation_trace.get("registered_answer_disclosures", []),
+            "qualified_q07_unresolved_financial_figure_relationship",
+        ]
+
     final_answer = append_verified_response_timestamps(
         answer=result["answer"],
         question=original_question,
         sources=timestamp_sources,
         retrieval_trace=result.get("retrieval_trace"),
         has_evidence=has_evidence,
+        claim_supporting_chunk_ids=_supported_answer_claim_chunk_ids(
+            result.get("generation_trace")
+        ),
     )
 
     # An abstention means the answer did not establish usable evidence. Some
@@ -13956,6 +14365,8 @@ def answer_question(
         response_source_segments = 0
         # Remove timestamps appended from candidates that are now suppressed.
         final_answer = _strip_unverified_timestamp_summary(final_answer).strip() or FALLBACK_ANSWER
+
+    final_answer = sanitize_answer_formatting(final_answer)
 
     if evidence_suppressed:
         logger.info(

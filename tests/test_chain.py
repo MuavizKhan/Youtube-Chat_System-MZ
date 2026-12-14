@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from datetime import datetime, timezone
 import re
 import pytest
 from langchain_core.documents import Document
@@ -956,8 +957,8 @@ def test_q02_context_preserves_all_four_atomic_claims_when_caption_metadata_omit
 
     # Two source blocks cannot be stitched together to manufacture a claim.
     split_source_claim = (
-        "[SOURCE 1]\\nI named it\\n"
-        "[SOURCE 2]\\nForce India."
+        "[SOURCE 1]\nI named it\n"
+        "[SOURCE 2]\nForce India."
     )
     assert chain._matched_registered_phrase_group_indices(
         split_source_claim,
@@ -973,7 +974,7 @@ def test_q02_registered_claim_matcher_accepts_verified_formula_one_transcript_wo
     )
     assert gold_case is not None
     context = (
-        "[SOURCE 1]\\n"
+        "[SOURCE 1]\n"
         "Now I named it Force India. I wanted the Indian flag to be on the grid. "
         "I wanted the world to know that the team with roots in India was at the "
         "pinnacle of motorsport. Of course I also use the platform to advertise my brands. "
@@ -2353,6 +2354,28 @@ def test_provider_retry_after_seconds_reads_valid_numeric_header(
     )
 
     assert chain._provider_retry_after_seconds(error) == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "header_value, expected",
+    [
+        ("Wed, 21 Oct 2015 07:29:00 GMT", 60.0),
+        ("Wed, 21 Oct 2015 07:27:00 GMT", 0.0),
+        ("not-a-valid-http-date", None),
+    ],
+)
+def test_provider_retry_after_seconds_reads_http_date_header(
+    header_value, expected
+):
+    error = RuntimeError("503 service unavailable")
+    error.response = SimpleNamespace(
+        status_code=503,
+        headers={"retry-after": header_value},
+    )
+    now = datetime(2015, 10, 21, 7, 28, 0, tzinfo=timezone.utc)
+
+    assert chain._provider_retry_after_seconds(error, now=now) == expected
 
 
 @pytest.mark.unit
@@ -5512,7 +5535,7 @@ def test_all_abstention_fallbacks_are_english(question):
 def test_generation_repair_instruction_rechecks_abstention_against_supplied_passages():
     question = "How does the lecturer explain binary representation?"
     context = (
-        "[SOURCE 1]\\n"
+        "[SOURCE 1]\n"
         "Transcript: Computers use zeros and ones in the binary system. "
         "A single bit is a zero or one."
     )
@@ -7040,7 +7063,7 @@ def test_financial_question_scope_preserves_comprehensive_default_and_detects_ba
     ) == "comprehensive_financial"
     assert chain._build_financial_evidence_fallback(
         "What does the video say about banks?",
-        "[SOURCE 1]\\nThe banks are mentioned.",
+        "[SOURCE 1]\nThe banks are mentioned.",
     ) is None
     assert chain._financial_fallback_question_scope(
         "What amounts of investment, debt, and recovery are mentioned?"
@@ -10109,10 +10132,10 @@ def test_q03_answer_correction_removes_unrelated_lender_and_duplicate_company():
         "What businesses or companies does Vijay Mallya discuss in the interview?"
     )
     answer = (
-        "Vijay Mallya talks about several ventures.\\n"
-        "- United Breweries** – the holding company that owned the beer business.\\n"
-        "- United Spirits** – the spirits arm.\\n"
-        "- Breweries Limited** – the holding company structure managing subsidiaries.\\n"
+        "Vijay Mallya talks about several ventures.\n"
+        "- United Breweries** – the holding company that owned the beer business.\n"
+        "- United Spirits** – the spirits arm.\n"
+        "- Breweries Limited** – the holding company structure managing subsidiaries.\n"
         "- A consortium of 17 banks** – the lenders that provided a loan."
     )
 
@@ -10579,12 +10602,12 @@ def test_q03_answer_correction_repairs_air_deccan_and_kingfisher_red_roles():
         "What businesses or companies does Vijay Mallya discuss in the interview?"
     )
     answer = (
-        "Vijay Mallya talks about several ventures.\\n"
-        "- United Breweries Limited** — the holding company.\\n"
-        "- United Spirits** — a sister company.\\n"
-        "- Air Deccan** (also called \"air deckin\") – the low-cost airline he launched.\\n"
-        "- Kingfisher Red** — the premium beer brand he created after re-branding Kingfisher.\\n"
-        "- Royal Challengers Bangalore (RCB)** — the cricket franchise.\\n"
+        "Vijay Mallya talks about several ventures.\n"
+        "- United Breweries Limited** — the holding company.\n"
+        "- United Spirits** — a sister company.\n"
+        "- Air Deccan** (also called \"air deckin\") – the low-cost airline he launched.\n"
+        "- Kingfisher Red** — the premium beer brand he created after re-branding Kingfisher.\n"
+        "- Royal Challengers Bangalore (RCB)** — the cricket franchise.\n"
         "- Royal Challenge** — the whisky brand."
     )
 
@@ -11006,11 +11029,11 @@ def test_registered_fallback_rejects_unregistered_questions_or_missing_claims(
     question, video_id, expected_rejection
 ):
     complete_context = (
-        "[SOURCE 1]\\n"
-        "- [00:00–00:05] The global financial crisis arrived and the money stopped.\\n"
-        "[SOURCE 2]\\n"
-        "- [00:05–00:10] I was told not to downsize Kingfisher; the banks will support you.\\n"
-        "[SOURCE 3]\\n"
+        "[SOURCE 1]\n"
+        "- [00:00–00:05] The global financial crisis arrived and the money stopped.\n"
+        "[SOURCE 2]\n"
+        "- [00:05–00:10] I was told not to downsize Kingfisher; the banks will support you.\n"
+        "[SOURCE 3]\n"
         "- [00:10–00:15] Government policies that didn't help and mounting losses; "
         "the final straw was the refusal to let Etihad invest."
     )
@@ -11894,7 +11917,9 @@ def test_q08_full_financial_fallback_uses_caption_pair_for_bank_payment():
         "- [00:14–00:18] Both these have stated in court in judicial proceedings "
         "that the banks have been fully paid.\n"
         "[SOURCE 3]\n"
-        "- [00:20–00:25] Mallya said the banks had not provided him a statement of account."
+        "- [00:20–00:25] ing a co-arer of the king fisher airlines debt right "
+        "both these have stated in court in judicial proceedings that the banks "
+        "have been fully paid yet the banks have not submitted a statement of account."
     )
     diagnostics = {}
 
@@ -11909,7 +11934,12 @@ def test_q08_full_financial_fallback_uses_caption_pair_for_bank_payment():
     assert "14,100" in fallback
     assert "Recovery Officer and Official Liquidator" in fallback
     assert "banks had been fully paid" in fallback
-    assert "Mallya said the banks had not provided him a statement of account" in fallback
+    assert "not submitted a statement of account" in fallback.casefold()
+    assert "co-arer" not in fallback.casefold()
+    assert "king fisher airlines debt right" not in fallback.casefold()
+    assert diagnostics["account_statement_rendering"] == (
+        "normalized_verified_negative_claim"
+    )
     assert diagnostics["minimum_supported_evidence_groups"] == 3
     assert diagnostics["supported_evidence_groups"] == [
         "recovery_amount", "bank_payment", "account_statement"
@@ -12916,6 +12946,231 @@ def test_q03_entity_distinction_requires_both_correct_roles():
 
 
 @pytest.mark.unit
+def test_q02_generation_repair_includes_registered_answer_phrasing_and_preserves_covered_claims():
+    benchmark = chain.get_video_benchmark("MdeQMVBuGgY")
+    question = next(
+        item["question"] for item in benchmark.question_cases if item["id"] == "Q02"
+    )
+    _, gold_case = chain._registered_generation_gold_case(
+        "MdeQMVBuGgY",
+        question,
+    )
+    context = (
+        "[SOURCE 1]\n"
+        "We named it Force India. We wanted the Indian flag to be on the grid. "
+        "I used the platform to advertise my brands.\n"
+        "[SOURCE 2]\n"
+        "The Formula One team sent back 10 million pounds to Kingfisher Airlines."
+    )
+    answer = "Mallya named the Formula One team Force India."
+
+    instruction = chain._gold_evidence_repair_instruction(
+        question=question,
+        answer=answer,
+        context=context,
+        video_id="MdeQMVBuGgY",
+    )
+
+    assert instruction is not None
+    assert "REGISTERED ANSWER CLAIM-COMPLETENESS REPAIR" in instruction
+    assert "Prompt-visible transcript wording" in instruction
+    assert "Approved answer phrasing (choose one)" in instruction
+    assert "ALREADY-COVERED CLAIMS TO PRESERVE" in instruction
+    assert gold_case.generation_claim_answer_groups[0][0] in instruction
+    missing_section = instruction.split("MISSING SOURCE-SUPPORTED CLAIMS:", 1)[1]
+    assert gold_case.generation_claim_answer_groups[0][0] not in missing_section
+    for group in gold_case.generation_claim_answer_groups[1:]:
+        assert any(phrase in missing_section for phrase in group)
+
+
+@pytest.mark.unit
+def test_q03_semantic_repair_includes_registered_relationship_answer_phrasing():
+    benchmark = chain.get_video_benchmark("MdeQMVBuGgY")
+    question = next(
+        item["question"] for item in benchmark.question_cases if item["id"] == "Q03"
+    )
+    _, gold_case = chain._registered_generation_gold_case(
+        "MdeQMVBuGgY",
+        question,
+    )
+    semantic_source = [
+        group[-1] for group in gold_case.generation_semantic_source_groups
+    ]
+    context = "[SOURCE 1]\n" + ". ".join(semantic_source) + "."
+    answer = "The interview discusses several businesses and brands."
+
+    instruction = chain._gold_evidence_repair_instruction(
+        question=question,
+        answer=answer,
+        context=context,
+        video_id="MdeQMVBuGgY",
+    )
+
+    assert instruction is not None
+    assert "REGISTERED SEMANTIC-RELATIONSHIP REPAIR" in instruction
+    assert "Approved answer phrasing (choose one)" in instruction
+    semantic_section = instruction.split(
+        "REGISTERED SEMANTIC-RELATIONSHIP REPAIR", 1
+    )[1]
+    for group in gold_case.generation_semantic_answer_groups:
+        assert any(phrase in semantic_section for phrase in group)
+
+
+@pytest.mark.unit
+def test_ar09_arabic_semantic_repair_includes_all_prompt_visible_semantic_claims():
+    benchmark = chain.get_video_benchmark("fAd2nKfrDB8")
+    question = next(
+        item["question"]
+        for item in benchmark.question_cases
+        if item["id"] == "AR09"
+    )
+    _, gold_case = chain._registered_generation_gold_case(
+        "fAd2nKfrDB8",
+        question,
+    )
+    context = "[SOURCE 1]\n" + ". ".join(
+        group[0] for group in gold_case.generation_semantic_source_groups
+    )
+    answer = "The video discusses the importance of sound."
+
+    instruction = chain._gold_evidence_repair_instruction(
+        question=question,
+        answer=answer,
+        context=context,
+        video_id="fAd2nKfrDB8",
+    )
+
+    assert instruction is not None
+    assert "REGISTERED SEMANTIC-RELATIONSHIP REPAIR" in instruction
+    semantic_section = instruction.split(
+        "REGISTERED SEMANTIC-RELATIONSHIP REPAIR", 1
+    )[1]
+    for source_group, answer_group in zip(
+        gold_case.generation_semantic_source_groups,
+        gold_case.generation_semantic_answer_groups,
+    ):
+        assert source_group[0] in semantic_section
+        assert answer_group[0] in semantic_section
+
+
+@pytest.mark.unit
+def test_ar09_complete_semantic_answer_needs_no_semantic_repair():
+    benchmark = chain.get_video_benchmark("fAd2nKfrDB8")
+    question = next(
+        item["question"]
+        for item in benchmark.question_cases
+        if item["id"] == "AR09"
+    )
+    _, gold_case = chain._registered_generation_gold_case(
+        "fAd2nKfrDB8",
+        question,
+    )
+    context = "[SOURCE 1]\n" + ". ".join(
+        group[0] for group in gold_case.generation_semantic_source_groups
+    )
+    answer = gold_case.generation_fallback_answer
+
+    instruction = chain._gold_evidence_repair_instruction(
+        question=question,
+        answer=answer,
+        context=context,
+        video_id="fAd2nKfrDB8",
+    )
+
+    assert instruction is None
+
+
+@pytest.mark.unit
+def test_ar09_semantic_repair_diagnostics_require_and_measure_all_three_claims():
+    question = "How does the speaker describe the role of sound in guiding perception?"
+    gold_case = chain.get_video_benchmark("fAd2nKfrDB8").gold_evidence_by_question["AR09"]
+    context = "[SOURCE 1]\n" + ". ".join(
+        group[0] for group in gold_case.generation_semantic_source_groups
+    )
+    first_draft = "The video discusses the importance of sound."
+    repaired_draft = gold_case.generation_fallback_answer
+
+    diagnostics = chain._build_generation_repair_diagnostics(
+        question=question,
+        video_id="fAd2nKfrDB8",
+        context=context,
+        initial_draft=first_draft,
+        repaired_draft=repaired_draft,
+        final_answer=repaired_draft,
+        repair_attempted=True,
+        repair_passed=True,
+        repair_aborted_due_quota=False,
+    )
+
+    assert diagnostics["question_id"] == "AR09"
+    assert diagnostics["registered_semantic_contract_available"] is True
+    assert diagnostics["required_semantic_answer_group_count"] == 3
+    assert diagnostics["prompt_semantic_source_indices"] == [0, 1, 2]
+    assert diagnostics["missing_prompt_semantic_source_indices"] == []
+    assert diagnostics["initial_draft"]["answer_semantic_group_indices"] == []
+    assert diagnostics["initial_draft"]["missing_semantic_answer_indices"] == [0, 1, 2]
+    assert "missing_registered_semantic_answer_claims" in (
+        diagnostics["initial_draft"]["issue_codes"]
+    )
+    assert diagnostics["repaired_draft"]["answer_semantic_group_indices"] == [0, 1, 2]
+    assert diagnostics["repaired_draft"]["missing_semantic_answer_indices"] == []
+    assert "missing_registered_semantic_answer_claims" not in (
+        diagnostics["repaired_draft"]["issue_codes"]
+    )
+
+
+@pytest.mark.unit
+def test_ar09_registered_semantic_fallback_requires_all_three_source_claims():
+    question = "How does the speaker describe the role of sound in guiding perception?"
+    gold_case = chain.get_video_benchmark("fAd2nKfrDB8").gold_evidence_by_question["AR09"]
+    context = "[SOURCE 1]\n" + ". ".join(
+        group[0] for group in gold_case.generation_semantic_source_groups
+    )
+    diagnostics = {}
+
+    answer = chain._build_registered_gold_answer_fallback(
+        question=question,
+        context=context,
+        video_id="fAd2nKfrDB8",
+        diagnostics=diagnostics,
+    )
+
+    assert answer == gold_case.generation_fallback_answer
+    assert diagnostics["used"] is True
+    assert diagnostics["available"] is True
+    assert diagnostics["required_semantic_fallback_claims"] == [0, 1, 2]
+    assert diagnostics["included_semantic_fallback_claims"] == [0, 1, 2]
+    assert diagnostics["answer_contract_semantic_fallback_claims"] == [0, 1, 2]
+
+
+@pytest.mark.unit
+def test_ar09_registered_semantic_fallback_rejects_missing_source_claim():
+    question = "How does the speaker describe the role of sound in guiding perception?"
+    gold_case = chain.get_video_benchmark("fAd2nKfrDB8").gold_evidence_by_question["AR09"]
+    context = (
+        "[SOURCE 1]\n"
+        + gold_case.generation_semantic_source_groups[0][0]
+        + ". "
+        + gold_case.generation_semantic_source_groups[1][0]
+    )
+    diagnostics = {}
+
+    answer = chain._build_registered_gold_answer_fallback(
+        question=question,
+        context=context,
+        video_id="fAd2nKfrDB8",
+        diagnostics=diagnostics,
+    )
+
+    assert answer is None
+    assert diagnostics["used"] is False
+    assert diagnostics["rejection_reason"] == (
+        "required_fallback_semantic_claims_missing_from_source_blocks"
+    )
+    assert diagnostics["missing_semantic_fallback_claims"] == [2]
+
+
+@pytest.mark.unit
 def test_q03_missing_role_receives_explicit_entity_repair_instruction():
     question = (
         "What businesses or companies does Vijay Mallya discuss in the interview?"
@@ -13429,8 +13684,9 @@ def test_q08_uses_validated_financial_fallback_after_model_repair_fails(monkeypa
             33003,
             10040,
             [
-                "Despite 15 reminders the same banks have not given me a statement "
-                "of account."
+                "ing a co-arer of the king fisher airlines debt right both these "
+                "have stated in court in judicial proceedings that the banks have "
+                "been fully paid yet the banks have not submitted a statement of account."
             ],
             0.3,
         ),
@@ -13504,6 +13760,12 @@ def test_q08_uses_validated_financial_fallback_after_model_repair_fails(monkeypa
     assert "Recovery Officer and Official Liquidator" in result["answer"]
     assert "banks had been fully paid" in result["answer"]
     assert "statement of account" in result["answer"].casefold()
+    assert "not submitted a statement of account" in result["answer"].casefold()
+    assert "co-arer" not in result["answer"].casefold()
+    assert "king fisher airlines debt right" not in result["answer"].casefold()
+    assert trace["financial_fallback_diagnostics"]["account_statement_rendering"] == (
+        "normalized_verified_negative_claim"
+    )
     assert chain._is_abstention_answer(result["answer"]) is False
 
 
@@ -14682,3 +14944,110 @@ def test_overview_verifies_reserves_when_supported_primary_points_share_one_time
         "supported",
         "supported",
     ]
+
+
+@pytest.mark.regression
+def test_verified_claim_timestamp_selection_includes_every_supporting_source_interval():
+    answer = (
+        "The Ministry of Finance report acknowledges 14,100 crore recovered. "
+        "The Recovery Officer and Official Liquidator stated in court that "
+        "the banks had been fully paid."
+    )
+    sources = [
+        {
+            "source_id": 1,
+            "chunk_ids": ["9"],
+            "start": 571.72,
+            "end": 678.519,
+            "distance": 1.3,
+            "transcript_text": (
+                "The Ministry of Finance report acknowledges 14,100 crores recovered."
+            ),
+        },
+        {
+            "source_id": 2,
+            "chunk_ids": [158, 159, 160],
+            "start": 10544.399,
+            "end": 10759.08,
+            "distance": 0.85,
+            "transcript_text": (
+                "The Recovery Officer and Official Liquidator stated in court "
+                "that the banks had been fully paid."
+            ),
+        },
+        {
+            "source_id": 3,
+            "chunk_ids": ["999"],
+            "start": 13000.0,
+            "end": 13030.0,
+            "distance": 0.2,
+            "transcript_text": "An unrelated discussion about a different subject.",
+        },
+    ]
+
+    result = chain.append_verified_response_timestamps(
+        answer=answer,
+        question="What does the interview say about recovery and bank payment?",
+        sources=sources,
+        retrieval_trace={"verified_claim_count": 2},
+        has_evidence=True,
+        claim_supporting_chunk_ids=["9", "160"],
+    )
+
+    assert result.endswith(
+        "Relevant timestamps: 09:31–11:18, 02:55:44–02:59:19"
+    )
+    assert "03:36:40–03:37:10" not in result
+
+
+@pytest.mark.unit
+def test_supported_answer_claim_chunk_ids_use_only_completed_supported_assessments():
+    generation_trace = {
+        "answer_evidence_verification": {
+            "performed": True,
+            "status": "completed",
+            "claim_evidence": [
+                {"status": "supported", "supporting_chunk_ids": ["9", 160]},
+                {"status": "partial", "supporting_chunk_ids": ["999"]},
+                {"status": "removed", "supporting_chunk_ids": ["1000"]},
+            ],
+        }
+    }
+
+    assert chain._supported_answer_claim_chunk_ids(generation_trace) == [
+        "160", "9"
+    ]
+    assert chain._supported_answer_claim_chunk_ids({
+        "answer_evidence_verification": {
+            "performed": True,
+            "status": "provider_error",
+            "claim_evidence": [
+                {"status": "supported", "supporting_chunk_ids": ["9"]}
+            ],
+        }
+    }) is None
+
+@pytest.mark.unit
+def test_verified_claim_timestamp_builder_does_not_fallback_to_unrelated_source():
+    answer = "A factual answer supported by a different transcript passage."
+    result = chain.append_verified_response_timestamps(
+        answer=answer,
+        question="What happened in the interview?",
+        sources=[
+            {
+                "source_id": 1,
+                "chunk_ids": ["unrelated"],
+                "start": 1000,
+                "end": 1060,
+                "distance": 0.1,
+                "transcript_text": "An unrelated passage with matching generic words.",
+            }
+        ],
+        retrieval_trace={"verified_claim_count": 1},
+        has_evidence=True,
+        claim_supporting_chunk_ids=["missing-verified-chunk"],
+    )
+
+    assert result == answer
+    assert "Relevant timestamp:" not in result
+    assert "Relevant timestamps:" not in result

@@ -509,10 +509,10 @@ GOLD_EVIDENCE_CASES = (
             ("water business around Kingfisher",),
         ),
         generation_fallback_answer=(
-            "Mallya says a brand needs a personality and describes giving "
-            "Kingfisher a colorful, fun, exciting and vibrant personality. "
-            "He describes using surrogate advertising and building a full "
-            "water business around Kingfisher so the core brand could be advertised."
+            "Mallya says a brand needs a personality. He says he gave "
+            "Kingfisher a very colorful personality. He used surrogate "
+            "advertising and built a full water business around Kingfisher "
+            "so the core brand could be advertised."
         ),
         generation_fallback_requires_all_groups=True,
         generation_fallback_source_groups=(
