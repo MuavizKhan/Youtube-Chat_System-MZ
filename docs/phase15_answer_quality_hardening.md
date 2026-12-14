@@ -1,6 +1,6 @@
 # Phase 15 — answer-quality hardening
 
-**Status:** strict Phase 15 implementation staged in draft PR #189; Backend CI passed (1,557 passed, 79 warnings); AR09 strict fallback passed live quality acceptance on clean runner `b0eecb1eca78f35c1504d480a95c0b994e4d4924`; remaining focused live cases and owner review remain open
+**Status:** Phase 15 implementation and final validation complete; Backend CI passed on integrated head `88490bb4150daba325a0fecce71810144f3c2b36` (1,572 passed, 79 warnings); all 43 registered live cases passed through a documented two-run reconciliation; final answer/evidence review completed December 14, 2026. PR #189 is pending final merge.
 **Base:** `main` at `68fa9b845cde8060829d56cf4102235addfb40b0` (PR #188 merge commit)  
 **Scope:** P1 generation repair quality, P2 final-answer presentation integrity, P3 bounded provider retry interoperability  
 **Out of scope:** Urdu caption ingestion/blockage, retrieval/index/config changes, Chrome extension changes
@@ -133,9 +133,9 @@ Phase 15 must not change retrieval/index settings. Retain the accepted baseline:
 
 No vector index rebuild, namespace change, chunking change, embedding swap, reranker toggle, retrieval threshold change, or Urdu ingestion implementation is part of Phase 15.
 
-## 7. Validation gates before merge
+## 7. Validation gates — historical December 10 snapshot
 
-The Phase 15 PR must remain unmerged until every gate is reviewed.
+The unchecked items below describe the validation state as of this December 10 snapshot and are preserved for provenance. Their final disposition is recorded in the December 14 closeout below.
 
 1. [x] Focused Q02/Q03 generation repair, AR09 three-claim semantic repair and strict fallback, formatter, timestamp, retry, and evidence-contract regressions passed as part of the complete CI suite. The isolated local reproduction commands remain:
    - `pytest -q tests/test_chain.py -k "q02_generation_repair_includes_registered_answer_phrasing or q03_semantic_repair_includes_registered_relationship_answer_phrasing or ar09_arabic_semantic_repair_includes_all_prompt_visible_semantic_claims or ar09_complete_semantic_answer_needs_no_semantic_repair or ar09_semantic_repair_diagnostics_require_and_measure_all_three_claims or ar09_registered_semantic_fallback_requires_all_three_source_claims or ar09_registered_semantic_fallback_rejects_missing_source_claim or provider_retry_after_seconds_reads_http_date_header"`
@@ -220,3 +220,97 @@ After the new code passes CI, rerun Q04 and Q08 on the same clean runner commit 
 - The retrieval configuration remains identical to the frozen Phase 10.10/10.11 baseline.
 
 The broader Phase 15 live list remains open until the same-runner audit of Q02, Q03, Q04, Q07, Q08, Q11, EW04, AR07, and HI08 is complete. Q02/Q03's December 9 retry-window validation and AR09's December 8 strict fallback validation are retained as separate dated results, not represented as one combined run.
+
+
+## Final Phase 15 closeout — December 14, 2026
+
+### Final disposition
+
+Phase 15 implementation, automated CI validation, live case-level acceptance, evidence/timestamp review, and owner review are complete. This section supersedes the pending-validation status recorded in the earlier dated snapshots above.
+
+Integrated Phase 15 head: `88490bb4150daba325a0fecce71810144f3c2b36`  
+Parent PR: [#189](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/pull/189)  
+Base: `main` at `68fa9b845cde8060829d56cf4102235addfb40b0`
+
+### Integrated GitHub Actions validation
+
+Both workflows completed successfully on the integrated Phase 15 head:
+
+- Pull-request Backend CI run [#3321](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/49212298787): **1,572 passed, 79 warnings in 16.43s**.
+- Push Backend CI run [#3320](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/49212294105): **1,572 passed, 79 warnings in 15.24s**.
+
+For both runs, dependency consistency, Python compilation, Chrome extension JavaScript syntax validation, and automated tests completed successfully. The warnings include existing deprecation/resource warnings; neither workflow failed.
+
+### Final 43-case live acceptance — documented split-run reconciliation
+
+The provider's daily-token quota stopped the first full-registry execution after 32 successful responses. The 11 affected requests returned the explicit `ai_provider_daily_quota_exhausted` error (HTTP 503); these were transport/provider failures, not semantic quality failures.
+
+The remaining cases were then run on the same clean integrated commit and frozen retrieval configuration. All 11 retry cases passed.
+
+Source and derived report artifacts:
+
+1. Initial registry execution: `evaluation_reports/phase15_integrated_full43_20261214-100808.json` — 43 attempted, 32 succeeded, 11 quota errors.
+2. Focused quota retry: `evaluation_reports/phase15_remaining11_retry_20261214-105846.json` — 11 attempted, 11 succeeded, 0 failed.
+3. Derived reconciliation: `evaluation_reports/phase15_split_reconciled_43_20261214-112422.json`.
+
+The reconciler retained the original 32 successful, quality-passing case records and replaced only the 11 quota-error records with the corresponding successful retry records. It preserved each source report and the per-case result/evidence metadata.
+
+Reconciled acceptance:
+
+| Measure | Result |
+|---|---:|
+| Registered cases expected | 43 |
+| Unique cases reconciled | 43 |
+| Successful responses | 43 |
+| Failed responses | 0 |
+| Case-level quality passes | 43 |
+| Quality failures | 0 |
+| Execution failures | 0 |
+| Full registry coverage | true |
+| Expected retrieval configuration matched | true |
+| Retrieval configuration consistent | true |
+| Provider/model consistent | true |
+| Global failed checks | 0 |
+
+Both source reports record runner commit `88490bb4150daba325a0fecce71810144f3c2b36` and a clean working tree. All 43 cases used `openai/gpt-oss-20b`. The effective retrieval configuration matches the frozen configuration in this document: embedding model `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`, namespace `phase10-10-acceptance-minilm-20261023`, `prompt_included_chunks`, and the unchanged retrieval/reranking parameters listed above.
+
+**Audit provenance:** this is a two-run case-level reconciliation, not a native single-execution 43-case audit. The original and retry reports remain the immutable execution records. The derived report does not claim that all 43 requests ran in one process or one audit invocation.
+
+The registry manifest accounts for all 43 questions across five videos: 35 answerable cases and 8 unanswerable controls, in English, Hindi, and Arabic. Urdu remains blocked and out of scope until a verified publisher-uploaded Urdu-script caption track is available; no unverified translation is substituted.
+
+### Final answer, evidence, and timestamp review
+
+The complete reconciled JSON was reviewed at the per-case level. Key final checks included:
+
+- Q03: all four final answer claims independently supported; source intervals for the acquisition/rebranding and the RCB/Royal Challenge distinction are represented in the timestamp footer.
+- Q04: all three independently assessed claims supported; the previously omitted 03:27:07–03:28:23 bank-support source interval is now included.
+- Q07: all five financial claims supported; the answer keeps the investment, DRT debt, certificate amount, and recovery-report amount distinct and explicitly avoids combining figures whose relationship is not established by the transcript.
+- Q08: all three claims supported; both the 09:31–11:18 Ministry of Finance interval and the 02:55:44–02:59:19 bank-payment/account interval are included.
+- Q11: all six claims supported; the answer contains no empty Markdown timestamp placeholder.
+- EW04: all six claims supported; the final numbered email structure is properly introduced and formatted.
+- AR07: the $600 cost claim is supported by the returned Arabic source interval.
+- AR09: all three semantic claims are supported by the Arabic source chunk, with the timestamp interval 03:18–04:21.
+
+Independent answer-evidence assessment completed for 18 results. All 18 had zero partial claims that remained in the final answer, zero unmapped supported-claim chunks, and passed claim-source timestamp coverage. The remaining cases passed their applicable registered quality checks; independent claim assessment/timestamp-coverage applicability is not asserted where the audit did not mark it applicable.
+
+Non-blocking transparency notes:
+
+- Q01 passed its registered quality checks, but independent assessment marked two of three claims as partial. The returned answer explicitly labels those details as only partially supported; this limitation is not hidden by the aggregate 43/43 result.
+- Q06 and Q10 each had one unsupported claim removed by evidence verification. The final answers state that unsupported details were left out.
+- Urdu caption sourcing remains an explicit follow-on dependency, not a Phase 15 failure.
+
+### Closeout checklist
+
+- [x] P1 generation repair quality and registered semantic-answer contracts.
+- [x] P2 final-answer formatting integrity for Q11/EW04.
+- [x] P3 numeric and HTTP-date `Retry-After` handling with bounded retry/quota safeguards.
+- [x] Stacked Q08 readability and verified-claim timestamp-completeness changes integrated.
+- [x] Bounded recovery for omitted evidence-assessment aspects, retaining fail-closed behavior on invalid/failed recovery.
+- [x] Full GitHub Actions Backend CI on integrated head: 1,572 passed, 79 warnings.
+- [x] All 43 registered live cases passed through the documented split-run reconciliation.
+- [x] Full registry accounting and frozen retrieval/provider configuration verified.
+- [x] Final answers, evidence claims, and applicable source timestamp mappings reviewed.
+- [x] Original execution reports and derived reconciliation retained with explicit provenance.
+- [x] Owner requested and completed Phase 15 closeout review on December 14, 2026.
+
+**Phase 15 disposition:** ready for merge into `main`. After merge, verify the resulting main commit and its post-merge Backend CI before starting Phase 16. Urdu caption ingestion remains deferred until that post-merge verification is complete.
