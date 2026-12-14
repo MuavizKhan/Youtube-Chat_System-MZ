@@ -1,6 +1,6 @@
 # Phase 15 — answer-quality hardening
 
-**Status:** Phase 15 implementation and final validation complete; Backend CI passed on integrated head `88490bb4150daba325a0fecce71810144f3c2b36` (1,572 passed, 79 warnings); all 43 registered live cases passed through a documented two-run reconciliation; final answer/evidence review completed December 14, 2026. PR #189 is pending final merge.
+**Status:** Phase 15 merged into `main` through PR #189 on December 14, 2026 at `e847d03fd28ae20138885c7f8a3c23d123d6b836`; post-merge Backend CI run [#3324](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/49225877869) passed (1,572 passed, 79 warnings); all 43 registered live cases passed through documented split-run reconciliation; final answer/evidence review completed.
 **Base:** `main` at `68fa9b845cde8060829d56cf4102235addfb40b0` (PR #188 merge commit)  
 **Scope:** P1 generation repair quality, P2 final-answer presentation integrity, P3 bounded provider retry interoperability  
 **Out of scope:** Urdu caption ingestion/blockage, retrieval/index/config changes, Chrome extension changes
@@ -313,4 +313,4 @@ Non-blocking transparency notes:
 - [x] Original execution reports and derived reconciliation retained with explicit provenance.
 - [x] Owner requested and completed Phase 15 closeout review on December 14, 2026.
 
-**Phase 15 disposition:** ready for merge into `main`. After merge, verify the resulting main commit and its post-merge Backend CI before starting Phase 16. Urdu caption ingestion remains deferred until that post-merge verification is complete.
+**Phase 15 disposition:** complete and merged into `main` through PR [#189](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/pull/189) on December 14, 2026. Merge commit: `e847d03fd28ae20138885c7f8a3c23d123d6b836`. Post-merge Backend CI [#3324](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/49225877869) completed successfully: **1,572 passed, 79 warnings in 16.27s**. Phase 15 is closed. Urdu caption ingestion remains deferred until a verified publisher-uploaded Urdu-script caption track is available; do not substitute an unverified translation.
