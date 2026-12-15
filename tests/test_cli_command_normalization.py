@@ -79,6 +79,22 @@ def test_normalizes_even_when_generated_tool_name_is_garbled():
     assert len(changes) == 1
 
 
+def test_does_not_normalize_a_non_cli_removal_statement():
+    transcript = (
+        "मुझे अगर इसी मॉडल को रिमूव करना है तो मेरे पे एक कमांड है ओ लामा आर।"
+    )
+    answer = "Ollama users can remove a model."
+
+    normalized, changes = normalize_verified_cli_command_answer(
+        answer,
+        _metadata(),
+        [_document(transcript)],
+    )
+
+    assert normalized == answer
+    assert changes == []
+
+
 def test_does_not_infer_rm_from_an_isolated_r_without_remove_intent():
     transcript = "ओ लामा आर कमांड के बारे में चर्चा होती है।"
     answer = "1. ओ लामा आर is mentioned."
