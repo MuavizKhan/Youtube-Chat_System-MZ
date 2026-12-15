@@ -28,22 +28,22 @@ OLLAMA_CLI_REFERENCE = "https://github.com/ollama/ollama/blob/main/docs/cli.mdx"
 # reference and transcript/action gates equivalent to the ones below.
 _OLLAMA_RULE = {
     "metadata_identifier": "Ollama",
-    "spoken_tool_pattern": re.compile(r"ओ\\s*लामा", re.IGNORECASE),
+    "spoken_tool_pattern": re.compile(r"ओ\s*लामा", re.IGNORECASE),
     "commands": (
         {
             "operation": "remove_model",
-            "spoken_command_pattern": re.compile(r"ओ\\s*लामा\\s*आर", re.IGNORECASE),
+            "spoken_command_pattern": re.compile(r"ओ\s*लामा\s*आर", re.IGNORECASE),
             "source_action_pattern": re.compile(
                 r"(?:मॉडल.{0,80}रिमूव|रिमूव.{0,80}मॉडल)",
                 re.IGNORECASE | re.DOTALL,
             ),
             "answer_action_pattern": re.compile(
-                r"\\b(?:remove|removing|delete|deleting)\\b|"
+                r"\b(?:remove|removing|delete|deleting)\b|"
                 r"रिमूव|डिलीट|हटाने|हटाना",
                 re.IGNORECASE,
             ),
             "answer_command_pattern": re.compile(
-                r"ओ\\s*लामा|ओलामा|ollama",
+                r"ओ\s*लामा|ओलामा|ollama",
                 re.IGNORECASE,
             ),
             "canonical_command": "ollama rm",
@@ -56,18 +56,18 @@ _OLLAMA_RULE = {
         },
         {
             "operation": "download_model",
-            "spoken_command_pattern": re.compile(r"ओ\\s*लामा\\s*पुल", re.IGNORECASE),
+            "spoken_command_pattern": re.compile(r"ओ\s*लामा\s*पुल", re.IGNORECASE),
             "source_action_pattern": re.compile(
-                r"(?:मॉडल.{0,120}(?:लोकल\\s*सिस्टम.{0,40}लाना|लाना)|"
+                r"(?:मॉडल.{0,120}(?:लोकल\s*सिस्टम.{0,40}लाना|लाना)|"
                 r"डाउनलोड|पुल)",
                 re.IGNORECASE | re.DOTALL,
             ),
             "answer_action_pattern": re.compile(
-                r"\\b(?:download|downloading|pull)\\b|डाउनलोड|पुल",
+                r"\b(?:download|downloading|pull)\b|डाउनलोड|पुल",
                 re.IGNORECASE,
             ),
             "answer_command_pattern": re.compile(
-                r"ओ\\s*लामा|ओलामा|ollama",
+                r"ओ\s*लामा|ओलामा|ollama",
                 re.IGNORECASE,
             ),
             "canonical_command": "ollama pull",
@@ -142,7 +142,7 @@ def normalize_verified_cli_command_answer(
                 command["answer_action_pattern"].search(line)
                 and command["answer_command_pattern"].search(line)
             ):
-                prefix_match = re.match(r"^(\\s*(?:\\d+[.)]\\s*|[-*]\\s*)?)", line)
+                prefix_match = re.match(r"^(\s*(?:\d+[.)]\s*|[-*]\s*)?)", line)
                 prefix = prefix_match.group(1) if prefix_match else ""
                 lines[index] = prefix + command["replacement"]
                 normalizations.append({
@@ -162,4 +162,4 @@ def normalize_verified_cli_command_answer(
     if not normalizations:
         return answer, []
 
-    return "\\n".join(lines), normalizations
+    return "\n".join(lines), normalizations
