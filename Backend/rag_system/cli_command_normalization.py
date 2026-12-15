@@ -42,10 +42,6 @@ _OLLAMA_RULE = {
                 r"रिमूव|डिलीट|हटाने|हटाना",
                 re.IGNORECASE,
             ),
-            "answer_command_pattern": re.compile(
-                r"ओ\s*लामा|ओलामा|ollama",
-                re.IGNORECASE,
-            ),
             "canonical_command": "ollama rm",
             "replacement": (
                 "**`ollama rm`** — the documented command for removing a model. "
@@ -64,10 +60,6 @@ _OLLAMA_RULE = {
             ),
             "answer_action_pattern": re.compile(
                 r"\b(?:download|downloading|pull)\b|डाउनलोड|पुल",
-                re.IGNORECASE,
-            ),
-            "answer_command_pattern": re.compile(
-                r"ओ\s*लामा|ओलामा|ollama",
                 re.IGNORECASE,
             ),
             "canonical_command": "ollama pull",
