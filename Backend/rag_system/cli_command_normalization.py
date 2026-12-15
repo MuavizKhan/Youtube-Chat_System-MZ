@@ -122,6 +122,13 @@ def normalize_verified_cli_command_answer(
     if not source_texts:
         return answer, []
 
+    # Some providers or terminal encodings may render a cross-script tool
+    # name incorrectly. The answer must still frame the matching line as a
+    # CLI/command statement; the tool identity itself is established by the
+    # metadata plus the verifier-supported transcript passage.
+    if not re.search(r"\\b(?:cli|command|commands)\\b", answer, re.IGNORECASE):
+        return answer, []
+
     lines = answer.splitlines()
     normalizations: list[dict[str, str]] = []
 
@@ -138,10 +145,7 @@ def normalize_verified_cli_command_answer(
             continue
 
         for index, line in enumerate(lines):
-            if (
-                command["answer_action_pattern"].search(line)
-                and command["answer_command_pattern"].search(line)
-            ):
+            if command["answer_action_pattern"].search(line):
                 prefix_match = re.match(r"^(\s*(?:\d+[.)]\s*|[-*]\s*)?)", line)
                 prefix = prefix_match.group(1) if prefix_match else ""
                 lines[index] = prefix + command["replacement"]
