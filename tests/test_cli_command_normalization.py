@@ -64,7 +64,7 @@ def test_normalizes_even_when_generated_tool_name_is_garbled():
         "मुझे अगर इसी मॉडल को रिमूव करना है तो मेरे पे एक कमांड है ओ लामा आर।"
     )
     answer = (
-        "1. The video mentions two CLI commands.\\n"
+        "1. The video mentions two CLI commands.\n"
         "2. [garbled cross-script tool name] — used to remove a model."
     )
 
