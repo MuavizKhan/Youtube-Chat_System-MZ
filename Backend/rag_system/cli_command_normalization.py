@@ -126,7 +126,7 @@ def normalize_verified_cli_command_answer(
     # name incorrectly. The answer must still frame the matching line as a
     # CLI/command statement; the tool identity itself is established by the
     # metadata plus the verifier-supported transcript passage.
-    if not re.search(r"\\b(?:cli|command|commands)\\b", answer, re.IGNORECASE):
+    if not re.search(r"\b(?:cli|command|commands)\b", answer, re.IGNORECASE):
         return answer, []
 
     lines = answer.splitlines()
