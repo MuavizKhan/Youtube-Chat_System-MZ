@@ -59,7 +59,7 @@ _OLLAMA_RULE = {
             "spoken_command_pattern": re.compile(r"ओ\s*लामा\s*पुल", re.IGNORECASE),
             "source_action_pattern": re.compile(
                 r"(?:मॉडल.{0,120}(?:लोकल\s*सिस्टम.{0,40}लाना|लाना)|"
-                r"डाउनलोड|पुल)",
+                r"डाउनलोड)",
                 re.IGNORECASE | re.DOTALL,
             ),
             "answer_action_pattern": re.compile(
