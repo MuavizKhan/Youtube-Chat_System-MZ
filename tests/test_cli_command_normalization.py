@@ -23,7 +23,7 @@ def test_normalizes_spoken_r_to_documented_rm_only_with_remove_context():
     transcript = (
         "मुझे अगर इसी मॉडल को रिमूव करना है तो मेरे पे एक कमांड है ओ लामा आर।"
     )
-    answer = "1. ओ लामा आर — used to remove a model."
+    answer = "1. The CLI command ओ लामा आर is used to remove a model."
 
     normalized, changes = normalize_verified_cli_command_answer(
         answer,
@@ -46,7 +46,7 @@ def test_normalizes_spoken_pull_to_documented_pull_with_download_context():
         "मॉडल्स को अपने लोकल सिस्टम में लाना है। "
         "तो मैं एक कमांड लिखूंगा ओ लामा पुल।"
     )
-    answer = "1. ओ लामा पुल — used to download a model."
+    answer = "1. The CLI command ओ लामा पुल is used to download a model."
 
     normalized, changes = normalize_verified_cli_command_answer(
         answer,
@@ -57,6 +57,26 @@ def test_normalizes_spoken_pull_to_documented_pull_with_download_context():
     assert "**`ollama pull`**" in normalized
     assert len(changes) == 1
     assert changes[0]["canonical_command"] == "ollama pull"
+
+
+def test_normalizes_even_when_generated_tool_name_is_garbled():
+    transcript = (
+        "मुझे अगर इसी मॉडल को रिमूव करना है तो मेरे पे एक कमांड है ओ लामा आर।"
+    )
+    answer = (
+        "1. The video mentions two CLI commands.\\n"
+        "2. [garbled cross-script tool name] — used to remove a model."
+    )
+
+    normalized, changes = normalize_verified_cli_command_answer(
+        answer,
+        _metadata(),
+        [_document(transcript)],
+    )
+
+    assert "**`ollama rm`**" in normalized
+    assert "speaker says “R”" in normalized
+    assert len(changes) == 1
 
 
 def test_does_not_infer_rm_from_an_isolated_r_without_remove_intent():
