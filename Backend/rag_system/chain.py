@@ -14410,10 +14410,26 @@ def answer_question(
     # retrieved transcript establishes the operation and an authoritative
     # command catalogue supplies the canonical syntax. The transcript itself
     # and its evidence timestamps remain unchanged.
+    supported_cli_chunk_ids = {
+        str(chunk_id)
+        for chunk_id in verification.get("supported_chunk_ids", [])
+        if chunk_id is not None
+    }
+    verified_cli_results = []
+    for item in retrieved_results:
+        if not isinstance(item, (tuple, list)) or not item:
+            continue
+        document_metadata = getattr(item[0], "metadata", {})
+        if (
+            isinstance(document_metadata, dict)
+            and str(document_metadata.get("chunk_id")) in supported_cli_chunk_ids
+        ):
+            verified_cli_results.append(item)
+
     final_answer, cli_command_normalizations = normalize_verified_cli_command_answer(
         final_answer,
         video_metadata,
-        retrieved_results,
+        verified_cli_results,
     )
     if cli_command_normalizations:
         generation_trace["technical_cli_command_normalization"] = {
