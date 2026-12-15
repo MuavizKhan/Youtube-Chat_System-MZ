@@ -157,7 +157,7 @@ def test_preserves_unrelated_plural_word_actors():
     transcript = (
         "मुझे अगर इसी मॉडल को रिमूव करना है तो मेरे पे एक कमांड है ओ लामा आर।"
     )
-    answer = "The AI actors are realistic.\\nThe CLI command list includes an item used to remove a model: ओ लामा आर."
+    answer = "The AI actors are realistic." + chr(10) + "The CLI command list includes an item used to remove a model: ओ लामा आर."
 
     normalized, changes = normalize_verified_cli_command_answer(
         answer,
