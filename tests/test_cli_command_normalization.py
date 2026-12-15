@@ -95,6 +95,20 @@ def test_does_not_normalize_a_non_cli_removal_statement():
     assert changes == []
 
 
+def test_does_not_infer_rm_when_source_lacks_remove_semantics_even_if_answer_mentions_it():
+    transcript = "ओ लामा आर कमांड के बारे में चर्चा होती है।"
+    answer = "1. The CLI command is used to remove a model."
+
+    normalized, changes = normalize_verified_cli_command_answer(
+        answer,
+        _metadata(),
+        [_document(transcript)],
+    )
+
+    assert normalized == answer
+    assert changes == []
+
+
 def test_does_not_infer_rm_from_an_isolated_r_without_remove_intent():
     transcript = "ओ लामा आर कमांड के बारे में चर्चा होती है।"
     answer = "1. ओ लामा आर is mentioned."
