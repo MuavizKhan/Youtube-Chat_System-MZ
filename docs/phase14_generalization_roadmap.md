@@ -85,6 +85,8 @@ For every overview run, inspect:
 
 Also run a positive technical-identifier check using a video whose title/chapter metadata contains the correct technical name (the Ollama example already used in development) and a negative control that contains a legitimate plural such as “actors”. Confirm the metadata improves spelling fidelity without becoming factual evidence and without changing valid grammar.
 
+For spoken or incomplete CLI commands, keep transcript fidelity separate from canonical-command normalization. A normalization is permitted only when a verifier-supported transcript passage establishes both the spoken form and its operation, video metadata confirms the tool identity, and an authoritative vendor CLI reference confirms the canonical syntax. The answer must explicitly label the canonical command as a correction rather than a verbatim quote. An isolated or ambiguous token must not be expanded (for example, never apply a global `R -> rm` rule).
+
 A passing result on a few videos is representative evidence only. It does not establish that every YouTube video works.
 
 ### Gate 4 — Provenance and no-contamination review
