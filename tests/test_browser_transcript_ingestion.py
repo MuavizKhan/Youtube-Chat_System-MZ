@@ -51,6 +51,7 @@ def test_browser_transcript_is_staged_and_retained_until_index_success(tmp_path,
     assert transcript.language == "English"
     assert transcript.language_code == "en"
     assert transcript.is_generated is True
+    assert transcript.acquisition_method is None
     assert transcript.source == "youtube_browser_captions"
     assert transcript.fingerprint == fingerprint_browser_transcript(submission)
     assert [item.text for item in transcript.snippets] == [
@@ -248,9 +249,6 @@ def test_submit_browser_transcript_stages_for_an_existing_active_job(monkeypatch
     assert staged[1][0:2] == ("registered", VIDEO_ID)
     assert staged[1][2] == fingerprint_browser_transcript(make_submission())
 
-
-
-@pytest.mark.unit
 
 
 @pytest.mark.unit
