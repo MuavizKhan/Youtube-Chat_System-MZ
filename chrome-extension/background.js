@@ -1071,7 +1071,8 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId) {
                         language_code: track.languageCode || "und",
                         is_generated: track.kind === "asr",
                         snippets,
-                        video_metadata: extractVideoMetadata()
+                        video_metadata: extractVideoMetadata(),
+                        source: "youtube_player_timedtext"
                     };
                 } catch (error) {
                     failures.push(error?.name === "AbortError"
@@ -1135,7 +1136,8 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId) {
         language_code: capture.language_code,
         is_generated: capture.is_generated,
         snippets: capture.snippets,
-        video_metadata: capture.video_metadata || undefined
+        video_metadata: capture.video_metadata || undefined,
+        acquisition_method: capture.source || "youtube_player_timedtext"
     };
 }
 
