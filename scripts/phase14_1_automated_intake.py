@@ -856,21 +856,17 @@ def run_automated_intake(
                         continue
 
                     if video_id not in info_cache:
-                        capture_url = (
+                        # Inspect metadata first without allowing the extension
+                        # to create an index for a candidate that may fail the
+                        # domain, caption-track or basic-video filters.
+                        inspection_url = (
                             candidate["video_url"]
                             + "?"
-                            + urlencode(
-                                {
-                                    "ytai_capture_language": language,
-                                    "ytai_capture_generated": (
-                                        "true" if slot["expected_generated"] else "false"
-                                    ),
-                                }
-                            )
+                            + urlencode({"ytai_capture_inspect": "1"})
                         )
                         try:
                             page.goto(
-                                capture_url,
+                                inspection_url,
                                 wait_until="domcontentloaded",
                                 timeout=45000,
                             )
