@@ -355,6 +355,14 @@ def _case_result(
             "failure": f"Could not read index metadata: {error}",
             "checks": checks,
         }
+    if not isinstance(metadata, dict):
+        return {
+            "case_id": case_id,
+            "video_id": video_id,
+            "status": "quality_failure",
+            "failure": "Index metadata must be a JSON object.",
+            "checks": checks,
+        }
 
     expected_language = case["expected_language_code"]
     actual_language = metadata.get("transcript_language_code")
@@ -483,34 +491,37 @@ def _case_result(
             "Staged caption fingerprint, language, track variant and acquisition method match the ready index."
             if staged_fingerprint_ok else "Staged caption provenance differs from the ready index metadata.",
         ))
-        staged_snippets = staged_transcript.snippets
-        staged_segment_count = len(staged_snippets)
-        staged_character_count = sum(len(item.text) for item in staged_snippets)
-        staged_start = min(float(item.start) for item in staged_snippets)
-        staged_end = max(
-            float(item.start) + float(item.duration) for item in staged_snippets
-        )
-        staged_stats_match = (
-            staged_segment_count == stats["transcript_segment_count"]
-            and staged_character_count == stats["transcript_character_count"]
-            and math.isclose(
-                staged_start,
-                float(stats["transcript_timeline_start_seconds"]),
-                rel_tol=1e-9,
-                abs_tol=1e-6,
+        if stats_ok:
+            staged_snippets = staged_transcript.snippets
+            staged_segment_count = len(staged_snippets)
+            staged_character_count = sum(len(item.text) for item in staged_snippets)
+            staged_start = min(float(item.start) for item in staged_snippets)
+            staged_end = max(
+                float(item.start) + float(item.duration) for item in staged_snippets
             )
-            and math.isclose(
-                staged_end,
-                float(stats["transcript_timeline_end_seconds"]),
-                rel_tol=1e-9,
-                abs_tol=1e-6,
+            staged_stats_match = (
+                staged_segment_count == stats["transcript_segment_count"]
+                and staged_character_count == stats["transcript_character_count"]
+                and math.isclose(
+                    staged_start,
+                    float(stats["transcript_timeline_start_seconds"]),
+                    rel_tol=1e-9,
+                    abs_tol=1e-6,
+                )
+                and math.isclose(
+                    staged_end,
+                    float(stats["transcript_timeline_end_seconds"]),
+                    rel_tol=1e-9,
+                    abs_tol=1e-6,
+                )
             )
-        )
+        else:
+            staged_stats_match = False
         checks.append(_check(
             "staged_indexed_transcript_statistics",
             staged_stats_match,
             "Staged caption segment, character and timeline statistics match the ready index."
-            if staged_stats_match else "Staged caption statistics differ from the ready index metadata.",
+            if staged_stats_match else "Staged caption statistics differ from or cannot be checked against the ready index metadata.",
         ))
 
     observed_timeline_class = None
