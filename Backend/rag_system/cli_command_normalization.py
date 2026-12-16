@@ -114,19 +114,20 @@ def normalize_verified_cli_command_answer(
     if not source_texts:
         return answer, []
 
-    # Some providers or terminal encodings may render a cross-script tool
-    # name incorrectly. The answer must still frame the matching line as a
-    # CLI/command statement; the tool identity itself is established by the
-    # metadata plus the verifier-supported transcript passage.
-    if not re.search(r"\b(?:cli|command|commands)\b", answer, re.IGNORECASE):
+    # Require an explicit command-list framing. This permits correction when
+    # the model garbles the cross-script tool name, but prevents an unrelated
+    # prose sentence elsewhere in the answer from being rewritten.
+    if not re.search(r"\b(?:cli\s+)?commands?\b", answer, re.IGNORECASE):
         return answer, []
 
     lines = answer.splitlines()
     normalizations: list[dict[str, str]] = []
+    list_item_pattern = re.compile(r"^\s*(?:\d+[.)]\s+|[-*]\s+)")
 
     for command in _OLLAMA_RULE["commands"]:
         # Require the tool and subcommand form plus the operation's meaning in
-        # one retrieved passage. Do not infer "rm" from an isolated spoken "R".
+        # one verifier-supported transcript passage. Do not infer "rm" from an
+        # isolated spoken "R".
         source_supported = any(
             _OLLAMA_RULE["spoken_tool_pattern"].search(source_text)
             and command["spoken_command_pattern"].search(source_text)
@@ -136,24 +137,33 @@ def normalize_verified_cli_command_answer(
         if not source_supported:
             continue
 
-        for index, line in enumerate(lines):
-            if command["answer_action_pattern"].search(line):
-                prefix_match = re.match(r"^(\s*(?:\d+[.)]\s*|[-*]\s*)?)", line)
-                prefix = prefix_match.group(1) if prefix_match else ""
-                lines[index] = prefix + command["replacement"]
-                normalizations.append({
-                    "operation": command["operation"],
-                    "spoken_form": (
-                        "ओ लामा आर"
-                        if command["operation"] == "remove_model"
-                        else "ओ लामा पुल"
-                    ),
-                    "canonical_command": command["canonical_command"],
-                    "reference_url": OLLAMA_CLI_REFERENCE,
-                    "transcript_rewritten": "false",
-                    "verbatim_quote": "false",
-                })
-                break
+        candidate_indices = [
+            index
+            for index, line in enumerate(lines)
+            if list_item_pattern.search(line)
+            and command["answer_action_pattern"].search(line)
+        ]
+        # Ambiguous answers are left untouched rather than choosing a line.
+        if len(candidate_indices) != 1:
+            continue
+
+        index = candidate_indices[0]
+        line = lines[index]
+        prefix_match = re.match(r"^(\s*(?:\d+[.)]\s*|[-*]\s*)?)", line)
+        prefix = prefix_match.group(1) if prefix_match else ""
+        lines[index] = prefix + command["replacement"]
+        normalizations.append({
+            "operation": command["operation"],
+            "spoken_form": (
+                "ओ लामा आर"
+                if command["operation"] == "remove_model"
+                else "ओ लामा पुल"
+            ),
+            "canonical_command": command["canonical_command"],
+            "reference_url": OLLAMA_CLI_REFERENCE,
+            "transcript_rewritten": "false",
+            "verbatim_quote": "false",
+        })
 
     if not normalizations:
         return answer, []
