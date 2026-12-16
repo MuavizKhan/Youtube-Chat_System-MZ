@@ -1,0 +1,193 @@
+import json
+
+import pytest
+
+from scripts import phase14_1_automated_intake as intake
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("https://www.youtube.com/watch?v=YcAYmIFtA0o", "YcAYmIFtA0o"),
+        ("https://youtu.be/YcAYmIFtA0o?t=30", "YcAYmIFtA0o"),
+        ("https://www.youtube.com/shorts/YcAYmIFtA0o", "YcAYmIFtA0o"),
+        ("https://www.youtube.com/embed/YcAYmIFtA0o", "YcAYmIFtA0o"),
+        ("https://notyoutube.com/watch?v=YcAYmIFtA0o", None),
+        ("https://example.com/watch?v=YcAYmIFtA0o", None),
+        ("not-a-url", None),
+    ],
+)
+def test_extract_video_id_accepts_only_youtube_video_urls(value, expected):
+    assert intake.extract_video_id(value) == expected
+
+
+@pytest.mark.parametrize(
+    ("language", "generated", "expected_kind"),
+    [
+        ("en", True, "asr"),
+        ("hi", False, ""),
+        ("ar", True, "asr"),
+    ],
+)
+def test_find_requested_track_matches_language_and_variant(
+    language,
+    generated,
+    expected_kind,
+):
+    tracks = [
+        {"languageCode": "en-US", "kind": "asr", "vssId": "a.en"},
+        {"languageCode": "hi", "kind": "", "vssId": "a.hi"},
+        {"languageCode": "ar", "kind": "asr", "vssId": "a.ar"},
+    ]
+    selected = intake.find_requested_track(
+        tracks,
+        language=language,
+        generated=generated,
+    )
+    assert selected is not None
+    assert selected["kind"] == expected_kind
+
+
+def test_find_requested_track_does_not_silently_choose_wrong_variant():
+    tracks = [
+        {"languageCode": "en", "kind": "asr"},
+        {"languageCode": "hi", "kind": ""},
+    ]
+    assert intake.find_requested_track(
+        tracks,
+        language="en",
+        generated=False,
+    ) is None
+
+
+@pytest.mark.parametrize(
+    ("span", "expected"),
+    [
+        (600, "short"),
+        (600.1, "medium"),
+        (1799.9, "medium"),
+        (1800, "long"),
+    ],
+)
+def test_classify_timeline_uses_caption_span_boundaries(span, expected):
+    assert intake.classify_timeline(span) == expected
+
+
+@pytest.mark.parametrize(
+    ("title", "description", "expected"),
+    [
+        ("Podcast interview with founder", "", "interviews_podcasts"),
+        ("Hindi विज्ञान explainer", "", "science_technology"),
+        ("تحليل الاقتصاد والأعمال", "", "business_workplace"),
+        ("समाचार और चुनाव विश्लेषण", "", "news_explainers"),
+        ("Ancient history and culture", "", "culture_history_arts"),
+        ("Python tutorial lesson", "", "education_tutorials"),
+        ("A generic video", "", None),
+    ],
+)
+def test_infer_content_domain_uses_player_metadata_clues(title, description, expected):
+    assert intake.infer_content_domain(title, description) == expected
+
+
+def test_infer_speaking_style_has_a_bounded_known_fallback():
+    assert intake.infer_speaking_style("", "", "education_tutorials") == "lecture_tutorial"
+    assert intake.infer_speaking_style(
+        "A podcast interview",
+        "",
+        "science_technology",
+    ) == "interview_podcast"
+
+
+def test_validate_observed_index_requires_browser_provenance_and_expected_matrix():
+    slot = {
+        "expected_language_code": "en",
+        "expected_generated": True,
+        "expected_timeline_class": "medium",
+    }
+    metadata = {
+        "transcript_language_code": "en-US",
+        "transcript_generated": True,
+        "transcript_source": "youtube_browser_captions",
+        "transcript_fingerprint": "a" * 64,
+        "transcript_acquisition_method": "youtube_player_timedtext",
+        "transcript_timeline_span_seconds": 900,
+    }
+
+    passed, detail, method = intake.validate_observed_index(metadata, slot)
+
+    assert passed is True
+    assert "900.0s" in detail
+    assert method == "youtube_player_timedtext"
+
+
+def test_validate_observed_index_rejects_api_transcripts():
+    slot = {
+        "expected_language_code": "en",
+        "expected_generated": True,
+        "expected_timeline_class": "medium",
+    }
+    metadata = {
+        "transcript_language_code": "en",
+        "transcript_generated": True,
+        "transcript_source": "youtube_transcript_api",
+        "transcript_fingerprint": "a" * 64,
+        "transcript_acquisition_method": "youtube_player_timedtext",
+        "transcript_timeline_span_seconds": 900,
+    }
+    passed, detail, method = intake.validate_observed_index(metadata, slot)
+    assert passed is False
+    assert "browser-captured" in detail
+    assert method is None
+
+
+def test_read_staged_capture_returns_only_safe_metadata(tmp_path, monkeypatch):
+    video_id = "YcAYmIFtA0o"
+    staged_dir = tmp_path / "data" / "browser_transcripts"
+    staged_dir.mkdir(parents=True)
+    payload = {
+        "video_id": video_id,
+        "language": "English",
+        "language_code": "en",
+        "is_generated": True,
+        "acquisition_method": "youtube_transcript_panel",
+        "fingerprint": "b" * 64,
+        "snippets": [
+            {"text": "This transcript text must not be returned.", "start": 0, "duration": 1}
+        ],
+    }
+    (staged_dir / f"{video_id}.json").write_text(
+        json.dumps(payload),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(intake, "PROJECT_ROOT", tmp_path)
+
+    observed = intake.read_staged_capture(video_id)
+
+    assert observed == {
+        "language_code": "en",
+        "is_generated": True,
+        "fingerprint": "b" * 64,
+        "acquisition_method": "youtube_transcript_panel",
+        "segment_count": 1,
+    }
+    assert "This transcript text" not in repr(observed)
+
+
+def test_automated_intake_cli_help_does_not_require_playwright_installation():
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    project_root = Path(__file__).resolve().parents[1]
+    script = project_root / "scripts" / "phase14_1_automated_intake.py"
+    result = subprocess.run(
+        [sys.executable, str(script), "--help"],
+        cwd=project_root,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "--max-results-per-search" in result.stdout
+    assert "--index-timeout-seconds" in result.stdout
