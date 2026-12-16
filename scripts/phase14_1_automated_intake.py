@@ -943,14 +943,12 @@ def run_automated_intake(
                                 "ytai_capture_generated": expected_generated_value,
                             }
                         )
-                        if (
-                            extract_video_id(page.url) == video_id
-                            and current_query.get("ytai_capture_inspect", [None])[0] == "1"
-                        ):
-                            # Change only the query string without triggering
-                            # YouTube SPA navigation; a full reload then causes
-                            # the extension's document initializer to capture
-                            # the requested track exactly once.
+                        if extract_video_id(page.url) == video_id:
+                            # YouTube may treat a same-video query change as SPA
+                            # navigation and keep the old content-script state.
+                            # Change the URL without firing SPA events, then
+                            # reload so the document initializer captures the
+                            # requested language/variant exactly once.
                             page.evaluate(
                                 "(targetUrl) => window.history.replaceState({}, '', targetUrl)",
                                 capture_url,
