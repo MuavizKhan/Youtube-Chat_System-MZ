@@ -61,3 +61,26 @@ transcript fingerprint and validated as consistent across indexed chunks.
 Older extension clients and legacy indexes without this optional method remain
 compatible. This instrumentation is additive and does not change retrieval,
 chunking, embeddings or answer generation.
+
+
+## Automated corpus intake and exact track requests
+
+The Phase 14.1 bulk-intake runner can request a specific player caption language
+and generated/manual variant by navigating to a video URL containing the
+internal `ytai_capture_language` and `ytai_capture_generated` query values.
+The extension validates those values against the current player's caption-track
+list, selects the requested track where YouTube exposes that control, and uses
+the rendered transcript panel as the fallback when timed-text retrieval is
+proof-token gated.
+
+For these exact-track requests, the extension fails closed: it does not silently
+choose a different caption language or variant and does not fall back to the
+backend's public transcript API. The intake runner also waits until the staged
+browser transcript fingerprint and the ready FAISS index fingerprint match
+before it registers a candidate. Ordinary user visits without these request
+parameters retain the existing best-effort capture behavior.
+
+Run `scripts/phase14_1_automated_intake.py` as documented in
+[the Phase 14.1 execution guide](phase14_1_unseen_video_corpus.md). It uses
+Playwright's bundled Chromium in a dedicated persistent browser profile with
+the unpacked extension; it does not use the user's regular Chrome profile.
