@@ -191,3 +191,64 @@ def test_automated_intake_cli_help_does_not_require_playwright_installation():
     assert result.returncode == 0, result.stderr
     assert "--max-results-per-search" in result.stdout
     assert "--index-timeout-seconds" in result.stdout
+
+
+
+def test_validate_observed_index_rejects_non_finite_timeline_values():
+    slot = {
+        "expected_language_code": "en",
+        "expected_generated": True,
+        "expected_timeline_class": "medium",
+    }
+    metadata = {
+        "transcript_language_code": "en",
+        "transcript_generated": True,
+        "transcript_source": "youtube_browser_captions",
+        "transcript_fingerprint": "c" * 64,
+        "transcript_acquisition_method": "youtube_player_timedtext",
+        "transcript_timeline_span_seconds": float("nan"),
+    }
+
+    passed, detail, method = intake.validate_observed_index(metadata, slot)
+
+    assert passed is False
+    assert "valid caption timeline span" in detail
+    assert method is None
+
+
+def test_load_manifest_resumes_template_without_overwriting_candidate_slots(tmp_path):
+    manifest_path = tmp_path / "phase14_1_unseen_video_corpus.json"
+    template_path = tmp_path / "phase14_1_unseen_video_corpus.template.json"
+    template = {
+        "dataset_id": "phase14_1_unseen_video_corpus_v1",
+        "manifest_status": "candidate_intake_template",
+        "cases": [{"case_id": f"U14-{index:02d}"} for index in range(1, 31)],
+    }
+    template_path.write_text(json.dumps(template), encoding="utf-8")
+    manifest_path.write_text(json.dumps(template), encoding="utf-8")
+
+    resumed = intake._load_manifest(template_path, manifest_path)
+
+    assert resumed["manifest_status"] == "automated_intake_in_progress"
+    assert [case["case_id"] for case in resumed["cases"]] == [
+        f"U14-{index:02d}" for index in range(1, 31)
+    ]
+
+
+def test_load_manifest_refuses_to_replace_unreadable_existing_data(tmp_path):
+    manifest_path = tmp_path / "phase14_1_unseen_video_corpus.json"
+    template_path = tmp_path / "phase14_1_unseen_video_corpus.template.json"
+    template_path.write_text(
+        json.dumps({
+            "dataset_id": "phase14_1_unseen_video_corpus_v1",
+            "manifest_status": "candidate_intake_template",
+            "cases": [{"case_id": f"U14-{index:02d}"} for index in range(1, 31)],
+        }),
+        encoding="utf-8",
+    )
+    manifest_path.write_text("{not valid json", encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="will not be overwritten"):
+        intake._load_manifest(template_path, manifest_path)
+
+    assert manifest_path.read_text(encoding="utf-8") == "{not valid json"
