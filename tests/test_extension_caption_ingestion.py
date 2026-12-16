@@ -182,3 +182,13 @@ def test_automated_capture_request_retries_even_when_same_video_is_already_ready
     assert 'pageUrl.searchParams.has("ytai_capture_generated")' in content
     assert "const automatedCaptureRequested = hasAutomatedCaptureRequest()" in content
     assert "!automatedCaptureRequested" in content
+
+
+
+@pytest.mark.unit
+def test_bulk_intake_inspection_page_does_not_start_indexing():
+    content = (ROOT / "chrome-extension" / "content.js").read_text(encoding="utf-8")
+
+    assert 'searchParams.get("ytai_capture_inspect") === "1"' in content
+    assert "if (!automatedInspectionOnly)" in content
+    assert "requestIndexPreparation(lastVideoId)" in content
