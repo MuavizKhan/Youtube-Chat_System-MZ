@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import re
 import subprocess
 import sys
@@ -22,6 +23,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from Backend.rag_system.benchmark_registry import VIDEO_BENCHMARKS
+from Backend.rag_system.browser_transcripts import load_browser_transcript
 from Backend.rag_system.config import (
     CHUNK_OVERLAP,
     CHUNK_SIZE,
@@ -418,17 +420,34 @@ def _case_result(
             "transcript_timeline_span_seconds",
         )
     }
+    numeric_timeline_values = (
+        stats["transcript_timeline_start_seconds"],
+        stats["transcript_timeline_end_seconds"],
+        stats["transcript_timeline_span_seconds"],
+    )
     stats_ok = (
         type(stats["chunk_count"]) is int and stats["chunk_count"] > 0
         and type(stats["transcript_segment_count"]) is int
         and stats["transcript_segment_count"] > 0
         and type(stats["transcript_character_count"]) is int
         and stats["transcript_character_count"] > 0
-        and isinstance(stats["transcript_timeline_span_seconds"], (int, float))
-        and not isinstance(stats["transcript_timeline_span_seconds"], bool)
-        and stats["transcript_timeline_span_seconds"] > 0
-        and isinstance(stats["transcript_timeline_start_seconds"], (int, float))
-        and isinstance(stats["transcript_timeline_end_seconds"], (int, float))
+        and all(
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(float(value))
+            for value in numeric_timeline_values
+        )
+        and float(stats["transcript_timeline_start_seconds"]) >= 0
+        and float(stats["transcript_timeline_end_seconds"])
+            > float(stats["transcript_timeline_start_seconds"])
+        and float(stats["transcript_timeline_span_seconds"]) > 0
+        and math.isclose(
+            float(stats["transcript_timeline_span_seconds"]),
+            float(stats["transcript_timeline_end_seconds"])
+            - float(stats["transcript_timeline_start_seconds"]),
+            rel_tol=1e-9,
+            abs_tol=1e-6,
+        )
     )
     checks.append(_check(
         "transcript_statistics",
@@ -436,6 +455,63 @@ def _case_result(
         "Non-empty segment, character, chunk and timeline statistics are present."
         if stats_ok else f"Missing or invalid transcript statistics: {stats}.",
     ))
+
+    staged_transcript = None
+    staged_error = None
+    try:
+        staged_transcript = load_browser_transcript(video_id)
+    except (OSError, ValueError, json.JSONDecodeError) as error:
+        staged_error = str(error)
+    staged_present = staged_transcript is not None
+    checks.append(_check(
+        "staged_browser_transcript",
+        staged_present,
+        "The validated browser transcript cache is present."
+        if staged_present else f"Staged browser transcript is absent or invalid: {staged_error or 'not found'}.",
+    ))
+    if staged_present:
+        staged_fingerprint_ok = (
+            staged_transcript.fingerprint == fingerprint
+            and staged_transcript.language_code.lower().split("-", 1)[0]
+                == expected_language
+            and staged_transcript.is_generated is expected_generated
+            and staged_transcript.acquisition_method == acquisition_method
+        )
+        checks.append(_check(
+            "staged_indexed_provenance_match",
+            staged_fingerprint_ok,
+            "Staged caption fingerprint, language, track variant and acquisition method match the ready index."
+            if staged_fingerprint_ok else "Staged caption provenance differs from the ready index metadata.",
+        ))
+        staged_snippets = staged_transcript.snippets
+        staged_segment_count = len(staged_snippets)
+        staged_character_count = sum(len(item.text) for item in staged_snippets)
+        staged_start = min(float(item.start) for item in staged_snippets)
+        staged_end = max(
+            float(item.start) + float(item.duration) for item in staged_snippets
+        )
+        staged_stats_match = (
+            staged_segment_count == stats["transcript_segment_count"]
+            and staged_character_count == stats["transcript_character_count"]
+            and math.isclose(
+                staged_start,
+                float(stats["transcript_timeline_start_seconds"]),
+                rel_tol=1e-9,
+                abs_tol=1e-6,
+            )
+            and math.isclose(
+                staged_end,
+                float(stats["transcript_timeline_end_seconds"]),
+                rel_tol=1e-9,
+                abs_tol=1e-6,
+            )
+        )
+        checks.append(_check(
+            "staged_indexed_transcript_statistics",
+            staged_stats_match,
+            "Staged caption segment, character and timeline statistics match the ready index."
+            if staged_stats_match else "Staged caption statistics differ from the ready index metadata.",
+        ))
 
     observed_timeline_class = None
     if stats_ok:
