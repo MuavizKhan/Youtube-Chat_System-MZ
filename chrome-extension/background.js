@@ -1325,6 +1325,7 @@ async function handleIndexPreparation(videoId, tabId, pageUrl, sendResponse) {
     try {
         const current = await fetchIndexStatusForPreparation(videoId);
         if (
+            !capturePreferences.language &&
             current &&
             (
                 (
