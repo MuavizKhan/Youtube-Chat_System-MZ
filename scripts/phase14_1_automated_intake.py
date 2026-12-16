@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import math
 import re
 import sys
 import tempfile
@@ -546,6 +547,7 @@ def validate_observed_index(
     if (
         not isinstance(span, (int, float))
         or isinstance(span, bool)
+        or not math.isfinite(float(span))
         or span <= 0
     ):
         return False, "The ready index does not contain a valid caption timeline span.", None
@@ -575,18 +577,37 @@ def _load_manifest(template_path: Path, manifest_path: Path) -> dict[str, Any]:
     if manifest_path.is_file():
         try:
             current = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            current = None
-        if (
-            isinstance(current, dict)
-            and current.get("dataset_id") == "phase14_1_unseen_video_corpus_v1"
-            and current.get("manifest_status") in {
-                "automated_intake_in_progress",
-                "ready_for_acceptance",
-            }
-            and isinstance(current.get("cases"), list)
+        except (OSError, json.JSONDecodeError) as error:
+            raise RuntimeError(
+                f"Existing manifest is unreadable; it will not be overwritten: {error}"
+            ) from error
+
+        if not isinstance(current, dict) or current.get("dataset_id") != (
+            "phase14_1_unseen_video_corpus_v1"
         ):
-            return current
+            raise RuntimeError(
+                "Existing manifest does not match the Phase 14.1 dataset; "
+                "it will not be overwritten."
+            )
+        if not isinstance(current.get("cases"), list) or len(current["cases"]) != 30:
+            raise RuntimeError(
+                "Existing manifest does not contain the 30 Phase 14.1 slots; "
+                "it will not be overwritten."
+            )
+        if current.get("manifest_status") not in {
+            "candidate_intake_template",
+            "automated_intake_in_progress",
+            "ready_for_acceptance",
+        }:
+            raise RuntimeError(
+                "Existing manifest has an unexpected status; it will not be overwritten."
+            )
+        current["manifest_status"] = "automated_intake_in_progress"
+        current["description"] = (
+            "Automatically discovered and player-verified candidate corpus. "
+            "Acceptance readiness is set only after all 30 cases and coverage checks pass."
+        )
+        return current
 
     template = json.loads(template_path.read_text(encoding="utf-8"))
     manifest = copy.deepcopy(template)
@@ -972,6 +993,21 @@ def run_automated_intake(
                         )
                         continue
 
+                    if (
+                        metadata.get("transcript_fingerprint") != staged["fingerprint"]
+                        or metadata.get("transcript_acquisition_method")
+                            != staged["acquisition_method"]
+                    ):
+                        attempt_log.append(
+                            {
+                                "case_id": slot["case_id"],
+                                "video_id": video_id,
+                                "stage": "provenance_match",
+                                "reason": "The ready index fingerprint or capture method differs from the staged browser transcript.",
+                            }
+                        )
+                        continue
+
                     valid, detail, method = validate_observed_index(metadata, slot)
                     if not valid:
                         attempt_log.append(
@@ -1102,8 +1138,8 @@ def run_automated_intake(
             report_path = REPORT_DIRECTORY / (
                 f"phase14_1_automated_intake_{stamp}-{report_id}.json"
             )
-            _write_json_atomic(report_path, report)
             report["report_path"] = str(report_path)
+            _write_json_atomic(report_path, report)
             return report
         finally:
             context.close()
@@ -1119,8 +1155,8 @@ def main() -> int:
     parser.add_argument("--manifest", type=Path, default=MANIFEST_PATH)
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
     parser.add_argument("--max-results-per-search", type=int, default=20)
-    parser.add_argument("--index-timeout-seconds", type=float, default=360.0)
-    parser.add_argument("--capture-start-timeout-seconds", type=float, default=50.0)
+    parser.add_argument("--index-timeout-seconds", type=float, default=600.0)
+    parser.add_argument("--capture-start-timeout-seconds", type=float, default=90.0)
     args = parser.parse_args()
 
     if args.max_results_per_search < 1:
