@@ -45,7 +45,7 @@ A candidate is accepted only after all of the following are confirmed in the act
 1. The video is public, playable in the browser, not a live stream, and exposes a usable caption track.
 2. The selected caption language and generated/manual variant match the target matrix. The extension's actual selected language is authoritative; it prefers English, Hindi, Urdu and Arabic in that order, so do not assume the selected language without inspecting the resulting index metadata.
 3. The transcript caption timeline falls into the target class. Use caption timestamps, not advertised runtime.
-4. The video ID is absent from `VIDEO_BENCHMARKS` and `phase11_0_unseen_video_smoke.json`.
+4. The video ID is absent from `VIDEO_BENCHMARKS`, `phase11_0_unseen_video_smoke.json`, and the Phase 14.0 overview validation set (`YcAYmIFtA0o`, `OlLEyrOHiM8`).
 5. Record video ID, title, channel name and ID, language, caption label, content domain, speaking format, verification date and notes.
 6. Retain unavailable/rejected candidates in intake notes. Replace them only with a reserve candidate that fills the same matrix slot. Never silently substitute or relabel a failing case.
 
