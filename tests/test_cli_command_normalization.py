@@ -95,6 +95,45 @@ def test_does_not_normalize_a_non_cli_removal_statement():
     assert changes == []
 
 
+def test_does_not_normalize_unlisted_prose_after_a_command_list_intro():
+    transcript = (
+        "मुझे अगर इसी मॉडल को रिमूव करना है तो मेरे पे एक कमांड है ओ लामा आर।"
+    )
+    answer = (
+        "The video mentions two CLI commands.\\n"
+        "Ollama lets users remove a model."
+    )
+
+    normalized, changes = normalize_verified_cli_command_answer(
+        answer,
+        _metadata(),
+        [_document(transcript)],
+    )
+
+    assert normalized == answer
+    assert changes == []
+
+
+def test_does_not_normalize_when_multiple_list_items_match_same_operation():
+    transcript = (
+        "मुझे अगर इसी मॉडल को रिमूव करना है तो मेरे पे एक कमांड है ओ लामा आर।"
+    )
+    answer = (
+        "The video mentions CLI commands.\\n"
+        "1. First command can remove a model.\\n"
+        "2. Another command can remove a model."
+    )
+
+    normalized, changes = normalize_verified_cli_command_answer(
+        answer,
+        _metadata(),
+        [_document(transcript)],
+    )
+
+    assert normalized == answer
+    assert changes == []
+
+
 def test_does_not_infer_rm_when_source_lacks_remove_semantics_even_if_answer_mentions_it():
     transcript = "ओ लामा आर कमांड के बारे में चर्चा होती है।"
     answer = "1. The CLI command is used to remove a model."
@@ -157,7 +196,7 @@ def test_preserves_unrelated_plural_word_actors():
     transcript = (
         "मुझे अगर इसी मॉडल को रिमूव करना है तो मेरे पे एक कमांड है ओ लामा आर।"
     )
-    answer = "The AI actors are realistic." + chr(10) + "The CLI command list includes an item used to remove a model: ओ लामा आर."
+    answer = "The AI actors are realistic." + chr(10) + "1. The CLI command is ओ लामा आर, used to remove a model."
 
     normalized, changes = normalize_verified_cli_command_answer(
         answer,
