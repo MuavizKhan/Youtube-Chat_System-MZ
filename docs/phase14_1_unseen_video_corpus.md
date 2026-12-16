@@ -68,19 +68,28 @@ git status --short
 ### 2. Validate code and tests
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest tests/test_browser_transcript_ingestion.py tests/test_indexing_metadata.py tests/test_extension_caption_ingestion.py tests/test_phase14_1_unseen_video_corpus.py -q
+.\.venv\Scripts\python.exe -m pytest tests/test_browser_transcript_ingestion.py tests/test_indexing_metadata.py tests/test_extension_caption_ingestion.py tests/test_phase14_1_unseen_video_corpus.py tests/test_phase14_1_automated_intake.py -q
 .\.venv\Scripts\python.exe -m pytest -q
 .\.venv\Scripts\python.exe -m compileall -q Backend tests scripts
-node --check chrome-extension/background.js
-node --check chrome-extension/content.js
 git diff --check
 ```
 
+The GitHub Actions workflow validates the Chrome extension JavaScript syntax. A local `node --check` is optional; Node.js is not required for the Python browser driver.
+
 Do not start candidate intake with failing tests or a dirty tree.
 
-### 3. Prepare the isolated backend and extension
+### 3. Install the optional browser automation dependency
 
-Copy `evaluation_data/phase14_1_unseen_video_corpus.template.json` to `evaluation_data/phase14_1_unseen_video_corpus.json`. Fill all 30 target slots with verified candidate metadata and mark each as accepted only after the player/browser checks above. Set `manifest_status` to `ready_for_acceptance` only after the whole selection matrix is satisfied. Commit the ready manifest before running acceptance.
+The regular application dependencies are unchanged. Install the separate pinned Playwright dependency and its bundled Chromium browser:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-phase14-automation.txt
+.\.venv\Scripts\python.exe -m playwright install chromium
+```
+
+The automation uses a dedicated persistent Playwright Chromium profile with this checkout's unpacked extension. It does not take over the user's normal Chrome profile. Playwright requires a persistent Chromium context for extension loading; see the [official extension guide](https://playwright.dev/python/docs/chrome-extensions).
+
+### 4. Start the isolated backend
 
 Set the namespace and frozen embedding model **before** starting the backend:
 
@@ -90,11 +99,42 @@ $env:HF_EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-
 .\.venv\Scripts\python.exe -m uvicorn Backend.app:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Reload the unpacked Chrome extension from this same checkout. Open each candidate in YouTube and allow automatic browser-caption capture/index preparation to finish. Do not proceed until status is ready and the selected language and caption type match. Inspect the experiment index's `metadata.json`; do not guess the capture method.
+Leave this terminal running. The automation will launch a separate Chromium window and load the repository extension.
 
-### 4. Run corpus acceptance
+### 5. Run automated candidate discovery, capture and indexing
 
-With the backend running and the committed ready manifest in the same checkout:
+In a second PowerShell terminal, from the repository root:
+
+```powershell
+$env:RAG_INDEX_NAMESPACE = "phase14-1-unseen-video-corpus-20261216"
+$env:HF_EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+.\.venv\Scripts\python.exe scripts/phase14_1_automated_intake.py
+```
+
+This is the bulk workflow; do **not** copy the blank template over the generated manifest and do not open videos manually. The script searches YouTube for each language/domain slot, opens candidate videos in its dedicated browser session, reads the actual player metadata and caption tracks, requests the exact language plus generated/manual variant through the extension, waits for the staged browser transcript and ready index to share the same fingerprint, and incrementally writes accepted slots to `evaluation_data/phase14_1_unseen_video_corpus.json`.
+
+The automation excludes all frozen benchmark/smoke IDs and both Phase 14.0 overview videos. It rejects live/invalid videos, missing caption tracks, wrong language/type, mismatched caption timelines, mismatched content-domain clues and channels that exceed the limit. It does not fall back to the backend transcript API for an exact-track bulk request. It retains candidate rejection reasons in a timestamped intake report. It stores no transcript text in the manifest or report.
+
+The browser window may show YouTube search results and candidate videos while the script works. Keep it open until the script exits. Public videos are the target; if YouTube requires a consent or sign-in action, complete that browser prompt once and let the run continue. A run can stop with fewer than 30 accepted cases if YouTube blocks discovery/capture or the required mix of both browser acquisition routes is unavailable. It preserves completed slots; rerun the same command to resume.
+
+The domain is inferred from multilingual player title/description clues. Speaking style is a metadata heuristic with a domain fallback, not an audio adjudication; accent/variety remains `not_assessed`. Review those fields before final acceptance.
+
+### 6. Commit the generated manifest and intake report
+
+After the automation reports `ready_for_acceptance`, commit both the generated 30-case manifest and its timestamped intake report so the subsequent clean-tree acceptance runner can start:
+
+```powershell
+git status --short
+git add evaluation_data/phase14_1_unseen_video_corpus.json evaluation_reports/phase14_1_automated_intake_*.json
+git commit -m "data: register Phase 14.1 automated corpus intake"
+git status --short
+```
+
+Do not commit a partial manifest as ready. If the script reports `automated_intake_in_progress`, review its report and rerun the intake after the recorded blockers are addressed.
+
+### 7. Run corpus acceptance
+
+With the backend still running and the committed ready manifest in the same checkout:
 
 ```powershell
 $env:RAG_INDEX_NAMESPACE = "phase14-1-unseen-video-corpus-20261216"
