@@ -538,6 +538,23 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
             const requestedGenerated = typeof requestedCapturePreferences.generated === "boolean"
                 ? requestedCapturePreferences.generated
                 : null;
+            const requestedAcquisitionMethod = String(
+                requestedCapturePreferences.acquisition_method || ""
+            ).trim();
+            const allowedAcquisitionMethods = new Set([
+                "youtube_player_timedtext",
+                "youtube_transcript_panel"
+            ]);
+            if (
+                requestedAcquisitionMethod &&
+                !allowedAcquisitionMethods.has(requestedAcquisitionMethod)
+            ) {
+                return {
+                    ok: false,
+                    code: "REQUESTED_CAPTURE_METHOD_INVALID",
+                    message: "The requested browser caption acquisition method is unsupported."
+                };
+            }
             const eligibleTracks = captionTracks.filter((track) => {
                 const languageMatches = !requestedLanguage ||
                     languageBase(track) === requestedLanguage;
@@ -1062,6 +1079,21 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                 };
             };
 
+            // Bulk intake can explicitly exercise the rendered transcript-panel
+            // route instead of depending on timed-text failure to reach this fallback.
+            if (requestedAcquisitionMethod === "youtube_transcript_panel") {
+                const panelCapture = await captureTranscriptFromPanel();
+                if (panelCapture.ok) {
+                    return panelCapture;
+                }
+                return {
+                    ok: false,
+                    code: panelCapture.code || "REQUESTED_CAPTURE_METHOD_UNAVAILABLE",
+                    message: "The requested transcript-panel route was unavailable. " +
+                        String(panelCapture.message || "")
+                };
+            }
+
             // Try up to six highest-priority tracks so one unavailable track does not
             // prevent the remaining preferred languages and fallbacks from being tried.
             const attempts = orderedTracks.slice(0, 6);
@@ -1155,6 +1187,17 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         ? "caption request timed out"
                         : String(error?.message || error));
                 }
+            }
+
+            // A forced timed-text request must not silently turn into a panel
+            // capture; the intake driver is balancing and auditing the exact route.
+            if (requestedAcquisitionMethod === "youtube_player_timedtext") {
+                return {
+                    ok: false,
+                    code: "REQUESTED_CAPTURE_METHOD_UNAVAILABLE",
+                    message: "The requested player timed-text route was unavailable. " +
+                        failures.join("; ")
+                };
             }
 
             // Prefer YouTube's own rendered transcript over returning a generic
@@ -1276,6 +1319,13 @@ function parseCaptionCapturePreferences(pageUrl) {
             url.searchParams.get("ytai_capture_language") || ""
         ).trim().toLowerCase();
         const generatedValue = url.searchParams.get("ytai_capture_generated");
+        const acquisitionMethod = String(
+            url.searchParams.get("ytai_capture_method") || ""
+        ).trim();
+        const allowedAcquisitionMethods = new Set([
+            "youtube_player_timedtext",
+            "youtube_transcript_panel"
+        ]);
         if (!language) {
             return {};
         }
@@ -1285,9 +1335,13 @@ function parseCaptionCapturePreferences(pageUrl) {
         if (generatedValue !== "true" && generatedValue !== "false") {
             return {};
         }
+        if (acquisitionMethod && !allowedAcquisitionMethods.has(acquisitionMethod)) {
+            return {};
+        }
         return {
             language: language.split("-", 1)[0],
-            generated: generatedValue === "true"
+            generated: generatedValue === "true",
+            ...(acquisitionMethod ? { acquisition_method: acquisitionMethod } : {})
         };
     } catch (_error) {
         return {};
