@@ -267,7 +267,13 @@ def read_player_info(page: Any, expected_video_id: str) -> dict[str, Any]:
             } catch (_) {}
             playerResponse = playerResponse || window.ytInitialPlayerResponse;
             const details = playerResponse?.videoDetails;
-            return details?.videoId === expectedId;
+            const tracks = playerResponse?.captions
+                ?.playerCaptionsTracklistRenderer?.captionTracks;
+            return (
+                details?.videoId === expectedId &&
+                Array.isArray(tracks) &&
+                tracks.length > 0
+            );
         }""",
         arg=expected_video_id,
         timeout=30000,
@@ -340,10 +346,69 @@ def request_json(url: str, timeout_seconds: float = 10.0) -> dict[str, Any] | No
     return payload if isinstance(payload, dict) else None
 
 
+def read_staged_capture(video_id: str) -> dict[str, Any] | None:
+    staged_path = (
+        PROJECT_ROOT
+        / "data"
+        / "browser_transcripts"
+        / f"{video_id}.json"
+    )
+    try:
+        payload = json.loads(staged_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict) or payload.get("video_id") != video_id:
+        return None
+    fingerprint = payload.get("fingerprint")
+    if not isinstance(fingerprint, str) or not FINGERPRINT_PATTERN.fullmatch(fingerprint):
+        return None
+    if language_base(payload.get("language_code")) not in {"en", "hi", "ar"}:
+        return None
+    if type(payload.get("is_generated")) is not bool:
+        return None
+    if payload.get("acquisition_method") not in ACQUISITION_METHODS:
+        return None
+    return {
+        "language_code": language_base(payload.get("language_code")),
+        "is_generated": payload["is_generated"],
+        "fingerprint": fingerprint,
+        "acquisition_method": payload["acquisition_method"],
+        "segment_count": len(payload.get("snippets") or []),
+    }
+
+
+def wait_for_staged_capture(
+    video_id: str,
+    *,
+    expected_language: str,
+    expected_generated: bool,
+    timeout_seconds: float,
+    poll_interval_seconds: float = 0.5,
+) -> tuple[dict[str, Any] | None, str | None]:
+    started = time.monotonic()
+    while time.monotonic() - started < timeout_seconds:
+        staged = read_staged_capture(video_id)
+        if (
+            staged
+            and staged["language_code"] == expected_language
+            and staged["is_generated"] is expected_generated
+            and staged["segment_count"] > 0
+        ):
+            return staged, None
+        time.sleep(poll_interval_seconds)
+    return None, (
+        "The extension did not stage the requested browser caption track "
+        f"({expected_language}, generated={expected_generated}) within "
+        f"{timeout_seconds:.0f} seconds."
+    )
+
+
 def wait_for_index(
     base_url: str,
     video_id: str,
     *,
+    expected_fingerprint: str,
+    vector_store_root: Path,
     total_timeout_seconds: float,
     capture_start_timeout_seconds: float,
     poll_interval_seconds: float,
@@ -359,7 +424,10 @@ def wait_for_index(
             if state in {"queued", "building"}:
                 observed_job = True
             if state == "ready" and payload.get("ready") is True:
-                return payload, None
+                metadata = read_index_metadata(video_id, vector_store_root) or {}
+                if metadata.get("transcript_fingerprint") == expected_fingerprint:
+                    return payload, None
+                observed_job = True
             if state == "failed":
                 return None, (
                     str(payload.get("error_message") or payload.get("error_code") or "Index job failed.")
@@ -369,7 +437,10 @@ def wait_for_index(
             return None, "The extension did not submit a browser-caption index job."
         time.sleep(poll_interval_seconds)
 
-    return None, f"Index did not become ready within {total_timeout_seconds:.0f} seconds."
+    return None, (
+        f"Index did not become ready with the staged transcript fingerprint "
+        f"within {total_timeout_seconds:.0f} seconds."
+    )
 
 
 def read_index_metadata(video_id: str, vector_store_root: Path) -> dict[str, Any] | None:
@@ -599,8 +670,6 @@ def run_automated_intake(
     }
     candidate_cache: dict[tuple[str, str], list[dict[str, str]]] = {}
     info_cache: dict[str, dict[str, Any]] = {}
-    track_cache: dict[str, dict[str, Any]] = {}
-    index_cache: dict[str, dict[str, Any]] = {}
     attempt_log: list[dict[str, Any]] = []
     slot_failures: list[str] = []
 
@@ -740,60 +809,80 @@ def run_automated_intake(
                             }
                         )
                         continue
-                    track_cache[video_id] = track
-
-                    metadata = index_cache.get(video_id)
-                    if metadata is None:
-                        if extract_video_id(page.url) != video_id or (
-                            f"ytai_capture_language={language}" not in page.url
-                        ):
-                            page.goto(
-                                candidate["video_url"]
-                                + "?"
-                                + urlencode(
-                                    {
-                                        "ytai_capture_language": language,
-                                        "ytai_capture_generated": (
-                                            "true" if slot["expected_generated"] else "false"
-                                        ),
-                                    }
-                                ),
-                                wait_until="domcontentloaded",
-                                timeout=45000,
-                            )
-                            page.wait_for_selector(
-                                "#youtube-ai-chat-launcher",
-                                timeout=20000,
-                            )
-                        status, failure = wait_for_index(
-                            base_url,
-                            video_id,
-                            total_timeout_seconds=index_timeout_seconds,
-                            capture_start_timeout_seconds=capture_start_timeout_seconds,
-                            poll_interval_seconds=2.0,
+                    expected_generated_value = (
+                        "true" if slot["expected_generated"] else "false"
+                    )
+                    current_query = parse_qs(urlparse(page.url).query)
+                    page_matches_request = (
+                        extract_video_id(page.url) == video_id
+                        and current_query.get("ytai_capture_language", [None])[0] == language
+                        and current_query.get("ytai_capture_generated", [None])[0]
+                            == expected_generated_value
+                    )
+                    if not page_matches_request:
+                        capture_url = candidate["video_url"] + "?" + urlencode(
+                            {
+                                "ytai_capture_language": language,
+                                "ytai_capture_generated": expected_generated_value,
+                            }
                         )
-                        if failure:
-                            attempt_log.append(
-                                {
-                                    "case_id": slot["case_id"],
-                                    "video_id": video_id,
-                                    "stage": "index",
-                                    "error": failure,
-                                }
-                            )
-                            continue
-                        metadata = read_index_metadata(video_id, VECTOR_STORE_ROOT)
-                        if metadata is None:
-                            attempt_log.append(
-                                {
-                                    "case_id": slot["case_id"],
-                                    "video_id": video_id,
-                                    "stage": "metadata",
-                                    "error": "The ready index did not contain metadata.json.",
-                                }
-                            )
-                            continue
-                        index_cache[video_id] = metadata
+                        page.goto(
+                            capture_url,
+                            wait_until="domcontentloaded",
+                            timeout=45000,
+                        )
+                        page.wait_for_selector(
+                            "#youtube-ai-chat-launcher",
+                            timeout=20000,
+                        )
+
+                    staged, failure = wait_for_staged_capture(
+                        video_id,
+                        expected_language=language,
+                        expected_generated=slot["expected_generated"],
+                        timeout_seconds=capture_start_timeout_seconds,
+                    )
+                    if failure or staged is None:
+                        attempt_log.append(
+                            {
+                                "case_id": slot["case_id"],
+                                "video_id": video_id,
+                                "stage": "browser_stage",
+                                "error": failure or "No valid staged browser caption capture.",
+                            }
+                        )
+                        continue
+
+                    status, failure = wait_for_index(
+                        base_url,
+                        video_id,
+                        expected_fingerprint=staged["fingerprint"],
+                        vector_store_root=VECTOR_STORE_ROOT,
+                        total_timeout_seconds=index_timeout_seconds,
+                        capture_start_timeout_seconds=capture_start_timeout_seconds,
+                        poll_interval_seconds=2.0,
+                    )
+                    if failure:
+                        attempt_log.append(
+                            {
+                                "case_id": slot["case_id"],
+                                "video_id": video_id,
+                                "stage": "index",
+                                "error": failure,
+                            }
+                        )
+                        continue
+                    metadata = read_index_metadata(video_id, VECTOR_STORE_ROOT)
+                    if metadata is None:
+                        attempt_log.append(
+                            {
+                                "case_id": slot["case_id"],
+                                "video_id": video_id,
+                                "stage": "metadata",
+                                "error": "The ready index did not contain metadata.json.",
+                            }
+                        )
+                        continue
 
                     valid, detail, method = validate_observed_index(metadata, slot)
                     if not valid:
