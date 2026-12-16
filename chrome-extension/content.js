@@ -2542,8 +2542,21 @@ function initialize() {
 
     createLauncher();
 
-    // Prepare the transcript/index while keeping the chat closed.
-    requestIndexPreparation(lastVideoId);
+    // The bulk-intake driver first inspects public player metadata without
+    // creating an index. It navigates again without this flag only after the
+    // candidate has passed language, track, domain and basic video checks.
+    let automatedInspectionOnly = false;
+    try {
+        automatedInspectionOnly =
+            new URL(window.location.href).searchParams.get("ytai_capture_inspect") === "1";
+    } catch (_error) {
+        automatedInspectionOnly = false;
+    }
+
+    if (!automatedInspectionOnly) {
+        // Prepare the transcript/index while keeping the chat closed.
+        requestIndexPreparation(lastVideoId);
+    }
 }
 
 
