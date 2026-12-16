@@ -252,3 +252,69 @@ def test_load_manifest_refuses_to_replace_unreadable_existing_data(tmp_path):
         intake._load_manifest(template_path, manifest_path)
 
     assert manifest_path.read_text(encoding="utf-8") == "{not valid json"
+
+
+
+def test_discover_candidates_scrolls_for_more_results_and_deduplicates():
+    class FakeLocator:
+        def __init__(self, page):
+            self.page = page
+
+        def evaluate_all(self, _script):
+            return self.page.result_batches[
+                min(self.page.scroll_count, len(self.page.result_batches) - 1)
+            ]
+
+    class FakePage:
+        def __init__(self):
+            self.scroll_count = 0
+            self.result_batches = [
+                [
+                    {
+                        "href": "https://www.youtube.com/watch?v=abcdefghijk",
+                        "title": "First candidate",
+                    },
+                    {
+                        "href": "https://www.youtube.com/watch?v=lmnopqrstuv",
+                        "title": "Second candidate",
+                    },
+                ],
+                [
+                    {
+                        "href": "https://www.youtube.com/watch?v=lmnopqrstuv",
+                        "title": "Duplicate second candidate",
+                    },
+                    {
+                        "href": "https://www.youtube.com/watch?v=wxyzABCDEFG",
+                        "title": "Third candidate",
+                    },
+                ],
+            ]
+
+        def goto(self, *_args, **_kwargs):
+            return None
+
+        def get_by_role(self, *_args, **_kwargs):
+            raise RuntimeError("No consent dialog")
+
+        def wait_for_selector(self, *_args, **_kwargs):
+            return None
+
+        def locator(self, _selector):
+            return FakeLocator(self)
+
+        def evaluate(self, *_args, **_kwargs):
+            self.scroll_count += 1
+
+        def wait_for_timeout(self, _milliseconds):
+            return None
+
+    page = FakePage()
+    candidates = intake.discover_candidates(page, "English tutorial", 3)
+
+    assert [candidate["video_id"] for candidate in candidates] == [
+        "abcdefghijk",
+        "lmnopqrstuv",
+        "wxyzABCDEFG",
+    ]
+    assert page.scroll_count == 1
