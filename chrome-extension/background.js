@@ -850,6 +850,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
 
                 let panel = expandedPanel();
                 let openedPanel = false;
+                let playerSelectedTrack = null;
                 if (requestedLanguage && orderedTracks.length) {
                     try {
                         const player = document.getElementById("movie_player");
@@ -861,6 +862,9 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                                 vssId: requestedTrack.vssId
                             });
                             await new Promise((resolve) => setTimeout(resolve, 350));
+                            if (typeof player.getOption === "function") {
+                                playerSelectedTrack = player.getOption("captions", "track");
+                            }
                         }
                     } catch (_error) {
                         // The transcript panel below remains the authority on
@@ -989,12 +993,24 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         const panelLanguage = panel.querySelector(
                             "ytd-transcript-footer-renderer #label-text"
                         )?.textContent?.trim() || "";
-                        const selectedTrack = orderedTracks.find((track) => {
+                        const panelSelectedTrack = orderedTracks.find((track) => {
                             const label = captionText(track).toLowerCase();
                             const panelLabel = panelLanguage.toLowerCase();
                             return panelLabel &&
                                 (panelLabel.includes(label) || label.includes(panelLabel));
-                        }) || (requestedLanguage ? null : orderedTracks[0] || null);
+                        });
+                        const playerSelectedMatch = playerSelectedTrack &&
+                            orderedTracks.find((track) =>
+                                playerSelectedTrack.languageCode === track.languageCode &&
+                                (playerSelectedTrack.kind || "") === (track.kind || "") &&
+                                (
+                                    !playerSelectedTrack.vssId ||
+                                    playerSelectedTrack.vssId === track.vssId
+                                )
+                            );
+                        const selectedTrack = panelSelectedTrack ||
+                            playerSelectedMatch ||
+                            (requestedLanguage ? null : orderedTracks[0] || null);
 
                         if (
                             requestedLanguage &&
