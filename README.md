@@ -131,9 +131,9 @@ The extension first reads caption tracks exposed by the active YouTube player in
 
 Browser-staged caption files are temporary local inputs under the data/browser_transcripts directory and are ignored by Git. Browser uploads are bounded separately from normal chat/feedback request bodies (16 MiB, 100,000 segments, and 1.5 million caption characters). Videos that are private, unavailable, blocked in the user's browser, or have no usable caption track still need an audio-transcription fallback; this caption-ingestion path does not claim to solve those cases automatically.
 
-## Supported transcript languages
+## Transcript language selection and verification
 
-Indexing prefers English captions, then falls back to Hindi, Urdu, and Arabic (in that order) when English is unavailable. The default embedding model is multilingual so English questions can search transcripts in these languages. This uses available YouTube captions; videos without captions in a supported language may still fail to index.
+Indexing prefers English captions, then falls back to Hindi, Urdu, and Arabic (in that order) when English is unavailable. The default embedding model is multilingual so English questions can search transcripts in these languages. Live end-to-end acceptance has verified English, Hindi, and Arabic caption paths. Urdu remains unverified against an actual publisher-uploaded Urdu-script caption track; although `ur` can be supplied as a language preference, do not describe Urdu as validated end-to-end support until that track passes. Videos without captions in a usable language may still fail to index.
 
 The embedding model is recorded in each index metadata file. Changing HF_EMBEDDING_MODEL makes indexes built with a different model stale; do not change the production model merely to run an experiment. Use the isolated namespace workflow below to compare models without overwriting the baseline indexes.
 
