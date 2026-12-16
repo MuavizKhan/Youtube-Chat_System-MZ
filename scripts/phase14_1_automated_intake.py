@@ -197,7 +197,7 @@ def extract_video_id(value: str) -> str | None:
         host = (parsed.hostname or "").lower()
         if host in {"youtu.be", "www.youtu.be"}:
             candidate = parsed.path.strip("/").split("/", 1)[0]
-        elif host.endswith("youtube.com"):
+        elif host in {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"}:
             query_id = parse_qs(parsed.query).get("v", [None])[0]
             if query_id:
                 candidate = query_id
