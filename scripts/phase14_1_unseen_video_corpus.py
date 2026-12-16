@@ -1,8 +1,9 @@
 """Live acceptance runner for the Phase 14.1 unseen-video indexing corpus.
 
-Candidates must first be opened in the active YouTube browser and indexed by
-the unpacked extension. This runner audits persisted metadata and verifies
-repeat-index reuse; it never calls the chat model/provider.
+Candidates must first be captured and indexed by the unpacked extension,
+normally through scripts/phase14_1_automated_intake.py. This runner audits
+persisted metadata and verifies repeat-index reuse; it never calls the chat
+model/provider.
 """
 from __future__ import annotations
 
