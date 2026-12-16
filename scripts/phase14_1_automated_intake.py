@@ -940,10 +940,19 @@ def run_automated_intake(
                             wait_until="domcontentloaded",
                             timeout=45000,
                         )
-                        page.wait_for_selector(
-                            "#youtube-ai-chat-launcher",
-                            timeout=20000,
+                    else:
+                        # A previous visit to this exact URL may already have
+                        # completed or failed while the SPA content script still
+                        # remembers that video as ready. Reload to create a fresh
+                        # document and guarantee another exact-track request.
+                        page.reload(
+                            wait_until="domcontentloaded",
+                            timeout=45000,
                         )
+                    page.wait_for_selector(
+                        "#youtube-ai-chat-launcher",
+                        timeout=20000,
+                    )
 
                     staged, failure = wait_for_staged_capture(
                         video_id,
