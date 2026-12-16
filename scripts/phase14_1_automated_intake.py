@@ -943,11 +943,28 @@ def run_automated_intake(
                                 "ytai_capture_generated": expected_generated_value,
                             }
                         )
-                        page.goto(
-                            capture_url,
-                            wait_until="domcontentloaded",
-                            timeout=45000,
-                        )
+                        if (
+                            extract_video_id(page.url) == video_id
+                            and current_query.get("ytai_capture_inspect", [None])[0] == "1"
+                        ):
+                            # Change only the query string without triggering
+                            # YouTube SPA navigation; a full reload then causes
+                            # the extension's document initializer to capture
+                            # the requested track exactly once.
+                            page.evaluate(
+                                "(targetUrl) => window.history.replaceState({}, '', targetUrl)",
+                                capture_url,
+                            )
+                            page.reload(
+                                wait_until="domcontentloaded",
+                                timeout=45000,
+                            )
+                        else:
+                            page.goto(
+                                capture_url,
+                                wait_until="domcontentloaded",
+                                timeout=45000,
+                            )
                     else:
                         # A previous visit to this exact URL may already have
                         # completed or failed while the SPA content script still
