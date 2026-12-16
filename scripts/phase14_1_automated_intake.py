@@ -85,6 +85,65 @@ DOMAIN_STYLE_DEFAULTS = {
     "culture_history_arts": "documentary_narration",
 }
 
+DOMAIN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "interviews_podcasts",
+        re.compile(
+            r"podcast|interview|conversation|fireside|"
+            r"साक्षात्कार|बातचीत|पॉडकास्ट|"
+            r"مقابلة|بودكاست|حوار|لقاء",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "news_explainers",
+        re.compile(
+            r"\bnews\b|headlines|bulletin|breaking|current affairs|"
+            r"समाचार|खबर|न्यूज़|चुनाव|राजनीति|"
+            r"أخبار|عاجل|نشرة|انتخابات|سياسة",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "science_technology",
+        re.compile(
+            r"science|technology|\btech\b|artificial intelligence|\bAI\b|"
+            r"physics|chemistry|biology|space|computer|programming|"
+            r"विज्ञान|तकनीक|टेक्नोलॉजी|कंप्यूटर|अंतरिक्ष|"
+            r"علوم|تكنولوجيا|تقنية|ذكاء اصطناعي|فيزياء|كيمياء",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "business_workplace",
+        re.compile(
+            r"business|workplace|career|economy|finance|entrepreneur|startup|market|"
+            r"व्यापार|व्यवसाय|करियर|अर्थव्यवस्था|वित्त|नौकरी|स्टार्टअप|"
+            r"الأعمال|اقتصاد|وظائف|ريادة|سوق|شركة|مال",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "culture_history_arts",
+        re.compile(
+            r"history|historical|culture|arts?|music|literature|film|cinema|"
+            r"civilization|ancient|biography|"
+            r"इतिहास|संस्कृति|कला|संगीत|साहित्य|फिल्म|सभ्यता|"
+            r"تاريخ|ثقافة|فنون|موسيقى|أدب|سينما|حضارة",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "education_tutorials",
+        re.compile(
+            r"tutorial|course|lesson|lecture|class|learn|how to|explained|"
+            r"शिक्षा|पाठ|सीखें|ट्यूटोरियल|कोर्स|कक्षा|"
+            r"تعليم|درس|تعلم|دورة|شرح|محاضرة",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
 STYLE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "interview_podcast",
@@ -200,8 +259,17 @@ def classify_timeline(span_seconds: float) -> str:
     return "medium"
 
 
+def infer_content_domain(title: str, description: str) -> str | None:
+    """Infer a content domain from player title/description, not search position alone."""
+    searchable = f"{title}\n{description[:12000]}"
+    for domain, pattern in DOMAIN_PATTERNS:
+        if pattern.search(searchable):
+            return domain
+    return None
+
+
 def infer_speaking_style(title: str, description: str, domain: str) -> str:
-    """Use explicit title/description clues, with a documented search-intent fallback."""
+    """Infer style from metadata clues, falling back to the domain's search intent."""
     searchable = f"{title}\n{description[:8000]}"
     for style, pattern in STYLE_PATTERNS:
         if pattern.search(searchable):
@@ -568,9 +636,10 @@ def _case_from_observation(
             f"{slot['expected_language_code']} caption track "
             f"({'auto-generated' if slot['expected_generated'] else 'publisher-uploaded'}); "
             f"the ready index independently confirmed browser source, {method}, "
-            f"and a {span:.1f}s caption timeline. Content domain follows the "
-            "language-specific discovery query. Speaking style is inferred from "
-            "the video title/description and query intent; accent/variety was not assessed."
+            f"and a {span:.1f}s caption timeline. Content domain follows a "
+            "multilingual player title/description classifier. Speaking style is "
+            "inferred from title/description clues and may use the domain fallback; "
+            "accent/variety was not assessed."
         ),
     }
 
@@ -792,6 +861,24 @@ def run_automated_intake(
                     if info.get("is_live") or int(info.get("length_seconds") or 0) <= 0:
                         continue
                     if not info.get("title") or not info.get("channel_name") or not info.get("channel_id"):
+                        continue
+
+                    observed_domain = infer_content_domain(
+                        str(info.get("title") or ""),
+                        str(info.get("description") or ""),
+                    )
+                    if observed_domain != domain:
+                        attempt_log.append(
+                            {
+                                "case_id": slot["case_id"],
+                                "video_id": video_id,
+                                "stage": "domain_filter",
+                                "reason": (
+                                    f"Player metadata mapped to {observed_domain!r}, "
+                                    f"not requested domain {domain!r}."
+                                ),
+                            }
+                        )
                         continue
 
                     track = find_requested_track(
