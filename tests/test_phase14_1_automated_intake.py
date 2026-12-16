@@ -1,4 +1,5 @@
 import json
+from collections import Counter
 
 import pytest
 
@@ -71,6 +72,20 @@ def test_find_requested_track_does_not_silently_choose_wrong_variant():
 )
 def test_classify_timeline_uses_caption_span_boundaries(span, expected):
     assert intake.classify_timeline(span) == expected
+
+
+def test_required_capture_method_targets_each_unmet_route_then_stops():
+    counts = Counter()
+    assert intake.required_capture_method("en", counts) == "youtube_player_timedtext"
+
+    counts["en:youtube_player_timedtext"] = 2
+    assert intake.required_capture_method("en", counts) == "youtube_transcript_panel"
+
+    counts["en:youtube_transcript_panel"] = 2
+    assert intake.required_capture_method("en", counts) is None
+
+    # Route balancing is language-scoped.
+    assert intake.required_capture_method("hi", counts) == "youtube_player_timedtext"
 
 
 @pytest.mark.parametrize(
