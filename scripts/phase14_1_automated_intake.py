@@ -301,29 +301,41 @@ def discover_candidates(page: Any, query: str, limit: int) -> list[dict[str, str
         "a#video-title[href]",
         timeout=25000,
     )
-    rows = page.locator("a#video-title[href]").evaluate_all(
-        """elements => elements.map(element => ({
-            href: element.href || "",
-            title: element.getAttribute("title") || element.textContent || ""
-        }))"""
-    )
+    locator = page.locator("a#video-title[href]")
     candidates: list[dict[str, str]] = []
     seen: set[str] = set()
-    for row in rows:
-        href = str(row.get("href") or "")
-        video_id = extract_video_id(href)
-        if not video_id or video_id in seen:
-            continue
-        seen.add(video_id)
-        candidates.append(
-            {
-                "video_id": video_id,
-                "video_url": f"https://www.youtube.com/watch?v={video_id}",
-                "search_title": re.sub(r"\s+", " ", row.get("title", "")).strip(),
-            }
+    stagnant_rounds = 0
+    for _ in range(12):
+        rows = locator.evaluate_all(
+            """elements => elements.map(element => ({
+                href: element.href || "",
+                title: element.getAttribute("title") || element.textContent || ""
+            }))"""
         )
-        if len(candidates) >= limit:
+        previous_count = len(candidates)
+        for row in rows:
+            href = str(row.get("href") or "")
+            video_id = extract_video_id(href)
+            if not video_id or video_id in seen:
+                continue
+            seen.add(video_id)
+            candidates.append(
+                {
+                    "video_id": video_id,
+                    "video_url": f"https://www.youtube.com/watch?v={video_id}",
+                    "search_title": re.sub(r"\s+", " ", row.get("title", "")).strip(),
+                }
+            )
+            if len(candidates) >= limit:
+                return candidates
+        if len(candidates) == previous_count:
+            stagnant_rounds += 1
+        else:
+            stagnant_rounds = 0
+        if stagnant_rounds >= 2:
             break
+        page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
+        page.wait_for_timeout(750)
     return candidates
 
 
@@ -750,7 +762,7 @@ def run_automated_intake(
         channel_counts,
         route_counts,
         _route_counts_by_language,
-        _style_counts_by_language,
+        style_counts_by_language,
     ) = _existing_accepted_state(manifest, VECTOR_STORE_ROOT)
 
     # Resume accepted slots without changing their identity.
@@ -1057,6 +1069,35 @@ def run_automated_intake(
                     if channel_counts[channel_id] >= 2:
                         continue
 
+                    speaking_style = _style_for_case(info, domain)
+                    language_styles = {
+                        key.split(":", 1)[1]
+                        for key, count in style_counts_by_language.items()
+                        if count > 0 and key.startswith(f"{language}:")
+                    }
+                    all_styles = {
+                        key.split(":", 1)[1]
+                        for key, count in style_counts_by_language.items()
+                        if count > 0
+                    }
+                    if (
+                        (len(language_styles) < 2 and speaking_style in language_styles)
+                        or (len(all_styles) < 4 and speaking_style in all_styles)
+                    ):
+                        attempt_log.append(
+                            {
+                                "case_id": slot["case_id"],
+                                "video_id": video_id,
+                                "stage": "speaking_style_balance",
+                                "reason": (
+                                    f"Player metadata inferred {speaking_style}; "
+                                    "a new style is needed to satisfy the per-language "
+                                    "and overall style-diversity requirements."
+                                ),
+                            }
+                        )
+                        continue
+
                     case = _case_from_observation(
                         slot,
                         info,
@@ -1072,6 +1113,9 @@ def run_automated_intake(
                     used_video_ids.add(video_id)
                     channel_counts[channel_id] += 1
                     route_counts[route_key] += 1
+                    style_counts_by_language[
+                        f"{language}:{speaking_style}"
+                    ] += 1
                     accepted_case_ids.add(slot["case_id"])
                     accepted = True
                     _write_json_atomic(manifest_path, manifest)
@@ -1163,7 +1207,7 @@ def main() -> int:
     parser.add_argument("--template", type=Path, default=TEMPLATE_PATH)
     parser.add_argument("--manifest", type=Path, default=MANIFEST_PATH)
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
-    parser.add_argument("--max-results-per-search", type=int, default=20)
+    parser.add_argument("--max-results-per-search", type=int, default=50)
     parser.add_argument("--index-timeout-seconds", type=float, default=600.0)
     parser.add_argument("--capture-start-timeout-seconds", type=float, default=90.0)
     args = parser.parse_args()
