@@ -16,6 +16,7 @@ import re
 import sys
 import tempfile
 import time
+import uuid
 from collections import Counter
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -344,7 +345,7 @@ def read_player_info(page: Any, expected_video_id: str) -> dict[str, Any]:
             );
         }""",
         arg=expected_video_id,
-        timeout=30000,
+        timeout=15000,
     )
     info = page.evaluate(
         """() => {
@@ -1096,9 +1097,10 @@ def run_automated_intake(
                 ),
             }
             REPORT_DIRECTORY.mkdir(parents=True, exist_ok=True)
-            stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
+            report_id = uuid.uuid4().hex[:8]
             report_path = REPORT_DIRECTORY / (
-                f"phase14_1_automated_intake_{stamp}.json"
+                f"phase14_1_automated_intake_{stamp}-{report_id}.json"
             )
             _write_json_atomic(report_path, report)
             report["report_path"] = str(report_path)
