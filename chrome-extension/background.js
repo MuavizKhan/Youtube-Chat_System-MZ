@@ -243,6 +243,7 @@ chrome.runtime.onMessage.addListener(
             dispatchIndexPreparation(
                 videoId,
                 sender?.tab?.id,
+                senderUrl,
                 sendResponse
             );
             return true;
@@ -425,7 +426,7 @@ chrome.runtime.onMessage.addListener(
  // 3. PREPARE VIDEO INDEX
  // ============================================================
 
-async function fetchBrowserTranscriptFromTab(tabId, videoId) {
+async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences = {}) {
     if (typeof tabId !== "number" || !chrome.scripting?.executeScript) {
         throw new Error("Browser caption capture is unavailable in this extension context.");
     }
@@ -433,8 +434,8 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId) {
     const results = await chrome.scripting.executeScript({
         target: { tabId },
         world: "MAIN",
-        args: [videoId],
-        func: async (expectedVideoId) => {
+        args: [videoId, capturePreferences],
+        func: async (expectedVideoId, requestedCapturePreferences = {}) => {
             const currentVideoId = () => {
                 try {
                     const pageUrl = new URL(window.location.href);
@@ -531,7 +532,29 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId) {
             const languagePriority = ["en", "hi", "ur", "ar"];
             const languageBase = (track) =>
                 String(track.languageCode || "").toLowerCase().split("-")[0];
-            const orderedTracks = [...captionTracks].sort((first, second) => {
+            const requestedLanguage = String(
+                requestedCapturePreferences.language || ""
+            ).trim().toLowerCase().split("-", 1)[0];
+            const requestedGenerated = typeof requestedCapturePreferences.generated === "boolean"
+                ? requestedCapturePreferences.generated
+                : null;
+            const eligibleTracks = captionTracks.filter((track) => {
+                const languageMatches = !requestedLanguage ||
+                    languageBase(track) === requestedLanguage;
+                const generatedMatches = requestedGenerated === null ||
+                    (track.kind === "asr") === requestedGenerated;
+                return languageMatches && generatedMatches;
+            });
+            if (requestedLanguage && eligibleTracks.length === 0) {
+                return {
+                    ok: false,
+                    code: "REQUESTED_CAPTION_TRACK_NOT_FOUND",
+                    message: "The player does not expose the requested " +
+                        requestedLanguage + " caption track and variant."
+                };
+            }
+            const tracksForCapture = requestedLanguage ? eligibleTracks : captionTracks;
+            const orderedTracks = [...tracksForCapture].sort((first, second) => {
                 const firstLanguage = languagePriority.indexOf(languageBase(first));
                 const secondLanguage = languagePriority.indexOf(languageBase(second));
                 const firstRank = firstLanguage < 0 ? languagePriority.length : firstLanguage;
@@ -827,6 +850,24 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId) {
 
                 let panel = expandedPanel();
                 let openedPanel = false;
+                if (requestedLanguage && orderedTracks.length) {
+                    try {
+                        const player = document.getElementById("movie_player");
+                        const requestedTrack = orderedTracks[0];
+                        if (player && typeof player.setOption === "function") {
+                            player.setOption("captions", "track", {
+                                languageCode: requestedTrack.languageCode,
+                                kind: requestedTrack.kind,
+                                vssId: requestedTrack.vssId
+                            });
+                            await new Promise((resolve) => setTimeout(resolve, 350));
+                        }
+                    } catch (_error) {
+                        // The transcript panel below remains the authority on
+                        // whether YouTube actually selected the requested track.
+                    }
+                    panel = expandedPanel();
+                }
                 if (!panelHasSegments(panel)) {
                     let showButton = document.querySelector(
                         "ytd-video-description-transcript-section-renderer button, " +
@@ -953,7 +994,26 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId) {
                             const panelLabel = panelLanguage.toLowerCase();
                             return panelLabel &&
                                 (panelLabel.includes(label) || label.includes(panelLabel));
-                        }) || orderedTracks[0] || null;
+                        }) || (requestedLanguage ? null : orderedTracks[0] || null);
+
+                        if (
+                            requestedLanguage &&
+                            (
+                                !selectedTrack ||
+                                languageBase(selectedTrack) !== requestedLanguage ||
+                                (
+                                    requestedGenerated !== null &&
+                                    (selectedTrack.kind === "asr") !== requestedGenerated
+                                )
+                            )
+                        ) {
+                            return {
+                                ok: false,
+                                code: "TRANSCRIPT_PANEL_TRACK_MISMATCH",
+                                message: "The rendered transcript panel did not confirm the requested caption language and variant."
+                            };
+                        }
+
                         const closeButton = panel.querySelector(
                             "yt-icon-button#visibility-button button, " +
                             "button[aria-label*='Close' i], [role='button'][aria-label*='Close' i]"
@@ -1193,7 +1253,33 @@ async function postBrowserTranscript(transcript) {
 }
 
 
-function dispatchIndexPreparation(videoId, tabId, sendResponse) {
+function parseCaptionCapturePreferences(pageUrl) {
+    try {
+        const url = new URL(pageUrl);
+        const language = String(
+            url.searchParams.get("ytai_capture_language") || ""
+        ).trim().toLowerCase();
+        const generatedValue = url.searchParams.get("ytai_capture_generated");
+        if (!language) {
+            return {};
+        }
+        if (!/^[a-z]{2,3}(?:-[a-z0-9]+)*$/i.test(language)) {
+            return {};
+        }
+        if (generatedValue !== "true" && generatedValue !== "false") {
+            return {};
+        }
+        return {
+            language: language.split("-", 1)[0],
+            generated: generatedValue === "true"
+        };
+    } catch (_error) {
+        return {};
+    }
+}
+
+
+function dispatchIndexPreparation(videoId, tabId, pageUrl, sendResponse) {
     let pending = indexPreparationFlights.get(videoId);
     if (!pending) {
         let resolveFlight;
@@ -1202,7 +1288,12 @@ function dispatchIndexPreparation(videoId, tabId, sendResponse) {
         });
         indexPreparationFlights.set(videoId, pending);
 
-        void handleIndexPreparation(videoId, tabId, resolveFlight).catch((error) => {
+        void handleIndexPreparation(
+            videoId,
+            tabId,
+            pageUrl,
+            resolveFlight
+        ).catch((error) => {
             resolveFlight({
                 success: false,
                 error: String(error?.message || error || "Video preparation failed.")
@@ -1227,7 +1318,8 @@ function dispatchIndexPreparation(videoId, tabId, sendResponse) {
 }
 
 
-async function handleIndexPreparation(videoId, tabId, sendResponse) {
+async function handleIndexPreparation(videoId, tabId, pageUrl, sendResponse) {
+    const capturePreferences = parseCaptionCapturePreferences(pageUrl);
     // Skip browser acquisition only when the index is already ready.
     // An active server-backed job can still be upgraded to browser captions.
     try {
@@ -1263,7 +1355,11 @@ async function handleIndexPreparation(videoId, tabId, sendResponse) {
     let browserFailure = null;
     let browserFailureStage = "capture";
     try {
-        const transcript = await fetchBrowserTranscriptFromTab(tabId, videoId);
+        const transcript = await fetchBrowserTranscriptFromTab(
+            tabId,
+            videoId,
+            capturePreferences
+        );
         browserFailureStage = "upload";
         const data = await postBrowserTranscript(transcript);
         sendResponse({
@@ -1295,6 +1391,20 @@ async function handleIndexPreparation(videoId, tabId, sendResponse) {
                 browserErrorMessage: browserFailure.message
             }
         );
+    }
+
+    // A bulk-intake request names an exact language and generated/manual
+    // variant. Never fall back to the server API, which could silently select
+    // a different track and contaminate that corpus slot.
+    if (capturePreferences.language) {
+        sendResponse({
+            success: false,
+            video_id: videoId,
+            error_code: browserFailure?.code || "BROWSER_CAPTURE_FAILED",
+            error: browserFailure?.message ||
+                "The requested browser caption track could not be captured."
+        });
+        return;
     }
 
     // Keep the existing transcript API as a fallback when the active player
