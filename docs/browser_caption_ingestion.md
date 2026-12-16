@@ -65,19 +65,21 @@ chunking, embeddings or answer generation.
 
 ## Automated corpus intake and exact track requests
 
-The Phase 14.1 bulk-intake runner can request a specific player caption language
-and generated/manual variant by navigating to a video URL containing the
-internal `ytai_capture_language` and `ytai_capture_generated` query values.
-The extension validates those values against the current player's caption-track
-list, selects the requested track where YouTube exposes that control, and uses
-the rendered transcript panel as the fallback when timed-text retrieval is
-proof-token gated.
+The Phase 14.1 bulk-intake runner can request a specific player caption language,
+generated/manual variant, and acquisition route by navigating to a video URL
+containing the internal `ytai_capture_language`, `ytai_capture_generated`,
+and optional `ytai_capture_method` query values. The extension validates the
+language and track type against the current player's caption-track list. It can
+either request the direct player timed-text route or explicitly exercise the
+rendered transcript-panel route.
 
 For these exact-track requests, the extension fails closed: it does not silently
-choose a different caption language or variant and does not fall back to the
-backend's public transcript API. The intake runner also waits until the staged
-browser transcript fingerprint and the ready FAISS index fingerprint match
-before it registers a candidate. Ordinary user visits without these request
+choose a different caption language, track variant, or explicitly requested
+acquisition route, and it does not fall back to the backend's public transcript
+API. The intake runner requests each browser route until that route has at least
+two accepted examples per language. It waits until the staged browser transcript
+fingerprint and the ready FAISS index fingerprint match before registering a
+candidate. Ordinary user visits without these request
 parameters retain the existing best-effort capture behavior.
 
 Run `scripts/phase14_1_automated_intake.py` as documented in
