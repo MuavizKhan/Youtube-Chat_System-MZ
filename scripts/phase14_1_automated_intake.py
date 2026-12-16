@@ -261,6 +261,17 @@ def classify_timeline(span_seconds: float) -> str:
     return "medium"
 
 
+def required_capture_method(
+    language: str,
+    route_counts: Counter[str],
+) -> str | None:
+    """Choose a real browser route that is still below its per-language minimum."""
+    for method in ACQUISITION_METHODS:
+        if route_counts[f"{language}:{method}"] < 2:
+            return method
+    return None
+
+
 def infer_content_domain(title: str, description: str) -> str | None:
     """Infer a content domain from player title/description, not search position alone."""
     searchable = f"{title}\n{description[:12000]}"
@@ -465,6 +476,7 @@ def wait_for_staged_capture(
     expected_language: str,
     expected_generated: bool,
     timeout_seconds: float,
+    expected_acquisition_method: str | None = None,
     poll_interval_seconds: float = 0.5,
 ) -> tuple[dict[str, Any] | None, str | None]:
     started = time.monotonic()
@@ -475,6 +487,10 @@ def wait_for_staged_capture(
             and staged["language_code"] == expected_language
             and staged["is_generated"] is expected_generated
             and staged["segment_count"] > 0
+            and (
+                expected_acquisition_method is None
+                or staged["acquisition_method"] == expected_acquisition_method
+            )
         ):
             return staged, None
         time.sleep(poll_interval_seconds)
@@ -929,19 +945,25 @@ def run_automated_intake(
                     expected_generated_value = (
                         "true" if slot["expected_generated"] else "false"
                     )
+                    requested_method = required_capture_method(language, route_counts)
                     current_query = parse_qs(urlparse(page.url).query)
                     page_matches_request = (
                         extract_video_id(page.url) == video_id
                         and current_query.get("ytai_capture_language", [None])[0] == language
                         and current_query.get("ytai_capture_generated", [None])[0]
                             == expected_generated_value
+                        and current_query.get("ytai_capture_method", [None])[0]
+                            == requested_method
                     )
                     if not page_matches_request:
+                        capture_parameters = {
+                            "ytai_capture_language": language,
+                            "ytai_capture_generated": expected_generated_value,
+                        }
+                        if requested_method:
+                            capture_parameters["ytai_capture_method"] = requested_method
                         capture_url = candidate["video_url"] + "?" + urlencode(
-                            {
-                                "ytai_capture_language": language,
-                                "ytai_capture_generated": expected_generated_value,
-                            }
+                            capture_parameters
                         )
                         if extract_video_id(page.url) == video_id:
                             # YouTube may treat a same-video query change as SPA
@@ -982,6 +1004,7 @@ def run_automated_intake(
                         expected_language=language,
                         expected_generated=slot["expected_generated"],
                         timeout_seconds=capture_start_timeout_seconds,
+                        expected_acquisition_method=requested_method,
                     )
                     if failure or staged is None:
                         attempt_log.append(
