@@ -55,15 +55,18 @@ Do not copy or commit complete third-party transcript text. The corpus needs vid
 
 ### 1. Sync and verify the branch
 
-From the repository root in PowerShell:
+From the repository root in PowerShell. The initial local template commit may be one commit ahead of the remote branch, so rebase it rather than using `--ff-only`:
 
 ```powershell
+git status --short
 git fetch origin
 git switch phase/14-1-unseen-video-corpus-20261216
-git pull --ff-only
+git pull --rebase origin phase/14-1-unseen-video-corpus-20261216
 git rev-parse HEAD
 git status --short
 ```
+
+Do not reset or discard the local candidate manifest commit. If the rebase reports a conflict in `evaluation_data/phase14_1_unseen_video_corpus.json`, stop and preserve the file; do not resolve it by accepting the blank template.
 
 ### 2. Validate code and tests
 
