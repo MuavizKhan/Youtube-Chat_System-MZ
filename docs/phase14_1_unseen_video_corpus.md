@@ -36,7 +36,13 @@ Both browser capture routes must appear in the final indexed corpus:
 - `youtube_player_timedtext`: ordinary timed-text retrieval from the active player.
 - `youtube_transcript_panel`: captions captured from YouTube's rendered transcript panel.
 
-Require at least two examples of each route per language. The extension now persists this distinction additively as `transcript_acquisition_method`; legacy indexes and older extension clients remain compatible.
+Require at least two examples of each route per language. The automated intake
+driver now explicitly requests whichever route is still below its per-language
+minimum and fails closed if that route is unavailable for a candidate. This
+prevents route coverage from depending only on whether timed-text happens to
+fail. The extension persists the observed route as
+`transcript_acquisition_method`; legacy indexes and older extension clients
+remain compatible.
 
 ## Candidate admission
 
