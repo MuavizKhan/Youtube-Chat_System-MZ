@@ -170,3 +170,15 @@ def test_bulk_capture_does_not_reuse_an_index_before_requested_track_is_captured
     assert "!capturePreferences.language" in background
     assert "if (capturePreferences.language)" in background
     assert "Never fall back to the server API" in background
+
+
+
+@pytest.mark.unit
+def test_automated_capture_request_retries_even_when_same_video_is_already_ready():
+    content = (ROOT / "chrome-extension" / "content.js").read_text(encoding="utf-8")
+
+    assert "function hasAutomatedCaptureRequest()" in content
+    assert 'pageUrl.searchParams.has("ytai_capture_language")' in content
+    assert 'pageUrl.searchParams.has("ytai_capture_generated")' in content
+    assert "const automatedCaptureRequested = hasAutomatedCaptureRequest()" in content
+    assert "!automatedCaptureRequested" in content
