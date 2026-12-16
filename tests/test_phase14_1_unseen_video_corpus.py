@@ -1,4 +1,3 @@
-import json
 import subprocess
 import sys
 from pathlib import Path
@@ -85,7 +84,7 @@ def test_validate_manifest_rejects_existing_benchmark_video():
     manifest["cases"][0]["video_url"] = (
         f"https://www.youtube.com/watch?v={protected_id}"
     )
-    with pytest.raises(ValueError, match="already in the benchmark"):
+    with pytest.raises(ValueError, match="frozen benchmark, smoke, or Phase 14.0 validation"):
         validate_manifest(manifest)
 
 
@@ -93,15 +92,16 @@ def test_validate_manifest_rejects_phase11_smoke_video():
     manifest = make_manifest()
     manifest["cases"][0]["video_id"] = "k1vQz0Pedfs"
     manifest["cases"][0]["video_url"] = "https://www.youtube.com/watch?v=k1vQz0Pedfs"
-    with pytest.raises(ValueError, match="already in the benchmark or Phase 11.0 smoke"):
+    with pytest.raises(ValueError, match="frozen benchmark, smoke, or Phase 14.0 validation"):
         validate_manifest(manifest)
 
 
 
-def test_validate_manifest_rejects_phase14_overview_validation_video():
+@pytest.mark.parametrize("video_id", ["YcAYmIFtA0o", "OlLEyrOHiM8"])
+def test_validate_manifest_rejects_phase14_overview_validation_videos(video_id):
     manifest = make_manifest()
-    manifest["cases"][0]["video_id"] = "YcAYmIFtA0o"
-    manifest["cases"][0]["video_url"] = "https://www.youtube.com/watch?v=YcAYmIFtA0o"
+    manifest["cases"][0]["video_id"] = video_id
+    manifest["cases"][0]["video_url"] = f"https://www.youtube.com/watch?v={video_id}"
     with pytest.raises(ValueError, match="frozen benchmark, smoke, or Phase 14.0 validation"):
         validate_manifest(manifest)
 
