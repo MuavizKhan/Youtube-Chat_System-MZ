@@ -51,6 +51,7 @@ SMOKE_MANIFEST = (
 )
 VIDEO_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{11}$")
 FINGERPRINT_PATTERN = re.compile(r"^[0-9a-f]{64}$")
+PHASE14_0_VALIDATION_VIDEO_IDS = {"YcAYmIFtA0o", "OlLEyrOHiM8"}
 
 LANGUAGES = ("en", "hi", "ar")
 TIMELINE_COUNTS_PER_LANGUAGE = {"short": 3, "medium": 4, "long": 3}
@@ -80,7 +81,7 @@ REQUIRED_FILES = ("index.faiss", "index.pkl", "metadata.json")
 
 
 def _protected_video_ids() -> set[str]:
-    protected = set(VIDEO_BENCHMARKS)
+    protected = set(VIDEO_BENCHMARKS) | PHASE14_0_VALIDATION_VIDEO_IDS
     payload = json.loads(SMOKE_MANIFEST.read_text(encoding="utf-8"))
     for case in payload.get("cases", []):
         video_id = case.get("video_id")
@@ -146,7 +147,7 @@ def validate_manifest(manifest: dict[str, Any]) -> list[dict[str, Any]]:
             raise ValueError(f"{case_id}: duplicate video_id {video_id}.")
         if video_id in protected:
             raise ValueError(
-                f"{case_id}: {video_id} is already in the benchmark or Phase 11.0 smoke corpus."
+                f"{case_id}: {video_id} is already in a frozen benchmark, smoke, or Phase 14.0 validation set."
             )
         seen_ids.add(video_id)
 
