@@ -100,9 +100,9 @@ def test_parallel_tabs_share_one_index_preparation_per_video():
     background = BACKGROUND.read_text(encoding="utf-8")
 
     assert "const indexPreparationFlights = new Map()" in background
-    assert "function dispatchIndexPreparation(videoId, tabId, sendResponse)" in background
+    assert "function dispatchIndexPreparation(videoId, tabId, pageUrl, sendResponse)" in background
     assert "dispatchIndexPreparation(" in background
-    assert "handleIndexPreparation(videoId, tabId, resolveFlight)" in background
+    assert "async function handleIndexPreparation(videoId, tabId, pageUrl, sendResponse)" in background
 
 
 def test_index_status_polling_uses_backoff_and_prevents_overlapping_requests():
@@ -145,3 +145,28 @@ def test_ready_index_without_video_metadata_is_upgraded_from_browser_context():
     assert "current.video_metadata_available === true" in background
     assert "video_metadata_available" in app
     assert "get_index_video_metadata(result.video_id)" in app
+
+
+
+@pytest.mark.unit
+def test_bulk_intake_can_select_exact_player_caption_language_and_track_type():
+    background = BACKGROUND.read_text(encoding="utf-8")
+
+    assert "function parseCaptionCapturePreferences(pageUrl)" in background
+    assert 'url.searchParams.get("ytai_capture_language")' in background
+    assert 'url.searchParams.get("ytai_capture_generated")' in background
+    assert "requestedCapturePreferences.language" in background
+    assert "requestedCapturePreferences.generated" in background
+    assert "REQUESTED_CAPTION_TRACK_NOT_FOUND" in background
+    assert "TRANSCRIPT_PANEL_TRACK_MISMATCH" in background
+    assert 'player.setOption("captions", "track"' in background
+    assert 'player.getOption("captions", "track")' in background
+
+
+@pytest.mark.unit
+def test_bulk_capture_does_not_reuse_an_index_before_requested_track_is_captured():
+    background = BACKGROUND.read_text(encoding="utf-8")
+
+    assert "!capturePreferences.language" in background
+    assert "if (capturePreferences.language)" in background
+    assert "Never fall back to the server API" in background
