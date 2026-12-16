@@ -53,7 +53,11 @@ during one service-worker lifetime. The backend SQLite job store remains the
 cross-process deduplication authority.
 
 New index metadata contains transcript_source and transcript_fingerprint, and
-worker completion logs emit both fields. Legacy indexes without provenance
-remain valid; new builds validate that every chunk has the same source and
-fingerprint. This instrumentation is intentionally additive and does not
-change retrieval, chunking, embeddings or answer generation.
+worker completion logs emit both fields. Browser captures also persist the
+optional transcript_acquisition_method value: youtube_player_timedtext for
+ordinary player timed-text retrieval or youtube_transcript_panel for YouTube's
+rendered transcript-panel fallback. The field is included in the staged
+transcript fingerprint and validated as consistent across indexed chunks.
+Older extension clients and legacy indexes without this optional method remain
+compatible. This instrumentation is additive and does not change retrieval,
+chunking, embeddings or answer generation.
