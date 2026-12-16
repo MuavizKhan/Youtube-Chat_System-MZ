@@ -99,10 +99,7 @@ def test_does_not_normalize_unlisted_prose_after_a_command_list_intro():
     transcript = (
         "मुझे अगर इसी मॉडल को रिमूव करना है तो मेरे पे एक कमांड है ओ लामा आर।"
     )
-    answer = (
-        "The video mentions two CLI commands.\\n"
-        "Ollama lets users remove a model."
-    )
+    answer = "The video mentions two CLI commands." + chr(10) + "Ollama lets users remove a model."
 
     normalized, changes = normalize_verified_cli_command_answer(
         answer,
@@ -119,9 +116,11 @@ def test_does_not_normalize_when_multiple_list_items_match_same_operation():
         "मुझे अगर इसी मॉडल को रिमूव करना है तो मेरे पे एक कमांड है ओ लामा आर।"
     )
     answer = (
-        "The video mentions CLI commands.\\n"
-        "1. First command can remove a model.\\n"
-        "2. Another command can remove a model."
+        "The video mentions CLI commands."
+        + chr(10)
+        + "1. First command can remove a model."
+        + chr(10)
+        + "2. Another command can remove a model."
     )
 
     normalized, changes = normalize_verified_cli_command_answer(
