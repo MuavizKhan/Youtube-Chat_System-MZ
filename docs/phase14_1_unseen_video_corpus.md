@@ -98,7 +98,6 @@ With the backend running and the committed ready manifest in the same checkout:
 
 ```powershell
 $env:RAG_INDEX_NAMESPACE = "phase14-1-unseen-video-corpus-20261216"
-$env:HF_INDEX_PLACEHOLDER = "do-not-set"
 $env:HF_EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 .\.venv\Scripts\python.exe scripts/phase14_1_unseen_video_corpus.py
 ```
