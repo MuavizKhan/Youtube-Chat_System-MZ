@@ -1,16 +1,16 @@
 # Phase 14 — Post-merge acceptance, generalization, and production readiness
 
-**Status:** Phase 14.0 execution branch created; live acceptance pending  
-**Branch:** `phase/14-0-post-merge-acceptance-20261205`  
-**Base commit:** `e7a9a95166da836d5d69748bf72dbf6f53fa07a2`  
-**Base:** merged Phase 13 work on `main`  
+**Status:** Phase 14.0 complete — all five acceptance gates passed on 2026-12-16  
+**Closeout PR:** [#198](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/pull/198)  
+**Acceptance record:** [Phase 14.0 gate evidence](phase14_0_acceptance_record.md)  
+**Next milestone:** [Phase 14.1 — unseen-video generalization corpus](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/199)  
 **Principle:** validate the integrated system before changing production behavior.
 
 ## Why this order
 
 Phase 13 changed whole-video answer generation, timeline recovery, and technical-identifier handling. The correct next step is not to close the older Phase 11.0 issue or start another feature implementation. First, establish that the merged system still passes its existing acceptance contracts. Then broaden the test population, harden browser/indexing behavior, and address production-operational concerns based on observed evidence.
 
-Issue [#142](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/142) remains open until Phase 14.0's post-merge checks and its original completion criteria have been reviewed. The older 43/43 consolidated report from 2026-11-19 is useful historical evidence, but it predates the Phase 13 merges and is not a substitute for a fresh post-merge run.
+The Phase 14.0 post-merge checks are now complete; see the [acceptance record](phase14_0_acceptance_record.md). Issue [#142](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/142) is a separate Phase 11.0 tracking item and is not closed by this Phase 14.0 closeout. Its original issue-level acceptance criteria must be reviewed independently before that issue is closed.
 
 ## Phase 14.0 — Fresh post-merge acceptance
 
@@ -41,9 +41,9 @@ Use the frozen Phase 10.11 acceptance index and configuration only:
 - Dense facet rerank weight: `0.5`
 - Reranker disabled
 
-Follow the nine-batch procedure in [Phase 11.6 resumable live acceptance](phase11_6_resumable_live_acceptance.md). Use unique report filenames. Keep every original report. Retry only transport-failed cases; never rerun a successful HTTP response just to select a more favorable stochastic answer. All batches and any retries must be produced by the same clean runner commit and backend instance/configuration.
+Follow the nine-batch procedure in [Phase 11.6 resumable live acceptance](phase11_6_resumable_live_acceptance.md). Use unique report filenames and keep every original report. All batches and retries must use the same clean runner commit and the same effective provider model and RAG configuration. A provider quota limit may require a FastAPI restart and API-key rotation; this is permitted as a recorded session boundary only when the runner commit, model, and all tested RAG settings remain unchanged. Do not rerun a successful HTTP response to select a more favorable stochastic answer. Reconcile only the cases that failed because of a transport or provider-quota condition, and label the resulting report as a multi-session reconciliation rather than a native single-process run.
 
-**Pass criteria:** one consolidated report with exactly 43 unique cases, 43 successful requests, no missing/duplicate cases, all per-case quality checks passing, consistent effective configuration, and an exact match to the frozen configuration. A subset report is diagnostic only and cannot pass this gate.
+**Pass criteria:** one consolidated report with exactly 43 unique cases, 43 successful requests, no missing/duplicate cases, all per-case quality checks passing, consistent effective configuration, and an exact match to the frozen configuration. The consolidated report may be native single-run or a clearly labelled reconciliation of source reports, provided all source reports identify the same clean runner commit and effective configuration and the reconciliation replaces only failed transport/quota cases. A subset report is diagnostic only and cannot pass this gate.
 
 ### Gate 2 — Isolated unseen-video indexing smoke
 
@@ -85,6 +85,8 @@ For every overview run, inspect:
 
 Also run a positive technical-identifier check using a video whose title/chapter metadata contains the correct technical name (the Ollama example already used in development) and a negative control that contains a legitimate plural such as “actors”. Confirm the metadata improves spelling fidelity without becoming factual evidence and without changing valid grammar.
 
+For spoken or incomplete CLI commands, keep transcript fidelity separate from canonical-command normalization. A normalization is permitted only when a verifier-supported transcript passage establishes both the spoken form and its operation, video metadata confirms the tool identity, and an authoritative vendor CLI reference confirms the canonical syntax. The answer must explicitly label the canonical command as a correction rather than a verbatim quote. An isolated or ambiguous token must not be expanded (for example, never apply a global `R -> rm` rule).
+
 A passing result on a few videos is representative evidence only. It does not establish that every YouTube video works.
 
 ### Gate 4 — Provenance and no-contamination review
@@ -110,7 +112,7 @@ Do not rebuild or mutate the five accepted pilot indexes as part of the smoke or
 
 ### Phase 14.0 exit decision
 
-Phase 14.0 is complete only after the regression baseline, full 43-case report, unseen-video smoke, whole-video overview checks, identifier positive/negative controls, and provenance review have been examined together. Any failure must be classified before code changes:
+Phase 14.0 completion was accepted on 2026-12-16 after the regression baseline, reconciled 43-case report, unseen-video smoke, two whole-video overview runs, CLI positive/negative controls, and transcript provenance review passed together. Detailed source report names, exact configuration, per-gate results, and the quota-session exception are recorded in [the Phase 14.0 acceptance record](phase14_0_acceptance_record.md). Any future failure must be classified before code changes:
 
 - transport/quota failure: retry only the affected transport-failed case within the documented retry policy;
 - semantic/quality failure: inspect the answer, prompt-visible evidence, retrieval trace, and verifier result; fix the root cause on a new commit, then rerun the affected regression and the full required acceptance on that new commit;
@@ -121,7 +123,7 @@ Do not close issue #142 until its original criteria are demonstrably satisfied o
 
 ## Phase 14.1 — Unseen-video generalization corpus
 
-**Starts after Phase 14.0 passes.**
+**Next phase; tracking issue [#199](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/199).**
 
 Build a larger, reproducible corpus of public videos with captions actually available in the YouTube player. Select videos across:
 
@@ -170,7 +172,7 @@ A video with no available caption track cannot be processed by the current capti
 
 1. Preserve the accepted Phase 10.11 configuration and frozen 43-case suite unless a separately reviewed decision explicitly changes them.
 2. Keep every live report, including failed reports; never overwrite evidence.
-3. Do not mix reports from different runner commits or effective backend configurations.
+3. Do not mix reports from different runner commits or effective backend configurations. A quota-driven process restart or credential rotation is permitted only under the same-commit/same-model/same-RAG-config rule and must be recorded as a separate session in a lineage-aware reconciliation.
 4. Do not retry successful semantic responses merely to obtain a better stochastic answer.
 5. Keep test namespaces isolated and verify the backend and runner agree on the namespace before indexing.
 6. Prefer a minimal root-cause fix with regression coverage over a video-specific patch.

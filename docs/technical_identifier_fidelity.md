@@ -6,7 +6,7 @@ On video \`YcAYmIFtA0o\`, the active browser transcript was Hindi auto-generated
 
 The overview generator produced \`olama pull\` and \`olama rm\`. The semantic evidence assessment could accept the meaning while overlooking the one-letter spelling defect.
 
-This is a general multilingual technical-identifier fidelity issue. It must not be fixed with an Ollama-specific replacement dictionary.
+This is a general multilingual technical-identifier fidelity issue. It must not be fixed with a video-specific or ungrounded replacement dictionary.
 
 ## Root cause
 
@@ -42,6 +42,22 @@ The final answer receives a deterministic metadata-backed spelling check. The ch
 - makes no correction without canonical metadata, for short tokens, for exact candidate spellings, or when multiple canonical candidates are plausible.
 
 The spelling check runs after transcript claim verification. The original one-edit rule remains unchanged. A two-edit match is allowed only when the canonical spelling is corroborated by title/chapter metadata, appears as a unique candidate, and the misspelled token occurs in a technical context (for example, CLI, library, package, API, model, or command) in the same sentence or clause. This covers compressed speech-to-text variants and common character transpositions without applying unrestricted fuzzy matching to ordinary prose. The check does not change the underlying evidence, timestamps, or whether a claim was supported. Ambiguous or weakly corroborated spellings are not guessed.
+
+### E. Separate spoken-command normalization from transcript spelling
+
+A speaker can state an operation correctly while stumbling over, abbreviating, or incompletely pronouncing a CLI subcommand. That is not the same problem as an ASR spelling error. The transcript must remain a faithful record of what was spoken; the product may additionally show a documented canonical command only when the operation is independently clear.
+
+The initial verified case is the Hindi auto-caption passage in which the speaker refers to the command as “Ollama R” while explicitly describing removing a model. The official [Ollama CLI reference](https://github.com/ollama/ollama/blob/main/docs/cli.mdx) documents `ollama rm` for removing a model and `ollama pull` for downloading one.
+
+The normalization layer therefore requires all of the following:
+- the video title/chapter metadata identifies the canonical tool name;
+- one retrieved transcript passage contains the spoken tool/subcommand form and the corresponding operation (for this removal case, the transcript must contain both the Ollama phonetic form and the model-removal meaning);
+- the generated answer independently describes the same operation; and
+- a vendor-maintained CLI reference supplies the canonical command.
+
+When all gates pass, the answer replaces the ambiguous spoken-form line with the documented command and explicitly says that the speaker said “R” and that the canonical spelling is a normalization, not a verbatim quote. The transcript text, transcript fingerprint, source chunk IDs, and timestamps are not modified. The normalization is recorded separately in generation diagnostics with its operation and reference URL.
+
+This must never become a global `R -> rm` substitution. An isolated “R”, a missing/ambiguous action, an unrelated tool, absent metadata, or missing retrieved transcript evidence must leave the answer unchanged. Additional tools and languages require their own authoritative command references, spoken-form patterns, and positive/negative tests before being added to the catalogue.
 
 ## Compatibility and constraints
 

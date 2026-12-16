@@ -148,6 +148,9 @@ from .video_metadata import (
     format_video_metadata_context,
     get_index_video_metadata,
 )
+from .cli_command_normalization import (
+    normalize_verified_cli_command_answer,
+)
 from .provider_retry_budget import (
     DEFAULT_GROQ_REQUEST_RETRY_WAIT_SECONDS,
     MAX_GROQ_CALL_RETRY_WAIT_SECONDS,
@@ -14401,6 +14404,37 @@ def answer_question(
         generation_trace["technical_identifier_fidelity"] = {
             "status": "checked_no_unambiguous_correction_required",
             "correction_count": 0,
+        }
+
+    # A separate, source-gated layer can normalize a spoken CLI form when the
+    # retrieved transcript establishes the operation and an authoritative
+    # command catalogue supplies the canonical syntax. The transcript itself
+    # and its evidence timestamps remain unchanged.
+    supported_cli_chunk_ids = {
+        str(chunk_id)
+        for chunk_id in verification.get("supported_chunk_ids", [])
+        if chunk_id is not None
+    }
+    verified_cli_results = []
+    for item in retrieved_results:
+        if not isinstance(item, (tuple, list)) or not item:
+            continue
+        document_metadata = getattr(item[0], "metadata", {})
+        if (
+            isinstance(document_metadata, dict)
+            and str(document_metadata.get("chunk_id")) in supported_cli_chunk_ids
+        ):
+            verified_cli_results.append(item)
+
+    final_answer, cli_command_normalizations = normalize_verified_cli_command_answer(
+        final_answer,
+        video_metadata,
+        verified_cli_results,
+    )
+    if cli_command_normalizations:
+        generation_trace["technical_cli_command_normalization"] = {
+            "status": "normalized_from_verified_transcript_and_official_cli_reference",
+            "normalizations": cli_command_normalizations,
         }
 
     # Keep the distinction between internal candidates and evidence returned
