@@ -80,6 +80,8 @@ def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks(
     assert "ytd-video-description-transcript-section-renderer" in background
     assert "TRANSCRIPT_PANEL_INCOMPLETE" in background
     assert 'source: "youtube_transcript_panel"' in background
+    assert 'source: "youtube_player_timedtext"' in background
+    assert 'acquisition_method: capture.source || "youtube_player_timedtext"' in background
 
 
 @pytest.mark.unit
