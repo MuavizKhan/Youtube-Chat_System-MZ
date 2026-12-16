@@ -1158,14 +1158,32 @@ function pollIndexStatus(
 }
 
 
+function hasAutomatedCaptureRequest() {
+    try {
+        const pageUrl = new URL(window.location.href);
+        return (
+            pageUrl.searchParams.has("ytai_capture_language") &&
+            pageUrl.searchParams.has("ytai_capture_generated")
+        );
+    } catch (_error) {
+        return false;
+    }
+}
+
+
 function requestIndexPreparation(videoId) {
     if (!videoId || videoId !== getVideoId()) {
         return;
     }
 
+    const automatedCaptureRequested = hasAutomatedCaptureRequest();
     if (
         indexPreparationInProgressFor === videoId ||
-        (indexStatusVideoId === videoId && indexStatus === "ready")
+        (
+            !automatedCaptureRequested &&
+            indexStatusVideoId === videoId &&
+            indexStatus === "ready"
+        )
     ) {
         return;
     }
