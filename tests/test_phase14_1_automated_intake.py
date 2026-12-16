@@ -318,3 +318,15 @@ def test_discover_candidates_scrolls_for_more_results_and_deduplicates():
         "wxyzABCDEFG",
     ]
     assert page.scroll_count == 1
+
+
+
+def test_automated_intake_uses_full_reload_for_same_video_track_changes():
+    project_root = intake.PROJECT_ROOT
+    source = (
+        project_root / "scripts" / "phase14_1_automated_intake.py"
+    ).read_text(encoding="utf-8")
+
+    assert "if extract_video_id(page.url) == video_id:" in source
+    assert "window.history.replaceState({}, '', targetUrl)" in source
+    assert 'page.reload(' in source
