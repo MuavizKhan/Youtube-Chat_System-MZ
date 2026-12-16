@@ -155,8 +155,11 @@ def test_bulk_intake_can_select_exact_player_caption_language_and_track_type():
     assert "function parseCaptionCapturePreferences(pageUrl)" in background
     assert 'url.searchParams.get("ytai_capture_language")' in background
     assert 'url.searchParams.get("ytai_capture_generated")' in background
+    assert 'url.searchParams.get("ytai_capture_method")' in background
     assert "requestedCapturePreferences.language" in background
     assert "requestedCapturePreferences.generated" in background
+    assert "requestedAcquisitionMethod === \"youtube_transcript_panel\"" in background
+    assert "requestedAcquisitionMethod === \"youtube_player_timedtext\"" in background
     assert "REQUESTED_CAPTION_TRACK_NOT_FOUND" in background
     assert "TRANSCRIPT_PANEL_TRACK_MISMATCH" in background
     assert 'player.setOption("captions", "track"' in background
