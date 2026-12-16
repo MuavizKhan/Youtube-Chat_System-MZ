@@ -97,6 +97,15 @@ def test_validate_manifest_rejects_phase11_smoke_video():
         validate_manifest(manifest)
 
 
+
+def test_validate_manifest_rejects_phase14_overview_validation_video():
+    manifest = make_manifest()
+    manifest["cases"][0]["video_id"] = "YcAYmIFtA0o"
+    manifest["cases"][0]["video_url"] = "https://www.youtube.com/watch?v=YcAYmIFtA0o"
+    with pytest.raises(ValueError, match="frozen benchmark, smoke, or Phase 14.0 validation"):
+        validate_manifest(manifest)
+
+
 def test_validate_manifest_rejects_language_matrix_mismatch():
     manifest = make_manifest()
     manifest["cases"][0]["expected_language_code"] = "hi"
