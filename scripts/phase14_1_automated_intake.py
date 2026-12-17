@@ -22,7 +22,14 @@ from collections import Counter
 from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode, urlparse, parse_qs
+from urllib.parse import (
+    parse_qs,
+    parse_qsl,
+    urlencode,
+    urlparse,
+    urlsplit,
+    urlunsplit,
+)
 from urllib.request import Request, urlopen
 from typing import Any
 
@@ -190,6 +197,22 @@ STYLE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         ),
     ),
 )
+
+
+def add_query_parameters(url: str, parameters: dict[str, str]) -> str:
+    """Merge query parameters without corrupting an existing YouTube watch URL."""
+    parsed = urlsplit(url)
+    query = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    query.update({str(key): str(value) for key, value in parameters.items()})
+    return urlunsplit(
+        (
+            parsed.scheme,
+            parsed.netloc,
+            parsed.path,
+            urlencode(query),
+            parsed.fragment,
+        )
+    )
 
 
 def extract_video_id(value: str) -> str | None:
@@ -875,10 +898,9 @@ def run_automated_intake(
                         # Inspect metadata first without allowing the extension
                         # to create an index for a candidate that may fail the
                         # domain, caption-track or basic-video filters.
-                        inspection_url = (
-                            candidate["video_url"]
-                            + "?"
-                            + urlencode({"ytai_capture_inspect": "1"})
+                        inspection_url = add_query_parameters(
+                            candidate["video_url"],
+                            {"ytai_capture_inspect": "1"},
                         )
                         try:
                             page.goto(
@@ -962,8 +984,9 @@ def run_automated_intake(
                         }
                         if requested_method:
                             capture_parameters["ytai_capture_method"] = requested_method
-                        capture_url = candidate["video_url"] + "?" + urlencode(
-                            capture_parameters
+                        capture_url = add_query_parameters(
+                            candidate["video_url"],
+                            capture_parameters,
                         )
                         if extract_video_id(page.url) == video_id:
                             # YouTube may treat a same-video query change as SPA
@@ -1229,7 +1252,17 @@ def run_automated_intake(
             _write_json_atomic(report_path, report)
             return report
         finally:
-            context.close()
+            # Chromium can terminate independently (for example, after a
+            # Windows browser crash). Do not let a close error replace the
+            # actual intake exception or completed report.
+            try:
+                context.close()
+            except Exception as close_error:
+                print(
+                    "[cleanup warning] Chromium context was already closed: "
+                    + str(close_error),
+                    file=sys.stderr,
+                )
 
 
 def main() -> int:
