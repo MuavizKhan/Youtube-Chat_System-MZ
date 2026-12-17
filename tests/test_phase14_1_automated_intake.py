@@ -22,6 +22,36 @@ def test_extract_video_id_accepts_only_youtube_video_urls(value, expected):
     assert intake.extract_video_id(value) == expected
 
 
+def test_add_query_parameters_preserves_youtube_video_id_and_existing_query():
+    base_url = "https://www.youtube.com/watch?v=LDkvRFCm8No"
+
+    inspection_url = intake.add_query_parameters(
+        base_url,
+        {"ytai_capture_inspect": "1"},
+    )
+    capture_url = intake.add_query_parameters(
+        base_url,
+        {
+            "ytai_capture_language": "en",
+            "ytai_capture_generated": "false",
+            "ytai_capture_method": "youtube_transcript_panel",
+        },
+    )
+
+    assert intake.extract_video_id(inspection_url) == "LDkvRFCm8No"
+    assert intake.extract_video_id(capture_url) == "LDkvRFCm8No"
+    assert intake.parse_qs(intake.urlparse(inspection_url).query) == {
+        "v": ["LDkvRFCm8No"],
+        "ytai_capture_inspect": ["1"],
+    }
+    assert intake.parse_qs(intake.urlparse(capture_url).query) == {
+        "v": ["LDkvRFCm8No"],
+        "ytai_capture_language": ["en"],
+        "ytai_capture_generated": ["false"],
+        "ytai_capture_method": ["youtube_transcript_panel"],
+    }
+
+
 @pytest.mark.parametrize(
     ("language", "generated", "expected_kind"),
     [
@@ -344,4 +374,6 @@ def test_automated_intake_uses_full_reload_for_same_video_track_changes():
 
     assert "if extract_video_id(page.url) == video_id:" in source
     assert "window.history.replaceState({}, '', targetUrl)" in source
+    assert "add_query_parameters(" in source
+    assert "ytai_capture_inspect" in source
     assert 'page.reload(' in source
