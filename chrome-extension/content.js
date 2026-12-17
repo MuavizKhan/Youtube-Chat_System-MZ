@@ -2428,6 +2428,15 @@ function sendMessage() {
 // 15. HANDLE YOUTUBE SPA NAVIGATION
 // ============================================================
 
+function isAutomatedInspectionOnly() {
+    try {
+        return new URL(window.location.href).searchParams.get("ytai_capture_inspect") === "1";
+    } catch (_error) {
+        return false;
+    }
+}
+
+
 function handleVideoNavigation() {
     const currentVideoId = getVideoId();
 
@@ -2451,7 +2460,12 @@ function handleVideoNavigation() {
 
         if (currentVideoId) {
             createLauncher();
-            requestIndexPreparation(currentVideoId);
+            // YouTube can emit SPA navigation events while opening an inspection
+            // URL. Do not start the normal index flow until the exact-track URL
+            // is opened by the intake driver.
+            if (!isAutomatedInspectionOnly()) {
+                requestIndexPreparation(currentVideoId);
+            }
 
             if (chatBody) {
                 chatBody.innerHTML = `
@@ -2545,13 +2559,7 @@ function initialize() {
     // The bulk-intake driver first inspects public player metadata without
     // creating an index. It navigates again without this flag only after the
     // candidate has passed language, track, domain and basic video checks.
-    let automatedInspectionOnly = false;
-    try {
-        automatedInspectionOnly =
-            new URL(window.location.href).searchParams.get("ytai_capture_inspect") === "1";
-    } catch (_error) {
-        automatedInspectionOnly = false;
-    }
+    const automatedInspectionOnly = isAutomatedInspectionOnly();
 
     if (!automatedInspectionOnly) {
         // Prepare the transcript/index while keeping the chat closed.
