@@ -195,3 +195,5 @@ def test_bulk_intake_inspection_page_does_not_start_indexing():
     assert 'searchParams.get("ytai_capture_inspect") === "1"' in content
     assert "if (!automatedInspectionOnly)" in content
     assert "requestIndexPreparation(lastVideoId)" in content
+    assert "if (!isAutomatedInspectionOnly())" in content
+    assert "requestIndexPreparation(currentVideoId)" in content
