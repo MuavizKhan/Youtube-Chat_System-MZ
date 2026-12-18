@@ -16,7 +16,7 @@ def test_extension_can_read_caption_tracks_in_the_youtube_page_world():
 
     assert "scripting" in manifest["permissions"]
     assert "https://www.youtube.com/*" in manifest["host_permissions"]
-    assert manifest["version"] == "1.4.2"
+    assert manifest["version"] == "1.4.3"
     assert "chrome.scripting.executeScript" in background
     assert 'world: "MAIN"' in background
     assert "playerCaptionsTracklistRenderer" in background
@@ -227,3 +227,35 @@ def test_player_timedtext_capture_reuses_only_matching_player_issued_po_token():
     assert "the player did not expose a matching tokenized timed-text request." in background
     assert "never returned to the extension, persisted, or written to diagnostics" in background
 
+
+@pytest.mark.unit
+def test_player_timedtext_xml_is_parsed_in_extension_isolated_world():
+    background = BACKGROUND.read_text(encoding="utf-8")
+
+    capture_start = background.index("async function fetchBrowserTranscriptFromTab(")
+    main_world_start = background.index('world: "MAIN"', capture_start)
+    main_world_end = background.index("    const mainFrameResult =", main_world_start)
+    main_world_capture = background[main_world_start:main_world_end]
+
+    parser_start = background.index("async function parseCaptionXmlInIsolatedWorld(")
+    parser_end = background.index(
+        "async function fetchBrowserTranscriptFromTab(",
+        parser_start,
+    )
+    isolated_parser = background[parser_start:parser_end]
+
+    assert "pending_xml_parse: true" in main_world_capture
+    assert "xml_payload: xmlPayload" in main_world_capture
+    assert 'response.headers.get("content-type")' in main_world_capture
+    assert "MAX_XML_RESPONSE_CHARS" in main_world_capture
+    assert "CAPTION_RESPONSE_TOO_LARGE" in main_world_capture
+    assert "new DOMParser()" not in main_world_capture
+
+    assert 'world: "ISOLATED"' in isolated_parser
+    assert 'new DOMParser().parseFromString(' in isolated_parser
+    assert '"application/xml"' in isolated_parser
+    assert 'querySelector("parsererror")' in isolated_parser
+    assert 'getElementsByTagName("*")' in isolated_parser
+    assert "CAPTION_XML_PARSE_FAILED" in isolated_parser
+    assert "delete capture.xml_payload" in background
+    assert "trustedTypes.createPolicy" not in background

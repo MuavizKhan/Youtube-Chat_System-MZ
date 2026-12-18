@@ -427,6 +427,174 @@ chrome.runtime.onMessage.addListener(
  // 3. PREPARE VIDEO INDEX
  // ============================================================
 
+const MAX_CAPTION_XML_RESPONSE_CHARS = 8000000;
+
+// The timed-text request must run in YouTube's MAIN world so it can reuse the
+// player's authenticated request and proof-of-origin token. XML parsing is
+// deliberately separate: page CSP/Trusted Types must not control extension
+// parsing, and the response body must never enter diagnostics or persistence.
+async function parseCaptionXmlInIsolatedWorld(tabId, videoId, rawXml) {
+    if (
+        typeof rawXml !== "string" ||
+        !rawXml.trim() ||
+        rawXml.length > MAX_CAPTION_XML_RESPONSE_CHARS
+    ) {
+        const error = new Error("The caption XML response is empty or exceeds the parsing safety limit.");
+        error.errorCode = "CAPTION_RESPONSE_TOO_LARGE";
+        throw error;
+    }
+
+    let parseResults;
+    try {
+        parseResults = await chrome.scripting.executeScript({
+            target: { tabId },
+            world: "ISOLATED",
+            args: [videoId, rawXml],
+            func: (expectedVideoId, raw) => {
+                const currentVideoId = () => {
+                    try {
+                        const pageUrl = new URL(window.location.href);
+                        const queryId = pageUrl.searchParams.get("v");
+                        if (queryId) {
+                            return queryId;
+                        }
+                        const pathMatch = pageUrl.pathname.match(
+                            /\/(?:shorts|embed)\/([A-Za-z0-9_-]{11})/
+                        );
+                        return pathMatch ? pathMatch[1] : null;
+                    } catch (_error) {
+                        return null;
+                    }
+                };
+
+                if (currentVideoId() !== expectedVideoId) {
+                    return {
+                        ok: false,
+                        code: "VIDEO_CHANGED",
+                        message: "The YouTube video changed before caption XML could be parsed."
+                    };
+                }
+
+                const normalizedXml = String(raw || "")
+                    .replace(/^\uFEFF/, "")
+                    .trim();
+                if (
+                    !/^(?:<\?xml\b[\s\S]*?\?>\s*)?<(?:transcript|timedtext)(?:\s|>)/i.test(
+                        normalizedXml
+                    )
+                ) {
+                    return {
+                        ok: false,
+                        code: "CAPTION_RESPONSE_NOT_XML",
+                        message: "The caption response did not contain a recognized timed-text XML document."
+                    };
+                }
+
+                let documentNode;
+                try {
+                    documentNode = new DOMParser().parseFromString(
+                        normalizedXml,
+                        "application/xml"
+                    );
+                } catch (_error) {
+                    return {
+                        ok: false,
+                        code: "CAPTION_XML_PARSE_FAILED",
+                        message: "The timed-text XML could not be parsed in the extension isolated world."
+                    };
+                }
+
+                if (documentNode.querySelector("parsererror")) {
+                    return {
+                        ok: false,
+                        code: "CAPTION_XML_PARSE_FAILED",
+                        message: "The timed-text endpoint returned malformed XML."
+                    };
+                }
+
+                const root = documentNode.documentElement;
+                const rootName = String(root?.localName || root?.nodeName || "")
+                    .split(":")
+                    .pop()
+                    .toLowerCase();
+                if (!root || !["transcript", "timedtext"].includes(rootName)) {
+                    return {
+                        ok: false,
+                        code: "CAPTION_RESPONSE_NOT_XML",
+                        message: "The XML root element was not a recognized YouTube timed-text document."
+                    };
+                }
+
+                const textNodes = Array.from(root.getElementsByTagName("*"))
+                    .filter((node) =>
+                        String(node.localName || node.nodeName)
+                            .split(":")
+                            .pop()
+                            .toLowerCase() === "text"
+                    );
+                const snippets = textNodes
+                    .map((node) => ({
+                        text: (node.textContent || "").replace(/\s+/g, " ").trim(),
+                        start: Number(node.getAttribute("start")),
+                        duration: Number(node.getAttribute("dur") || 0)
+                    }))
+                    .filter((item) =>
+                        item.text &&
+                        Number.isFinite(item.start) &&
+                        item.start >= 0 &&
+                        Number.isFinite(item.duration) &&
+                        item.duration >= 0
+                    );
+
+                if (!snippets.length) {
+                    return {
+                        ok: false,
+                        code: "CAPTION_XML_NO_SEGMENTS",
+                        message: "The timed-text XML document contained no valid caption segments."
+                    };
+                }
+
+                if (currentVideoId() !== expectedVideoId) {
+                    return {
+                        ok: false,
+                        code: "VIDEO_CHANGED",
+                        message: "The YouTube video changed while caption XML was being parsed."
+                    };
+                }
+
+                return { ok: true, snippets };
+            }
+        });
+    } catch (_error) {
+        const error = new Error("The caption XML parser could not run in the extension isolated world.");
+        error.errorCode = "CAPTION_XML_ISOLATED_PARSE_FAILED";
+        throw error;
+    }
+
+    const frameResult = parseResults?.find((entry) => entry.frameId === 0) || parseResults?.[0];
+    if (!frameResult) {
+        const error = new Error("Chrome did not return a result from the isolated-world caption XML parser.");
+        error.errorCode = "CAPTION_XML_ISOLATED_PARSE_FAILED";
+        throw error;
+    }
+    if (frameResult.error) {
+        const error = new Error("The isolated-world caption XML parser did not complete.");
+        error.errorCode = "CAPTION_XML_ISOLATED_PARSE_FAILED";
+        throw error;
+    }
+
+    const parsed = frameResult.result;
+    if (!parsed || parsed.ok !== true || !Array.isArray(parsed.snippets)) {
+        const error = new Error(
+            parsed?.message || "The timed-text XML could not be parsed."
+        );
+        error.errorCode = parsed?.code || "CAPTION_XML_PARSE_FAILED";
+        throw error;
+    }
+
+    return parsed.snippets;
+}
+
 async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences = {}) {
     if (typeof tabId !== "number" || !chrome.scripting?.executeScript) {
         throw new Error("Browser caption capture is unavailable in this extension context.");
@@ -450,6 +618,8 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     return null;
                 }
             };
+
+            const MAX_XML_RESPONSE_CHARS = 8000000;
 
             if (currentVideoId() !== expectedVideoId) {
                 return {
@@ -760,26 +930,6 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     });
                 }
                 return snippets;
-            };
-
-            const parseXml = (raw) => {
-                const documentNode = new DOMParser().parseFromString(raw, "application/xml");
-                if (documentNode.querySelector("parsererror")) {
-                    return [];
-                }
-                return Array.from(documentNode.getElementsByTagName("text"))
-                    .map((node) => ({
-                        text: (node.textContent || "").replace(/\s+/g, " ").trim(),
-                        start: Number(node.getAttribute("start")),
-                        duration: Number(node.getAttribute("dur") || 0)
-                    }))
-                    .filter((item) =>
-                        item.text &&
-                        Number.isFinite(item.start) &&
-                        item.start >= 0 &&
-                        Number.isFinite(item.duration) &&
-                        item.duration >= 0
-                    );
             };
 
             // For exp=xpe tracks, the player may issue its own authenticated
@@ -1221,16 +1371,93 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     }
 
                     const raw = await response.text();
+                    const responseContentType = String(
+                        response.headers.get("content-type") || ""
+                    ).split(";", 1)[0].trim().toLowerCase().slice(0, 80);
+                    const normalizedResponse = raw
+                        .replace(/^\uFEFF/, "")
+                        .trimStart();
                     let snippets = [];
+                    let jsonParsed = false;
+                    let xmlPayload = null;
                     try {
-                        snippets = parseJson3(JSON.parse(raw));
+                        const jsonPayload = JSON.parse(raw);
+                        jsonParsed = true;
+                        snippets = parseJson3(jsonPayload);
                     } catch (_error) {
-                        snippets = parseXml(raw);
+                        // Non-JSON3 responses are classified below before any XML parsing.
                     }
 
-                    if (!snippets.length) {
-                        failures.push("The caption track returned no timed segments.");
-                        continue;
+                    if (jsonParsed) {
+                        if (!snippets.length) {
+                            failures.push("The caption endpoint returned JSON without timed caption segments.");
+                            continue;
+                        }
+                    } else {
+                        const responsePrefix = normalizedResponse.slice(0, 1024);
+                        const looksLikeHtml = /^(?:<!doctype\s+html\b|<html\b)/i.test(responsePrefix) ||
+                            /<html(?:\s|>)/i.test(responsePrefix);
+                        const looksLikeTimedTextXml =
+                            /^(?:<\?xml\b[\s\S]*?\?>\s*)?<(?:transcript|timedtext)(?:\s|>)/i.test(
+                                normalizedResponse
+                            );
+
+                        if (
+                            responseContentType.includes("html") ||
+                            looksLikeHtml ||
+                            !looksLikeTimedTextXml
+                        ) {
+                            failures.push(
+                                "Caption endpoint returned an unrecognized response format " +
+                                "(content type: " + (responseContentType || "unknown") +
+                                "; response length: " + raw.length + " characters)."
+                            );
+                            continue;
+                        }
+
+                        if (raw.length > MAX_XML_RESPONSE_CHARS) {
+                            return {
+                                ok: false,
+                                code: "CAPTION_RESPONSE_TOO_LARGE",
+                                message: "The timed-text response exceeded the browser parsing safety limit."
+                            };
+                        }
+
+                        // Keep the XML transient. It is parsed in the extension's isolated
+                        // world after this MAIN-world capture returns; it is never logged,
+                        // uploaded, or included in the staged transcript.
+                        xmlPayload = raw;
+                    }
+
+                    if (xmlPayload !== null) {
+                        if (currentVideoId() !== expectedVideoId) {
+                            return {
+                                ok: false,
+                                code: "VIDEO_CHANGED",
+                                message: "The YouTube video changed while captions were being retrieved."
+                            };
+                        }
+
+                        const videoIdFromPlayer = playerResponse?.videoDetails?.videoId;
+                        if (videoIdFromPlayer && videoIdFromPlayer !== expectedVideoId) {
+                            return {
+                                ok: false,
+                                code: "VIDEO_CHANGED",
+                                message: "The YouTube player changed videos while captions were being retrieved."
+                            };
+                        }
+
+                        return {
+                            ok: true,
+                            pending_xml_parse: true,
+                            xml_payload: xmlPayload,
+                            video_id: expectedVideoId,
+                            language: captionText(track),
+                            language_code: track.languageCode || "und",
+                            is_generated: track.kind === "asr",
+                            video_metadata: extractVideoMetadata(),
+                            source: "youtube_player_timedtext"
+                        };
                     }
 
                     const totalCharacters = snippets.reduce(
@@ -1325,7 +1552,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
         throw error;
     }
 
-    const capture = mainFrameResult.result;
+    let capture = mainFrameResult.result;
     if (!capture || capture.ok !== true) {
         const error = new Error(
             capture?.message || "The YouTube player did not provide captions."
@@ -1336,6 +1563,25 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
     if (capture.video_id !== videoId) {
         const error = new Error("The browser returned captions for a different YouTube video.");
         error.errorCode = "BROWSER_VIDEO_ID_MISMATCH";
+        throw error;
+    }
+
+    if (capture.pending_xml_parse === true) {
+        // Remove the transient response body before invoking the isolated parser
+        // or constructing the staged transcript object.
+        const xmlPayload = capture.xml_payload;
+        delete capture.xml_payload;
+        delete capture.pending_xml_parse;
+        capture.snippets = await parseCaptionXmlInIsolatedWorld(
+            tabId,
+            videoId,
+            xmlPayload
+        );
+    }
+
+    if (!Array.isArray(capture.snippets) || capture.snippets.length === 0) {
+        const error = new Error("The browser caption response contained no valid timed segments.");
+        error.errorCode = "CAPTION_XML_NO_SEGMENTS";
         throw error;
     }
 
