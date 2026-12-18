@@ -258,4 +258,7 @@ def test_player_timedtext_xml_is_parsed_in_extension_isolated_world():
     assert 'getElementsByTagName("*")' in isolated_parser
     assert "CAPTION_XML_PARSE_FAILED" in isolated_parser
     assert "delete capture.xml_payload" in background
+    assert "capture.snippets.length > 100000" in background
+    assert "totalCharacters > 1500000" in background
+    assert "CAPTION_LIMIT_EXCEEDED" in background
     assert "trustedTypes.createPolicy" not in background

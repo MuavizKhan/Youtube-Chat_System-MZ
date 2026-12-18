@@ -1585,6 +1585,19 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
         throw error;
     }
 
+    // Apply the same indexing limits after either parser has produced segments.
+    // The MAIN-world JSON3 path checks these too, but XML reaches this shared
+    // boundary only after its isolated-world parse has completed.
+    const totalCharacters = capture.snippets.reduce(
+        (total, item) => total + String(item?.text || "").length,
+        0
+    );
+    if (capture.snippets.length > 100000 || totalCharacters > 1500000) {
+        const error = new Error("This video's caption track is larger than the current indexing limit.");
+        error.errorCode = "CAPTION_LIMIT_EXCEEDED";
+        throw error;
+    }
+
     return {
         video_id: capture.video_id,
         language: capture.language,
