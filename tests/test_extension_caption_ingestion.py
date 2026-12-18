@@ -189,14 +189,12 @@ def test_automated_capture_request_retries_even_when_same_video_is_already_ready
     assert "function getAutomatedCapturePreferences()" in content
     assert "capture_preferences: capturePreferences" in content
     assert "writeCapturePreparationDiagnostic" in content
-    assert 'pageUrl.searchParams.has("ytai_capture_language")' in content
-    assert 'pageUrl.searchParams.has("ytai_capture_generated")' in content
+    assert "parameterNames.some((name) => pageUrl.searchParams.has(name))" in content
     assert "const automatedCaptureRequested = hasAutomatedCaptureRequest()" in content
     assert "!automatedCaptureRequested" in content
 
 
 
-@pytest.mark.unit
 @pytest.mark.unit
 def test_phase14_1_automated_intake_records_extension_capture_diagnostics():
     source = (
