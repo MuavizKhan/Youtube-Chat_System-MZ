@@ -236,6 +236,8 @@ def test_automated_intake_cli_help_does_not_require_playwright_installation():
     assert result.returncode == 0, result.stderr
     assert "--max-results-per-search" in result.stdout
     assert "--index-timeout-seconds" in result.stdout
+    assert "--case-id" in result.stdout
+    assert "--max-capture-attempts-per-slot" in result.stdout
 
 
 
@@ -364,6 +366,16 @@ def test_discover_candidates_scrolls_for_more_results_and_deduplicates():
     ]
     assert page.scroll_count == 1
 
+
+
+def test_automated_intake_supports_single_slot_capture_probes():
+    from scripts import phase14_1_automated_intake as intake
+
+    import inspect
+    parameters = inspect.signature(intake.run_automated_intake).parameters
+
+    assert "case_ids" in parameters
+    assert "max_capture_attempts_per_slot" in parameters
 
 
 def test_automated_intake_uses_full_reload_for_same_video_track_changes():
