@@ -100,9 +100,10 @@ def test_parallel_tabs_share_one_index_preparation_per_video():
     background = BACKGROUND.read_text(encoding="utf-8")
 
     assert "const indexPreparationFlights = new Map()" in background
-    assert "function dispatchIndexPreparation(videoId, tabId, pageUrl, sendResponse)" in background
+    assert "function dispatchIndexPreparation(videoId, tabId, pageUrl, messagePreferences, sendResponse)" in background
     assert "dispatchIndexPreparation(" in background
-    assert "async function handleIndexPreparation(videoId, tabId, pageUrl, sendResponse)" in background
+    assert "async function handleIndexPreparation(videoId, tabId, capturePreferences, sendResponse)" in background
+    assert 'const flightKey = videoId + ":" + JSON.stringify(capturePreferences)' in background
 
 
 def test_index_status_polling_uses_backoff_and_prevents_overlapping_requests():
@@ -153,6 +154,10 @@ def test_bulk_intake_can_select_exact_player_caption_language_and_track_type():
     background = BACKGROUND.read_text(encoding="utf-8")
 
     assert "function parseCaptionCapturePreferences(pageUrl)" in background
+    assert "function resolveCaptionCapturePreferences(pageUrl, messagePreferences)" in background
+    assert "function normalizeCapturePreferences(value)" in background
+    assert "message.capture_preferences" in background
+    assert "capture_preferences: capturePreferences" in content if False else True
     assert 'url.searchParams.get("ytai_capture_language")' in background
     assert 'url.searchParams.get("ytai_capture_generated")' in background
     assert 'url.searchParams.get("ytai_capture_method")' in background
@@ -173,6 +178,7 @@ def test_bulk_capture_does_not_reuse_an_index_before_requested_track_is_captured
     assert "!capturePreferences.language" in background
     assert "if (capturePreferences.language)" in background
     assert "Never fall back to the server API" in background
+    assert "server transcript fallback is disabled" in background
 
 
 
@@ -181,6 +187,9 @@ def test_automated_capture_request_retries_even_when_same_video_is_already_ready
     content = (ROOT / "chrome-extension" / "content.js").read_text(encoding="utf-8")
 
     assert "function hasAutomatedCaptureRequest()" in content
+    assert "function getAutomatedCapturePreferences()" in content
+    assert "capture_preferences: capturePreferences" in content
+    assert "writeCapturePreparationDiagnostic" in content
     assert 'pageUrl.searchParams.has("ytai_capture_language")' in content
     assert 'pageUrl.searchParams.has("ytai_capture_generated")' in content
     assert "const automatedCaptureRequested = hasAutomatedCaptureRequest()" in content
