@@ -16,7 +16,7 @@ def test_extension_can_read_caption_tracks_in_the_youtube_page_world():
 
     assert "scripting" in manifest["permissions"]
     assert "https://www.youtube.com/*" in manifest["host_permissions"]
-    assert manifest["version"] == "1.4.4"
+    assert manifest["version"] == "1.4.5"
     assert "chrome.scripting.executeScript" in background
     assert 'world: "MAIN"' in background
     assert "playerCaptionsTracklistRenderer" in background
@@ -43,6 +43,7 @@ def test_extension_reconnects_open_youtube_tabs_after_reload():
     assert 'type: "extension_ping"' in background
     assert "chrome.scripting.executeScript" in background
     assert 'files: ["content.js"]' in background
+    assert 'files: ["timedtext_interceptor.js"]' in background
     assert 'world: "ISOLATED"' in background
     assert "data-youtube-ai-chat-content-version" in content
     assert 'message.type === "extension_ping"' in content
@@ -216,16 +217,55 @@ def test_bulk_intake_inspection_page_does_not_start_indexing():
     assert "requestIndexPreparation(currentVideoId)" in content
 
 @pytest.mark.unit
-def test_player_timedtext_capture_reuses_only_matching_player_issued_po_token():
+def test_manifest_installs_timedtext_interceptor_in_main_world_at_document_start():
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    entries = manifest["content_scripts"]
+    interceptor = next(
+        entry for entry in entries
+        if "timedtext_interceptor.js" in entry.get("js", [])
+    )
+
+    assert interceptor["matches"] == ["https://www.youtube.com/*"]
+    assert interceptor["run_at"] == "document_start"
+    assert interceptor["world"] == "MAIN"
+
+
+@pytest.mark.unit
+def test_timedtext_interceptor_captures_player_fetch_and_xhr_responses_without_storing_urls():
+    interceptor = (
+        ROOT / "chrome-extension" / "timedtext_interceptor.js"
+    ).read_text(encoding="utf-8")
+
+    assert "const originalFetch = window.fetch" in interceptor
+    assert "response.clone()" in interceptor
+    assert "clone.text()" in interceptor
+    assert "XMLHttpRequest.prototype" not in interceptor
+    assert "xhrPrototype.open" in interceptor
+    assert "xhrPrototype.send" in interceptor
+    assert 'url.pathname.endsWith("/api/timedtext")' in interceptor
+    assert "searchParams.get(\"pot\")" in interceptor
+    assert "body_length" in interceptor
+    assert "MAX_TOTAL_BODY_CHARS" in interceptor
+    assert "takeLatest(expected)" in interceptor
+    assert "rawUrl" not in interceptor.split("return {", 1)[-1]
+    assert "console." not in interceptor
+
+
+@pytest.mark.unit
+def test_player_timedtext_capture_uses_original_player_response_instead_of_replaying_po_token_url():
     background = BACKGROUND.read_text(encoding="utf-8")
 
-    assert "const getPlayerIssuedTimedTextUrl = async (track) => {" in background
-    assert 'window.performance.getEntriesByType("resource")' in background
-    assert 'candidateUrl.searchParams.get("pot")' in background
-    assert 'candidateUrl.searchParams.get("v") !== expectedVideoId' in background
-    assert 'player.setOption("captions", "track"' in background
-    assert "the player did not expose a matching tokenized timed-text request." in background
-    assert "never returned to the extension, persisted, or written to diagnostics" in background
+    capture_start = background.index("async function fetchBrowserTranscriptFromTab(")
+    main_world_start = background.index('world: "MAIN"', capture_start)
+    main_world_end = background.index("    const mainFrameResult =", main_world_start)
+    main_world_capture = background[main_world_start:main_world_end]
+
+    assert "getPlayerTimedTextResponse(track)" in main_world_capture
+    assert "window.__YTAI_TIMEDTEXT_CAPTURE_V1__" in main_world_capture
+    assert "response.clone" not in main_world_capture
+    assert 'fetch(captionUrl.toString()' not in main_world_capture
+    assert "isPoTokenGated" in main_world_capture
+    assert "empty/unusable responses" in main_world_capture
 
 
 @pytest.mark.unit
@@ -268,7 +308,7 @@ def test_capture_diagnostic_records_background_worker_build_identity():
     background = BACKGROUND.read_text(encoding="utf-8")
     content = (ROOT / "chrome-extension" / "content.js").read_text(encoding="utf-8")
 
-    assert 'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-xml-isolated-20261218-r2"' in background
+    assert 'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-player-response-capture-20261218-r3"' in background
     assert "globalThis.__YTAI_BACKGROUND_BUILD_ID = EXTENSION_BACKGROUND_BUILD_ID" in background
     assert "background_build_id: EXTENSION_BACKGROUND_BUILD_ID" in background
     assert "background_build_id: response?.background_build_id || null" in content

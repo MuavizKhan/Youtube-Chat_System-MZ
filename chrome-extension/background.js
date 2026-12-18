@@ -19,7 +19,7 @@ importScripts("config.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-xml-isolated-20261218-r2";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-player-response-capture-20261218-r3";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
 globalThis.__YTAI_BACKGROUND_BUILD_ID = EXTENSION_BACKGROUND_BUILD_ID;
@@ -79,6 +79,14 @@ async function injectFreshYouTubeContentScript(tabId) {
         await chrome.scripting.insertCSS({
             target: { tabId },
             files: ["style.css"]
+        });
+
+        // document_start injection is unavailable for an already-open tab, so
+        // install the same page-world request observer during lifecycle recovery.
+        await chrome.scripting.executeScript({
+            target: { tabId },
+            world: "MAIN",
+            files: ["timedtext_interceptor.js"]
         });
 
         await chrome.scripting.executeScript({
@@ -937,67 +945,117 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                 return snippets;
             };
 
-            // For exp=xpe tracks, the player may issue its own authenticated
-            // timed-text request after the requested caption track is selected.
-            // Reuse only a matching, player-issued URL that already contains a PO
-            // token. The token remains transient in this page-world function: it is
-            // never returned to the extension, persisted, or written to diagnostics.
-            const getPlayerIssuedTimedTextUrl = async (track) => {
-                if (!track?.baseUrl || !window.performance?.getEntriesByType) {
-                    return null;
+            // Capture the response to the player's own timed-text request. Do not
+            // replay a copied PO-token URL: YouTube can return an empty body even
+            // when that URL was observed in PerformanceResourceTiming.
+            const getPlayerTimedTextResponse = async (track) => {
+                if (!track?.baseUrl) {
+                    return {
+                        response: null,
+                        matchedResponses: 0,
+                        emptyResponses: 0,
+                        lastStatus: 0,
+                        lastContentType: ""
+                    };
                 }
 
                 let baseUrl;
                 try {
                     baseUrl = new URL(track.baseUrl, window.location.origin);
                 } catch (_error) {
-                    return null;
+                    return {
+                        response: null,
+                        matchedResponses: 0,
+                        emptyResponses: 0,
+                        lastStatus: 0,
+                        lastContentType: ""
+                    };
                 }
 
-                const matchesRequestedTrack = (candidateUrl) => {
-                    if (
-                        candidateUrl.origin !== baseUrl.origin ||
-                        !candidateUrl.pathname.includes("/api/timedtext") ||
-                        !candidateUrl.searchParams.get("pot") ||
-                        candidateUrl.searchParams.get("v") !== expectedVideoId
-                    ) {
-                        return false;
-                    }
-
-                    // Match the signed player track identity, not merely the video.
-                    for (const key of ["v", "lang", "caps", "tlang"]) {
-                        const expectedValue = baseUrl.searchParams.get(key);
-                        if (
-                            expectedValue !== null &&
-                            candidateUrl.searchParams.get(key) !== expectedValue
-                        ) {
-                            return false;
-                        }
-                    }
-                    return true;
+                const requirePoToken = baseUrl.searchParams.get("exp") === "xpe";
+                const expectedTrack = {
+                    video_id: expectedVideoId,
+                    language: baseUrl.searchParams.get("lang") || track.languageCode || "",
+                    caps: baseUrl.searchParams.get("caps") || "",
+                    translated_language: baseUrl.searchParams.get("tlang") || "",
+                    require_po_token: requirePoToken
                 };
+                const interceptor = window.__YTAI_TIMEDTEXT_CAPTURE_V1__;
+                if (!interceptor || interceptor.version !== 1 || typeof interceptor.takeLatest !== "function") {
+                    return {
+                        response: null,
+                        matchedResponses: 0,
+                        emptyResponses: 0,
+                        lastStatus: 0,
+                        lastContentType: "",
+                        interceptorAvailable: false
+                    };
+                }
 
-                const findTokenizedRequest = () => {
-                    const entries = window.performance.getEntriesByType("resource");
-                    for (let index = entries.length - 1; index >= 0; index -= 1) {
-                        try {
-                            const candidateUrl = new URL(
-                                entries[index].name,
-                                window.location.origin
-                            );
-                            if (matchesRequestedTrack(candidateUrl)) {
-                                return candidateUrl.toString();
+                let matchedResponses = 0;
+                let emptyResponses = 0;
+                let lastStatus = 0;
+                let lastContentType = "";
+
+                const takeResponse = () => {
+                    const result = interceptor.takeLatest(expectedTrack);
+                    if (!result) {
+                        return null;
+                    }
+                    matchedResponses += 1;
+                    lastStatus = Number(result.status) || 0;
+                    lastContentType = String(result.content_type || "").slice(0, 80);
+                    if (result.too_large) {
+                        return {
+                            error: {
+                                code: "CAPTION_RESPONSE_TOO_LARGE",
+                                message: "The YouTube player caption response exceeded the browser parsing safety limit."
                             }
-                        } catch (_error) {
-                            // Ignore unrelated or malformed resource entries.
-                        }
+                        };
                     }
-                    return null;
+                    if (result.body_read_failed) {
+                        emptyResponses += 1;
+                        return null;
+                    }
+                    if (typeof result.body !== "string" || result.body.length === 0) {
+                        emptyResponses += 1;
+                        return null;
+                    }
+                    if (lastStatus < 200 || lastStatus >= 300) {
+                        emptyResponses += 1;
+                        return null;
+                    }
+                    return {
+                        body: result.body,
+                        contentType: lastContentType,
+                        status: lastStatus,
+                        transport: result.transport || "unknown",
+                        hasPoToken: result.has_po_token === true,
+                        format: result.format || ""
+                    };
                 };
 
-                const alreadyIssuedUrl = findTokenizedRequest();
-                if (alreadyIssuedUrl) {
-                    return alreadyIssuedUrl;
+                const alreadyCaptured = takeResponse();
+                if (alreadyCaptured?.error) {
+                    return {
+                        response: null,
+                        matchedResponses,
+                        emptyResponses,
+                        lastStatus,
+                        lastContentType,
+                        error: alreadyCaptured.error,
+                        interceptorAvailable: true
+                    };
+                }
+                if (alreadyCaptured) {
+                    return {
+                        response: alreadyCaptured,
+                        matchedResponses,
+                        emptyResponses,
+                        lastStatus,
+                        lastContentType,
+                        interceptorAvailable: true
+                    };
                 }
 
                 try {
@@ -1010,18 +1068,73 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         });
                     }
                 } catch (_error) {
-                    // A matching request may already be in flight; keep polling briefly.
+                    // The captions button below may still trigger the selected track.
                 }
 
-                const deadline = Date.now() + 6500;
+                const deadline = Date.now() + (requirePoToken ? 9500 : 4000);
+                let lastToggleAt = 0;
                 while (Date.now() < deadline) {
-                    const playerIssuedUrl = findTokenizedRequest();
-                    if (playerIssuedUrl) {
-                        return playerIssuedUrl;
+                    if (currentVideoId() !== expectedVideoId) {
+                        return {
+                            response: null,
+                            matchedResponses,
+                            emptyResponses,
+                            lastStatus,
+                            lastContentType,
+                            videoChanged: true,
+                            interceptorAvailable: true
+                        };
                     }
-                    await new Promise((resolve) => setTimeout(resolve, 250));
+
+                    const captured = takeResponse();
+                    if (captured?.error) {
+                        return {
+                            response: null,
+                            matchedResponses,
+                            emptyResponses,
+                            lastStatus,
+                            lastContentType,
+                            error: captured.error,
+                            interceptorAvailable: true
+                        };
+                    }
+                    if (captured) {
+                        return {
+                            response: captured,
+                            matchedResponses,
+                            emptyResponses,
+                            lastStatus,
+                            lastContentType,
+                            interceptorAvailable: true
+                        };
+                    }
+
+                    // The first caption request may precede BotGuard's PO-token
+                    // issuance. Re-toggle captions so the player emits a fresh
+                    // request; the interceptor ignores token-less xpe requests.
+                    if (Date.now() - lastToggleAt >= 1300) {
+                        const captionsButton = document.querySelector(".ytp-subtitles-button");
+                        if (captionsButton) {
+                            if (captionsButton.getAttribute("aria-pressed") === "true") {
+                                captionsButton.click();
+                                await new Promise((resolve) => setTimeout(resolve, 160));
+                            }
+                            captionsButton.click();
+                            lastToggleAt = Date.now();
+                        }
+                    }
+
+                    await new Promise((resolve) => setTimeout(resolve, 180));
                 }
-                return null;
+
+                return {
+                    response: null,
+                    matchedResponses,
+                    emptyResponses,
+                    lastStatus,
+                    lastContentType,
+                    interceptorAvailable: true
+                };
             };
 
             // The native transcript panel is a separate, explicitly audited route.
@@ -1343,42 +1456,98 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     continue;
                 }
                 try {
-                    let captionUrl = new URL(track.baseUrl, window.location.origin);
-                    if (captionUrl.searchParams.get("exp") === "xpe") {
-                        const playerIssuedUrl = await getPlayerIssuedTimedTextUrl(track);
-                        if (!playerIssuedUrl) {
-                            failures.push(
-                                "This caption URL is proof-of-origin gated (exp=xpe), and " +
-                                "the player did not expose a matching tokenized timed-text request."
-                            );
+                    const baseCaptionUrl = new URL(track.baseUrl, window.location.origin);
+                    const isPoTokenGated = baseCaptionUrl.searchParams.get("exp") === "xpe";
+                    const playerResult = await getPlayerTimedTextResponse(track);
+                    if (playerResult.videoChanged) {
+                        return {
+                            ok: false,
+                            code: "VIDEO_CHANGED",
+                            message: "The YouTube video changed while the player was retrieving captions."
+                        };
+                    }
+                    if (playerResult.error) {
+                        return {
+                            ok: false,
+                            code: playerResult.error.code,
+                            message: playerResult.error.message
+                        };
+                    }
+
+                    let raw = "";
+                    let responseContentType = "";
+                    let responseStatus = 0;
+                    let responseSource = "youtube_player_response";
+                    if (playerResult.response) {
+                        raw = playerResult.response.body;
+                        responseContentType = playerResult.response.contentType;
+                        responseStatus = playerResult.response.status;
+                    } else if (isPoTokenGated) {
+                        failures.push(
+                            "The YouTube player did not deliver a non-empty response for the " +
+                            "requested exp=xpe track (matching tokenized responses: " +
+                            playerResult.matchedResponses +
+                            "; empty/unusable responses: " + playerResult.emptyResponses +
+                            "; last HTTP status: " + (playerResult.lastStatus || "unknown") +
+                            "; content type: " + (playerResult.lastContentType || "unknown") +
+                            "; interceptor available: " + (playerResult.interceptorAvailable === true) +
+                            ")."
+                        );
+                        continue;
+                    } else {
+                        // Keep the established direct-fetch behavior for ordinary
+                        // non-gated tracks. Gated tracks must use the player's response.
+                        const fallbackUrl = new URL(baseCaptionUrl.toString());
+                        fallbackUrl.searchParams.set("fmt", "json3");
+                        const controller = new AbortController();
+                        const timeoutId = setTimeout(() => controller.abort(), 8000);
+                        let response;
+                        try {
+                            response = await fetch(fallbackUrl.toString(), {
+                                method: "GET",
+                                credentials: "include",
+                                cache: "no-store",
+                                signal: controller.signal
+                            });
+                        } finally {
+                            clearTimeout(timeoutId);
+                        }
+
+                        if (!response.ok) {
+                            failures.push("HTTP " + response.status);
                             continue;
                         }
-                        captionUrl = new URL(playerIssuedUrl, window.location.origin);
-                    }
-                    captionUrl.searchParams.set("fmt", "json3");
-                    const controller = new AbortController();
-                    const timeoutId = setTimeout(() => controller.abort(), 8000);
-                    let response;
-                    try {
-                        response = await fetch(captionUrl.toString(), {
-                            method: "GET",
-                            credentials: "include",
-                            cache: "no-store",
-                            signal: controller.signal
-                        });
-                    } finally {
-                        clearTimeout(timeoutId);
+                        raw = await response.text();
+                        responseContentType = String(
+                            response.headers.get("content-type") || ""
+                        ).split(";", 1)[0].trim().toLowerCase().slice(0, 80);
+                        responseStatus = response.status;
+                        responseSource = "youtube_timedtext_direct_fallback";
                     }
 
-                    if (!response.ok) {
-                        failures.push("HTTP " + response.status);
+                    if (responseStatus < 200 || responseStatus >= 300) {
+                        failures.push(
+                            "The player timed-text response returned HTTP " +
+                            (responseStatus || "unknown") + "."
+                        );
                         continue;
                     }
+                    if (!raw) {
+                        failures.push(
+                            "The player timed-text response was empty " +
+                            "(content type: " + (responseContentType || "unknown") +
+                            "; source: " + responseSource + ")."
+                        );
+                        continue;
+                    }
+                    if (raw.length > MAX_XML_RESPONSE_CHARS) {
+                        return {
+                            ok: false,
+                            code: "CAPTION_RESPONSE_TOO_LARGE",
+                            message: "The timed-text response exceeded the browser parsing safety limit."
+                        };
+                    }
 
-                    const raw = await response.text();
-                    const responseContentType = String(
-                        response.headers.get("content-type") || ""
-                    ).split(";", 1)[0].trim().toLowerCase().slice(0, 80);
                     const normalizedResponse = raw
                         .replace(/^\uFEFF/, "")
                         .trimStart();
@@ -1390,17 +1559,18 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         jsonParsed = true;
                         snippets = parseJson3(jsonPayload);
                     } catch (_error) {
-                        // Non-JSON3 responses are classified below before any XML parsing.
+                        // Non-JSON3 responses are classified below before XML parsing.
                     }
 
                     if (jsonParsed) {
                         if (!snippets.length) {
-                            failures.push("The caption endpoint returned JSON without timed caption segments.");
+                            failures.push("The player response contained JSON without timed caption segments.");
                             continue;
                         }
                     } else {
                         const responsePrefix = normalizedResponse.slice(0, 1024);
-                        const looksLikeHtml = /^(?:<!doctype\s+html\b|<html\b)/i.test(responsePrefix) ||
+                        const looksLikeHtml =
+                            /^(?:<!doctype\s+html\b|<html\b)/i.test(responsePrefix) ||
                             /<html(?:\s|>)/i.test(responsePrefix);
                         const looksLikeTimedTextXml =
                             /^(?:<\?xml\b[\s\S]*?\?>\s*)?<(?:transcript|timedtext)(?:\s|>)/i.test(
@@ -1413,24 +1583,16 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             !looksLikeTimedTextXml
                         ) {
                             failures.push(
-                                "Caption endpoint returned an unrecognized response format " +
+                                "The player returned an unrecognized caption response " +
                                 "(content type: " + (responseContentType || "unknown") +
-                                "; response length: " + raw.length + " characters)."
+                                "; response length: " + raw.length + " characters; source: " +
+                                responseSource + ")."
                             );
                             continue;
                         }
 
-                        if (raw.length > MAX_XML_RESPONSE_CHARS) {
-                            return {
-                                ok: false,
-                                code: "CAPTION_RESPONSE_TOO_LARGE",
-                                message: "The timed-text response exceeded the browser parsing safety limit."
-                            };
-                        }
-
-                        // Keep the XML transient. It is parsed in the extension's isolated
-                        // world after this MAIN-world capture returns; it is never logged,
-                        // uploaded, or included in the staged transcript.
+                        // XML is parsed later in the extension isolated world, away
+                        // from the YouTube page's Trusted Types policy.
                         xmlPayload = raw;
                     }
 
