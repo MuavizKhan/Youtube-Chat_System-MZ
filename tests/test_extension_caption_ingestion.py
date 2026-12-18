@@ -16,7 +16,7 @@ def test_extension_can_read_caption_tracks_in_the_youtube_page_world():
 
     assert "scripting" in manifest["permissions"]
     assert "https://www.youtube.com/*" in manifest["host_permissions"]
-    assert manifest["version"] == "1.4.3"
+    assert manifest["version"] == "1.4.4"
     assert "chrome.scripting.executeScript" in background
     assert 'world: "MAIN"' in background
     assert "playerCaptionsTracklistRenderer" in background
@@ -262,3 +262,14 @@ def test_player_timedtext_xml_is_parsed_in_extension_isolated_world():
     assert "totalCharacters > 1500000" in background
     assert "CAPTION_LIMIT_EXCEEDED" in background
     assert "trustedTypes.createPolicy" not in background
+
+@pytest.mark.unit
+def test_capture_diagnostic_records_background_worker_build_identity():
+    background = BACKGROUND.read_text(encoding="utf-8")
+    content = (ROOT / "chrome-extension" / "content.js").read_text(encoding="utf-8")
+
+    assert 'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-xml-isolated-20261218-r2"' in background
+    assert "globalThis.__YTAI_BACKGROUND_BUILD_ID = EXTENSION_BACKGROUND_BUILD_ID" in background
+    assert "background_build_id: EXTENSION_BACKGROUND_BUILD_ID" in background
+    assert "background_build_id: response?.background_build_id || null" in content
+

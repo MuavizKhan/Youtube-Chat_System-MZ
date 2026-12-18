@@ -1262,6 +1262,8 @@ function requestIndexPreparation(videoId) {
                 error_code: response?.error_code || null,
                 error: response?.error || response?.error_message || null,
                 browser_diagnostic: response?.browser_diagnostic || null,
+                extension_version: response?.extension_version || null,
+                background_build_id: response?.background_build_id || null,
                 runtime_error: runtimeError?.message || null
             });
 

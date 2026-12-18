@@ -199,6 +199,89 @@ STYLE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 
+
+def read_extension_build_identity(extension_path: Path) -> dict[str, str]:
+    """Read the manifest version and immutable background build ID from disk."""
+    manifest_path = extension_path / "manifest.json"
+    background_path = extension_path / "background.js"
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        background = background_path.read_text(encoding="utf-8")
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError(
+            f"Could not read the extension build identity from {extension_path}: {error}"
+        ) from error
+
+    match = re.search(
+        r'^const EXTENSION_BACKGROUND_BUILD_ID = ("[^"]+")\s*;',
+        background,
+        flags=re.MULTILINE,
+    )
+    if not match:
+        raise RuntimeError(
+            "The checked-out extension background.js does not declare "
+            "EXTENSION_BACKGROUND_BUILD_ID."
+        )
+
+    version = manifest.get("version")
+    if not isinstance(version, str) or not version.strip():
+        raise RuntimeError("The extension manifest does not contain a valid version.")
+
+    return {
+        "extension_version": version,
+        "background_build_id": json.loads(match.group(1)),
+    }
+
+
+def verify_extension_service_worker_build(
+    context: Any,
+    extension_path: Path,
+) -> dict[str, str]:
+    """Fail before candidate discovery unless Chromium runs the checked-out worker."""
+    expected = read_extension_build_identity(extension_path)
+    workers = list(getattr(context, "service_workers", []) or [])
+    worker = next(
+        (candidate for candidate in workers if str(candidate.url).endswith("/background.js")),
+        None,
+    )
+    if worker is None:
+        raise RuntimeError(
+            "The automation Chromium context has no YouTube AI background.js service worker."
+        )
+
+    try:
+        loaded = worker.evaluate(
+            """() => ({
+                extension_version: chrome.runtime.getManifest().version,
+                background_build_id: globalThis.__YTAI_BACKGROUND_BUILD_ID || null
+            })"""
+        )
+    except Exception as error:
+        raise RuntimeError(
+            "Could not inspect the YouTube AI background service-worker build identity."
+        ) from error
+
+    if not isinstance(loaded, dict):
+        raise RuntimeError(
+            "The YouTube AI background service worker returned an invalid build identity."
+        )
+
+    if (
+        loaded.get("extension_version") != expected["extension_version"]
+        or loaded.get("background_build_id") != expected["background_build_id"]
+    ):
+        raise RuntimeError(
+            "The automation Chromium profile is running a different YouTube AI extension "
+            "background worker than the current checkout. "
+            f"Expected {expected}; loaded {loaded}. "
+            "Close Chromium instances using the Phase 14.1 automation profile, rename "
+            "the profile directory, and rerun the single-slot probe. "
+            "No candidate intake should proceed until this identity check passes."
+        )
+
+    return expected
+
+
 def add_query_parameters(url: str, parameters: dict[str, str]) -> str:
     """Merge query parameters without corrupting an existing YouTube watch URL."""
     parsed = urlsplit(url)
@@ -902,6 +985,16 @@ def run_automated_intake(
                     ) from error
             if not context.service_workers:
                 raise RuntimeError("The YouTube AI extension was not loaded.")
+
+            extension_identity = verify_extension_service_worker_build(
+                context,
+                extension_path,
+            )
+            print(
+                "[extension-preflight] verified extension version "
+                f"{extension_identity['extension_version']} "
+                f"with background build {extension_identity['background_build_id']}"
+            )
 
             page = context.pages[0] if context.pages else context.new_page()
 

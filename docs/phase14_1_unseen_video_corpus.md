@@ -97,6 +97,7 @@ The regular application dependencies are unchanged. Install the separate pinned 
 ```
 
 The automation uses a dedicated persistent Playwright Chromium profile with this checkout's unpacked extension. It does not take over the user's normal Chrome profile. Playwright requires a persistent Chromium context for extension loading; see the [official extension guide](https://playwright.dev/python/docs/chrome-extensions).
+Before discovery, the runner verifies the loaded `background.js` service worker's immutable build ID and extension manifest version against the current checkout. If the persistent profile is still running an older worker, intake stops before any candidate is processed and reports the expected and loaded build identities. Capture diagnostics also record the responding background build ID.
 
 ### 4. Start the isolated backend
 

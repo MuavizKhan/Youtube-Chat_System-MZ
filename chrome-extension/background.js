@@ -19,6 +19,11 @@ importScripts("config.js");
 // ============================================================
 
 
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-xml-isolated-20261218-r2";
+// Exposed only in the extension service-worker global so the automation
+// runner can verify that Chromium actually loaded this checkout's worker.
+globalThis.__YTAI_BACKGROUND_BUILD_ID = EXTENSION_BACKGROUND_BUILD_ID;
+
 const BACKEND_URL =
     `${BACKEND_BASE_URL}/chat`;
 
@@ -1798,14 +1803,23 @@ function resolveCaptionCapturePreferences(pageUrl, messagePreferences) {
 }
 
 
+function withExtensionBuildInfo(result) {
+    return {
+        ...(result && typeof result === "object" ? result : { success: false }),
+        extension_version: chrome.runtime.getManifest().version,
+        background_build_id: EXTENSION_BACKGROUND_BUILD_ID
+    };
+}
+
+
 function dispatchIndexPreparation(videoId, tabId, pageUrl, messagePreferences, sendResponse) {
     const resolved = resolveCaptionCapturePreferences(pageUrl, messagePreferences);
     if (!resolved.valid) {
-        sendResponse({
+        sendResponse(withExtensionBuildInfo({
             success: false,
             error_code: "AUTOMATED_CAPTURE_PREFERENCES_INVALID",
             error: resolved.error
-        });
+        }));
         return;
     }
 
@@ -1840,11 +1854,11 @@ function dispatchIndexPreparation(videoId, tabId, pageUrl, messagePreferences, s
     }
 
     pending.then(
-        (result) => sendResponse(result),
-        (error) => sendResponse({
+        (result) => sendResponse(withExtensionBuildInfo(result)),
+        (error) => sendResponse(withExtensionBuildInfo({
             success: false,
             error: String(error?.message || error || "Video preparation failed.")
-        })
+        }))
     );
 }
 

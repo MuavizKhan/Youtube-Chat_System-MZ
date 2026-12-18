@@ -389,3 +389,82 @@ def test_automated_intake_uses_full_reload_for_same_video_track_changes():
     assert "add_query_parameters(" in source
     assert "ytai_capture_inspect" in source
     assert 'page.reload(' in source
+
+def test_read_extension_build_identity_reads_manifest_and_background_build_id(tmp_path):
+    extension_path = tmp_path / "chrome-extension"
+    extension_path.mkdir()
+    (extension_path / "manifest.json").write_text(
+        json.dumps({"version": "1.4.4"}),
+        encoding="utf-8",
+    )
+    (extension_path / "background.js").write_text(
+        'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-xml-isolated-20261218-r2";\\n',
+        encoding="utf-8",
+    )
+
+    assert intake.read_extension_build_identity(extension_path) == {
+        "extension_version": "1.4.4",
+        "background_build_id": "phase14-1-xml-isolated-20261218-r2",
+    }
+
+
+def test_verify_extension_service_worker_build_rejects_a_stale_persistent_profile(tmp_path):
+    extension_path = tmp_path / "chrome-extension"
+    extension_path.mkdir()
+    (extension_path / "manifest.json").write_text(
+        json.dumps({"version": "1.4.4"}),
+        encoding="utf-8",
+    )
+    (extension_path / "background.js").write_text(
+        'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-xml-isolated-20261218-r2";\\n',
+        encoding="utf-8",
+    )
+
+    class FakeWorker:
+        url = "chrome-extension://test/background.js"
+
+        def evaluate(self, _expression):
+            return {
+                "extension_version": "1.4.3",
+                "background_build_id": "phase14-1-xml-isolated-20261218-r1",
+            }
+
+    class FakeContext:
+        service_workers = [FakeWorker()]
+
+    with pytest.raises(RuntimeError, match="different YouTube AI extension background worker"):
+        intake.verify_extension_service_worker_build(FakeContext(), extension_path)
+
+
+def test_verify_extension_service_worker_build_accepts_the_current_checkout(tmp_path):
+    extension_path = tmp_path / "chrome-extension"
+    extension_path.mkdir()
+    (extension_path / "manifest.json").write_text(
+        json.dumps({"version": "1.4.4"}),
+        encoding="utf-8",
+    )
+    (extension_path / "background.js").write_text(
+        'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-xml-isolated-20261218-r2";\\n',
+        encoding="utf-8",
+    )
+
+    class FakeWorker:
+        url = "chrome-extension://test/background.js"
+
+        def evaluate(self, _expression):
+            return {
+                "extension_version": "1.4.4",
+                "background_build_id": "phase14-1-xml-isolated-20261218-r2",
+            }
+
+    class FakeContext:
+        service_workers = [FakeWorker()]
+
+    assert intake.verify_extension_service_worker_build(
+        FakeContext(),
+        extension_path,
+    ) == {
+        "extension_version": "1.4.4",
+        "background_build_id": "phase14-1-xml-isolated-20261218-r2",
+    }
+
