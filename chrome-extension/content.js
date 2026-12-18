@@ -1158,15 +1158,52 @@ function pollIndexStatus(
 }
 
 
-function hasAutomatedCaptureRequest() {
+function getAutomatedCapturePreferences() {
     try {
         const pageUrl = new URL(window.location.href);
-        return (
-            pageUrl.searchParams.has("ytai_capture_language") &&
-            pageUrl.searchParams.has("ytai_capture_generated")
+        const parameterNames = [
+            "ytai_capture_language",
+            "ytai_capture_generated",
+            "ytai_capture_method"
+        ];
+        if (!parameterNames.some((name) => pageUrl.searchParams.has(name))) {
+            return null;
+        }
+
+        const generatedValue = pageUrl.searchParams.get("ytai_capture_generated");
+        const acquisitionMethod = String(
+            pageUrl.searchParams.get("ytai_capture_method") || ""
+        ).trim();
+        return {
+            language: String(
+                pageUrl.searchParams.get("ytai_capture_language") || ""
+            ).trim().toLowerCase(),
+            generated: generatedValue === "true"
+                ? true
+                : generatedValue === "false"
+                    ? false
+                    : null,
+            ...(acquisitionMethod ? { acquisition_method: acquisitionMethod } : {})
+        };
+    } catch (_error) {
+        return null;
+    }
+}
+
+
+function hasAutomatedCaptureRequest() {
+    return getAutomatedCapturePreferences() !== null;
+}
+
+
+function writeCapturePreparationDiagnostic(value) {
+    try {
+        root?.setAttribute(
+            "data-youtube-ai-chat-capture-preparation",
+            JSON.stringify(value)
         );
     } catch (_error) {
-        return false;
+        // Diagnostics are best-effort and must not disrupt ordinary indexing.
     }
 }
 
@@ -1176,9 +1213,11 @@ function requestIndexPreparation(videoId) {
         return;
     }
 
-    const automatedCaptureRequested = hasAutomatedCaptureRequest();
+    const capturePreferences = getAutomatedCapturePreferences();
+    const automatedCaptureRequested = capturePreferences !== null;
+    const preparationKey = videoId + ":" + JSON.stringify(capturePreferences || {});
     if (
-        indexPreparationInProgressFor === videoId ||
+        indexPreparationInProgressFor === preparationKey ||
         (
             !automatedCaptureRequested &&
             indexStatusVideoId === videoId &&
@@ -1192,18 +1231,39 @@ function requestIndexPreparation(videoId) {
     indexAcquisitionDiagnostic = null;
     indexAcquisitionDiagnosticVideoId = videoId;
 
-    indexPreparationInProgressFor = videoId;
+    indexPreparationInProgressFor = preparationKey;
+    writeCapturePreparationDiagnostic({
+        video_id: videoId,
+        requested_capture: capturePreferences,
+        status: "request_sent"
+    });
     updateIndexStatus(videoId, "preparing");
 
     sendExtensionMessage(
         {
             type: "prepare_index",
-            video_id: videoId
+            video_id: videoId,
+            capture_preferences: capturePreferences
         },
         (response, runtimeError) => {
-            if (indexPreparationInProgressFor === videoId) {
+            if (indexPreparationInProgressFor === preparationKey) {
                 indexPreparationInProgressFor = null;
             }
+
+            writeCapturePreparationDiagnostic({
+                video_id: videoId,
+                requested_capture: capturePreferences,
+                status: runtimeError
+                    ? "runtime_error"
+                    : response?.success === true
+                        ? "accepted"
+                        : "failed",
+                state: response?.state || null,
+                error_code: response?.error_code || null,
+                error: response?.error || response?.error_message || null,
+                browser_diagnostic: response?.browser_diagnostic || null,
+                runtime_error: runtimeError?.message || null
+            });
 
             if (videoId !== getVideoId()) {
                 return;
@@ -1257,9 +1317,14 @@ function requestIndexPreparation(videoId) {
             pollIndexStatus(videoId);
         },
         () => {
-            if (indexPreparationInProgressFor === videoId) {
+            if (indexPreparationInProgressFor === preparationKey) {
                 indexPreparationInProgressFor = null;
             }
+            writeCapturePreparationDiagnostic({
+                video_id: videoId,
+                requested_capture: capturePreferences,
+                status: "extension_callback_failed"
+            });
             updateIndexStatus(
                 videoId,
                 "failed",
