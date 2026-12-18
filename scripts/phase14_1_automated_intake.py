@@ -493,6 +493,36 @@ def read_staged_capture(video_id: str) -> dict[str, Any] | None:
     }
 
 
+def read_page_capture_diagnostic(page: Any) -> dict[str, Any]:
+    """Read only safe URL/extension state needed to diagnose a missing browser capture."""
+    try:
+        value = page.evaluate(
+            """() => {
+                const url = new URL(window.location.href);
+                const readJsonAttribute = (name) => {
+                    const raw = document.documentElement?.getAttribute(name);
+                    if (!raw) return null;
+                    try { return JSON.parse(raw); } catch (_) { return raw; }
+                };
+                return {
+                    video_id: url.searchParams.get("v") || "",
+                    capture_language: url.searchParams.get("ytai_capture_language"),
+                    capture_generated: url.searchParams.get("ytai_capture_generated"),
+                    capture_method: url.searchParams.get("ytai_capture_method"),
+                    content_script_version: document.documentElement?.getAttribute(
+                        "data-youtube-ai-chat-content-version"
+                    ),
+                    preparation: readJsonAttribute(
+                        "data-youtube-ai-chat-capture-preparation"
+                    )
+                };
+            }"""
+        )
+    except Exception as error:
+        return {"diagnostic_read_error": str(error)[:500]}
+    return value if isinstance(value, dict) else {"diagnostic_read_error": "Invalid diagnostic response."}
+
+
 def wait_for_staged_capture(
     video_id: str,
     *,
@@ -1030,13 +1060,22 @@ def run_automated_intake(
                         expected_acquisition_method=requested_method,
                     )
                     if failure or staged is None:
+                        diagnostic = read_page_capture_diagnostic(page)
                         attempt_log.append(
                             {
                                 "case_id": slot["case_id"],
                                 "video_id": video_id,
                                 "stage": "browser_stage",
                                 "error": failure or "No valid staged browser caption capture.",
+                                "diagnostic": diagnostic,
                             }
+                        )
+                        print(
+                            f"[browser-stage-failed] {video_id}: "
+                            f"request={diagnostic.get('preparation')!r} "
+                            f"url_track=({diagnostic.get('capture_language')}, "
+                            f"{diagnostic.get('capture_generated')}, "
+                            f"{diagnostic.get('capture_method')})"
                         )
                         continue
 
