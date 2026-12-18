@@ -792,6 +792,8 @@ def run_automated_intake(
     max_results_per_search: int,
     index_timeout_seconds: float,
     capture_start_timeout_seconds: float,
+    case_ids: set[str] | None = None,
+    max_capture_attempts_per_slot: int | None = None,
 ) -> dict[str, Any]:
     from Backend.rag_system.config import (
         EMBEDDING_MODEL,
@@ -825,6 +827,22 @@ def run_automated_intake(
     if not isinstance(cases, list) or len(cases) != 30:
         raise RuntimeError("The Phase 14.1 template must contain exactly 30 target slots.")
 
+    known_case_ids = {
+        case.get("case_id") for case in cases if isinstance(case, dict)
+    }
+    selected_case_ids = set(case_ids) if case_ids else known_case_ids
+    unknown_case_ids = selected_case_ids - known_case_ids
+    if unknown_case_ids:
+        raise RuntimeError(
+            "Unknown Phase 14.1 case IDs: " + ", ".join(sorted(unknown_case_ids))
+        )
+    if max_capture_attempts_per_slot is not None and max_capture_attempts_per_slot < 1:
+        raise RuntimeError("max_capture_attempts_per_slot must be positive.")
+
+    processing_cases = [
+        case for case in cases
+        if isinstance(case, dict) and case.get("case_id") in selected_case_ids
+    ]
     protected_ids = _protected_video_ids()
     (
         used_video_ids,
@@ -887,7 +905,7 @@ def run_automated_intake(
 
             page = context.pages[0] if context.pages else context.new_page()
 
-            for slot in cases:
+            for slot in processing_cases:
                 if slot.get("case_id") in accepted_case_ids:
                     continue
 
@@ -919,6 +937,7 @@ def run_automated_intake(
                         )
 
                 accepted = False
+                capture_attempts_for_slot = 0
                 for candidate in candidate_cache[query_key]:
                     video_id = candidate["video_id"]
                     if video_id in protected_ids or video_id in used_video_ids:
@@ -997,6 +1016,23 @@ def run_automated_intake(
                     expected_generated_value = (
                         "true" if slot["expected_generated"] else "false"
                     )
+                    if (
+                        max_capture_attempts_per_slot is not None
+                        and capture_attempts_for_slot >= max_capture_attempts_per_slot
+                    ):
+                        attempt_log.append(
+                            {
+                                "case_id": slot["case_id"],
+                                "video_id": video_id,
+                                "stage": "capture_probe_limit",
+                                "reason": (
+                                    "Reached max_capture_attempts_per_slot="
+                                    f"{max_capture_attempts_per_slot}."
+                                ),
+                            }
+                        )
+                        break
+                    capture_attempts_for_slot += 1
                     requested_method = required_capture_method(language, route_counts)
                     current_query = parse_qs(urlparse(page.url).query)
                     page_matches_request = (
@@ -1259,6 +1295,7 @@ def run_automated_intake(
                 "generated_at": datetime.now(timezone.utc).isoformat(),
                 "manifest_path": str(manifest_path),
                 "manifest_status": manifest["manifest_status"],
+                "processed_case_ids": sorted(selected_case_ids),
                 "accepted_case_count": len(accepted_cases),
                 "target_case_count": 30,
                 "unique_channel_count": len(
@@ -1316,12 +1353,26 @@ def main() -> int:
     parser.add_argument("--max-results-per-search", type=int, default=50)
     parser.add_argument("--index-timeout-seconds", type=float, default=600.0)
     parser.add_argument("--capture-start-timeout-seconds", type=float, default=90.0)
+    parser.add_argument(
+        "--case-id",
+        action="append",
+        dest="case_ids",
+        help="Process only this case ID; repeat the flag to select multiple slots.",
+    )
+    parser.add_argument(
+        "--max-capture-attempts-per-slot",
+        type=int,
+        default=None,
+        help="Stop each selected slot after this many exact browser capture attempts.",
+    )
     args = parser.parse_args()
 
     if args.max_results_per_search < 1:
         parser.error("--max-results-per-search must be positive.")
     if args.index_timeout_seconds <= 0 or args.capture_start_timeout_seconds <= 0:
         parser.error("Timeout values must be greater than zero.")
+    if args.max_capture_attempts_per_slot is not None and args.max_capture_attempts_per_slot < 1:
+        parser.error("--max-capture-attempts-per-slot must be positive.")
 
     try:
         report = run_automated_intake(
@@ -1331,6 +1382,8 @@ def main() -> int:
             max_results_per_search=args.max_results_per_search,
             index_timeout_seconds=args.index_timeout_seconds,
             capture_start_timeout_seconds=args.capture_start_timeout_seconds,
+            case_ids=set(args.case_ids) if args.case_ids else None,
+            max_capture_attempts_per_slot=args.max_capture_attempts_per_slot,
         )
     except Exception as error:
         print(f"Automated intake failed: {error}", file=sys.stderr)
