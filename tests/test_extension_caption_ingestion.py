@@ -214,3 +214,16 @@ def test_bulk_intake_inspection_page_does_not_start_indexing():
     assert "requestIndexPreparation(lastVideoId)" in content
     assert "if (!isAutomatedInspectionOnly())" in content
     assert "requestIndexPreparation(currentVideoId)" in content
+
+@pytest.mark.unit
+def test_player_timedtext_capture_reuses_only_matching_player_issued_po_token():
+    background = BACKGROUND.read_text(encoding="utf-8")
+
+    assert "const getPlayerIssuedTimedTextUrl = async (track) => {" in background
+    assert 'window.performance.getEntriesByType("resource")' in background
+    assert 'candidateUrl.searchParams.get("pot")' in background
+    assert 'candidateUrl.searchParams.get("v") !== expectedVideoId' in background
+    assert 'player.setOption("captions", "track"' in background
+    assert "the player did not expose a matching tokenized timed-text request." in background
+    assert "never returned to the extension, persisted, or written to diagnostics" in background
+
