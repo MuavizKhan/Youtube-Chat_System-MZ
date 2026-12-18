@@ -5,12 +5,13 @@
     // response includes the same session and proof-of-origin state it uses for
     // the visible captions. Keep this bridge bounded and transient.
     const API_KEY = "__YTAI_TIMEDTEXT_CAPTURE_V1__";
+    const BUILD_ID = "phase14-1-player-response-capture-20261218-r4";
     const MAX_BODY_CHARS = 8000000;
     const MAX_RECORDS = 4;
     const MAX_TOTAL_BODY_CHARS = 10000000;
     const MAX_AGE_MS = 90000;
 
-    if (globalThis[API_KEY]?.version === 1) {
+    if (globalThis[API_KEY]?.build_id === BUILD_ID) {
         return;
     }
 
@@ -267,6 +268,7 @@
 
     const api = Object.freeze({
         version: 1,
+        build_id: BUILD_ID,
         takeLatest(expected) {
             pruneRecords();
             for (let index = records.length - 1; index >= 0; index -= 1) {
@@ -293,7 +295,8 @@
 
     try {
         Object.defineProperty(globalThis, API_KEY, {
-            configurable: false,
+            // An updated extension can replace this bridge on an existing tab.
+            configurable: true,
             enumerable: false,
             writable: false,
             value: api

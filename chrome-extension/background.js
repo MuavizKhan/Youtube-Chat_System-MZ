@@ -19,7 +19,7 @@ importScripts("config.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-player-response-capture-20261218-r3";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-player-response-capture-20261218-r4";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
 globalThis.__YTAI_BACKGROUND_BUILD_ID = EXTENSION_BACKGROUND_BUILD_ID;
@@ -981,7 +981,12 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     require_po_token: requirePoToken
                 };
                 const interceptor = window.__YTAI_TIMEDTEXT_CAPTURE_V1__;
-                if (!interceptor || interceptor.version !== 1 || typeof interceptor.takeLatest !== "function") {
+                if (
+                    !interceptor ||
+                    interceptor.version !== 1 ||
+                    interceptor.build_id !== "phase14-1-player-response-capture-20261218-r4" ||
+                    typeof interceptor.takeLatest !== "function"
+                ) {
                     return {
                         response: null,
                         matchedResponses: 0,

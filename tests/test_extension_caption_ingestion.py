@@ -16,7 +16,7 @@ def test_extension_can_read_caption_tracks_in_the_youtube_page_world():
 
     assert "scripting" in manifest["permissions"]
     assert "https://www.youtube.com/*" in manifest["host_permissions"]
-    assert manifest["version"] == "1.4.5"
+    assert manifest["version"] == "1.4.6"
     assert "chrome.scripting.executeScript" in background
     assert 'world: "MAIN"' in background
     assert "playerCaptionsTracklistRenderer" in background
@@ -248,6 +248,8 @@ def test_timedtext_interceptor_captures_player_fetch_and_xhr_responses_without_s
     assert "stored_body_length" in interceptor
     assert "MAX_TOTAL_BODY_CHARS" in interceptor
     assert "takeLatest(expected)" in interceptor
+    assert 'const BUILD_ID = "phase14-1-player-response-capture-20261218-r4"' in interceptor
+    assert "build_id: BUILD_ID" in interceptor
     assert "rawUrl" not in interceptor.split("return {", 1)[-1]
     assert "console." not in interceptor
 
@@ -309,7 +311,7 @@ def test_capture_diagnostic_records_background_worker_build_identity():
     background = BACKGROUND.read_text(encoding="utf-8")
     content = (ROOT / "chrome-extension" / "content.js").read_text(encoding="utf-8")
 
-    assert 'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-player-response-capture-20261218-r3"' in background
+    assert 'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-player-response-capture-20261218-r4"' in background
     assert "globalThis.__YTAI_BACKGROUND_BUILD_ID = EXTENSION_BACKGROUND_BUILD_ID" in background
     assert "background_build_id: EXTENSION_BACKGROUND_BUILD_ID" in background
     assert "background_build_id: response?.background_build_id || null" in content
