@@ -157,7 +157,6 @@ def test_bulk_intake_can_select_exact_player_caption_language_and_track_type():
     assert "function resolveCaptionCapturePreferences(pageUrl, messagePreferences)" in background
     assert "function normalizeCapturePreferences(value)" in background
     assert "message.capture_preferences" in background
-    assert "capture_preferences: capturePreferences" in content if False else True
     assert 'url.searchParams.get("ytai_capture_language")' in background
     assert 'url.searchParams.get("ytai_capture_generated")' in background
     assert 'url.searchParams.get("ytai_capture_method")' in background
@@ -198,6 +197,17 @@ def test_automated_capture_request_retries_even_when_same_video_is_already_ready
 
 
 @pytest.mark.unit
+@pytest.mark.unit
+def test_phase14_1_automated_intake_records_extension_capture_diagnostics():
+    source = (
+        ROOT / "scripts" / "phase14_1_automated_intake.py"
+    ).read_text(encoding="utf-8")
+
+    assert "def read_page_capture_diagnostic(page: Any)" in source
+    assert '"diagnostic": diagnostic' in source
+    assert "data-youtube-ai-chat-capture-preparation" in source
+
+
 def test_bulk_intake_inspection_page_does_not_start_indexing():
     content = (ROOT / "chrome-extension" / "content.js").read_text(encoding="utf-8")
 
