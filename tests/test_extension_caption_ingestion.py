@@ -190,7 +190,7 @@ def test_automated_capture_request_retries_even_when_same_video_is_already_ready
     assert "capture_preferences: capturePreferences" in content
     assert "writeCapturePreparationDiagnostic" in content
     assert "parameterNames.some((name) => pageUrl.searchParams.has(name))" in content
-    assert "const automatedCaptureRequested = hasAutomatedCaptureRequest()" in content
+    assert "const automatedCaptureRequested = capturePreferences !== null" in content
     assert "!automatedCaptureRequested" in content
 
 
