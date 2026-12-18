@@ -782,10 +782,94 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     );
             };
 
-            // YouTube's timed-text endpoint can return HTTP 200 with an empty
-            // body for exp=xpe tracks because it expects a player-issued PO token.
-            // The native transcript panel already has YouTube's own authenticated
-            // request path, so use the rendered segments as a browser-side fallback.
+            // For exp=xpe tracks, the player may issue its own authenticated
+            // timed-text request after the requested caption track is selected.
+            // Reuse only a matching, player-issued URL that already contains a PO
+            // token. The token remains transient in this page-world function: it is
+            // never returned to the extension, persisted, or written to diagnostics.
+            const getPlayerIssuedTimedTextUrl = async (track) => {
+                if (!track?.baseUrl || !window.performance?.getEntriesByType) {
+                    return null;
+                }
+
+                let baseUrl;
+                try {
+                    baseUrl = new URL(track.baseUrl, window.location.origin);
+                } catch (_error) {
+                    return null;
+                }
+
+                const matchesRequestedTrack = (candidateUrl) => {
+                    if (
+                        candidateUrl.origin !== baseUrl.origin ||
+                        !candidateUrl.pathname.includes("/api/timedtext") ||
+                        !candidateUrl.searchParams.get("pot") ||
+                        candidateUrl.searchParams.get("v") !== expectedVideoId
+                    ) {
+                        return false;
+                    }
+
+                    // Match the signed player track identity, not merely the video.
+                    for (const key of ["v", "lang", "caps", "tlang"]) {
+                        const expectedValue = baseUrl.searchParams.get(key);
+                        if (
+                            expectedValue !== null &&
+                            candidateUrl.searchParams.get(key) !== expectedValue
+                        ) {
+                            return false;
+                        }
+                    }
+                    return true;
+                };
+
+                const findTokenizedRequest = () => {
+                    const entries = window.performance.getEntriesByType("resource");
+                    for (let index = entries.length - 1; index >= 0; index -= 1) {
+                        try {
+                            const candidateUrl = new URL(
+                                entries[index].name,
+                                window.location.origin
+                            );
+                            if (matchesRequestedTrack(candidateUrl)) {
+                                return candidateUrl.toString();
+                            }
+                        } catch (_error) {
+                            // Ignore unrelated or malformed resource entries.
+                        }
+                    }
+                    return null;
+                };
+
+                const alreadyIssuedUrl = findTokenizedRequest();
+                if (alreadyIssuedUrl) {
+                    return alreadyIssuedUrl;
+                }
+
+                try {
+                    const player = document.getElementById("movie_player");
+                    if (player && typeof player.setOption === "function") {
+                        player.setOption("captions", "track", {
+                            languageCode: track.languageCode,
+                            kind: track.kind,
+                            vssId: track.vssId
+                        });
+                    }
+                } catch (_error) {
+                    // A matching request may already be in flight; keep polling briefly.
+                }
+
+                const deadline = Date.now() + 6500;
+                while (Date.now() < deadline) {
+                    const playerIssuedUrl = findTokenizedRequest();
+                    if (playerIssuedUrl) {
+                        return playerIssuedUrl;
+                    }
+                    await new Promise((resolve) => setTimeout(resolve, 250));
+                }
+                return null;
+            };
+
+            // The native transcript panel is a separate, explicitly audited route.
             const captureTranscriptFromPanel = async () => {
                 const segmentSelector =
                     "transcript-segment-view-model, ytd-transcript-segment-renderer";
@@ -1104,12 +1188,17 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     continue;
                 }
                 try {
-                    const captionUrl = new URL(track.baseUrl, window.location.origin);
+                    let captionUrl = new URL(track.baseUrl, window.location.origin);
                     if (captionUrl.searchParams.get("exp") === "xpe") {
-                        failures.push(
-                            "This caption URL requires YouTube's runtime proof-of-origin token (exp=xpe)."
-                        );
-                        continue;
+                        const playerIssuedUrl = await getPlayerIssuedTimedTextUrl(track);
+                        if (!playerIssuedUrl) {
+                            failures.push(
+                                "This caption URL is proof-of-origin gated (exp=xpe), and " +
+                                "the player did not expose a matching tokenized timed-text request."
+                            );
+                            continue;
+                        }
+                        captionUrl = new URL(playerIssuedUrl, window.location.origin);
                     }
                     captionUrl.searchParams.set("fmt", "json3");
                     const controller = new AbortController();
