@@ -244,6 +244,7 @@ chrome.runtime.onMessage.addListener(
                 videoId,
                 sender?.tab?.id,
                 senderUrl,
+                message.capture_preferences,
                 sendResponse
             );
             return true;
@@ -1349,19 +1350,131 @@ function parseCaptionCapturePreferences(pageUrl) {
 }
 
 
-function dispatchIndexPreparation(videoId, tabId, pageUrl, sendResponse) {
-    let pending = indexPreparationFlights.get(videoId);
+function normalizeCapturePreferences(value) {
+    if (value === undefined || value === null) {
+        return { provided: false, valid: true, preferences: {} };
+    }
+    if (typeof value !== "object" || Array.isArray(value)) {
+        return {
+            provided: true,
+            valid: false,
+            error: "The automated caption capture preferences are malformed."
+        };
+    }
+
+    const language = String(value.language || "").trim().toLowerCase().split("-", 1)[0];
+    const generated = value.generated;
+    const acquisitionMethod = String(value.acquisition_method || "").trim();
+    const allowedMethods = new Set([
+        "youtube_player_timedtext",
+        "youtube_transcript_panel"
+    ]);
+    if (!/^[a-z]{2,3}$/i.test(language) || typeof generated !== "boolean") {
+        return {
+            provided: true,
+            valid: false,
+            error: "The automated caption request must include a valid language and generated/manual flag."
+        };
+    }
+    if (acquisitionMethod && !allowedMethods.has(acquisitionMethod)) {
+        return {
+            provided: true,
+            valid: false,
+            error: "The automated caption request contains an unsupported capture method."
+        };
+    }
+    return {
+        provided: true,
+        valid: true,
+        preferences: {
+            language,
+            generated,
+            ...(acquisitionMethod ? { acquisition_method: acquisitionMethod } : {})
+        }
+    };
+}
+
+
+function resolveCaptionCapturePreferences(pageUrl, messagePreferences) {
+    const explicit = normalizeCapturePreferences(messagePreferences);
+    if (!explicit.valid) {
+        return explicit;
+    }
+
+    let urlHasCaptureMarker = false;
+    try {
+        const url = new URL(pageUrl);
+        urlHasCaptureMarker = [
+            "ytai_capture_language",
+            "ytai_capture_generated",
+            "ytai_capture_method"
+        ].some((name) => url.searchParams.has(name));
+    } catch (_error) {
+        return {
+            valid: false,
+            error: "The current YouTube page URL could not be read for caption capture."
+        };
+    }
+
+    const urlPreferences = parseCaptionCapturePreferences(pageUrl);
+    if (explicit.provided) {
+        if (
+            urlPreferences.language &&
+            (
+                urlPreferences.language !== explicit.preferences.language ||
+                urlPreferences.generated !== explicit.preferences.generated ||
+                (
+                    urlPreferences.acquisition_method &&
+                    urlPreferences.acquisition_method !== explicit.preferences.acquisition_method
+                )
+            )
+        ) {
+            return {
+                valid: false,
+                error: "The content-script caption request does not match the current YouTube page URL."
+            };
+        }
+        return { valid: true, preferences: explicit.preferences };
+    }
+
+    if (urlPreferences.language) {
+        return { valid: true, preferences: urlPreferences };
+    }
+    if (urlHasCaptureMarker) {
+        return {
+            valid: false,
+            error: "The YouTube URL contains an incomplete automated caption request; server transcript fallback is disabled."
+        };
+    }
+    return { valid: true, preferences: {} };
+}
+
+
+function dispatchIndexPreparation(videoId, tabId, pageUrl, messagePreferences, sendResponse) {
+    const resolved = resolveCaptionCapturePreferences(pageUrl, messagePreferences);
+    if (!resolved.valid) {
+        sendResponse({
+            success: false,
+            error_code: "AUTOMATED_CAPTURE_PREFERENCES_INVALID",
+            error: resolved.error
+        });
+        return;
+    }
+
+    const capturePreferences = resolved.preferences || {};
+    const flightKey = videoId + ":" + JSON.stringify(capturePreferences);
+    let pending = indexPreparationFlights.get(flightKey);
     if (!pending) {
         let resolveFlight;
         pending = new Promise((resolve) => {
             resolveFlight = resolve;
         });
-        indexPreparationFlights.set(videoId, pending);
+        indexPreparationFlights.set(flightKey, pending);
 
         void handleIndexPreparation(
             videoId,
             tabId,
-            pageUrl,
+            capturePreferences,
             resolveFlight
         ).catch((error) => {
             resolveFlight({
@@ -1371,8 +1484,8 @@ function dispatchIndexPreparation(videoId, tabId, pageUrl, sendResponse) {
         });
 
         const clearFlight = () => {
-            if (indexPreparationFlights.get(videoId) === pending) {
-                indexPreparationFlights.delete(videoId);
+            if (indexPreparationFlights.get(flightKey) === pending) {
+                indexPreparationFlights.delete(flightKey);
             }
         };
         pending.then(clearFlight, clearFlight);
@@ -1388,8 +1501,7 @@ function dispatchIndexPreparation(videoId, tabId, pageUrl, sendResponse) {
 }
 
 
-async function handleIndexPreparation(videoId, tabId, pageUrl, sendResponse) {
-    const capturePreferences = parseCaptionCapturePreferences(pageUrl);
+async function handleIndexPreparation(videoId, tabId, capturePreferences, sendResponse) {
     // Skip browser acquisition only when the index is already ready.
     // An active server-backed job can still be upgraded to browser captions.
     try {
