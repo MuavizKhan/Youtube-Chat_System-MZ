@@ -48,8 +48,8 @@ const CHAT_REQUEST_TIMEOUT_MS =
 const CONTENT_SCRIPT_MARKER =
     "data-youtube-ai-chat-content-version";
 
-// Multiple YouTube tabs can request the same video simultaneously. Share one
-// capture/upload/fallback flow per video during this service-worker lifetime.
+// Multiple YouTube tabs can request the same video and exact caption track.
+// Share only identical requests; a generic flow must not swallow an exact-track capture.
 const indexPreparationFlights = new Map();
 
 async function injectFreshYouTubeContentScript(tabId) {
