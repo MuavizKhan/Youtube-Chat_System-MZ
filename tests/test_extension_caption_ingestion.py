@@ -73,7 +73,7 @@ def test_browser_caption_failure_is_visible_when_server_fallback_fails():
 def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks():
     background = BACKGROUND.read_text(encoding="utf-8")
 
-    assert 'captionUrl.searchParams.get("exp") === "xpe"' in background
+    assert 'baseCaptionUrl.searchParams.get("exp") === "xpe"' in background
     assert "captureTranscriptFromPanel" in background
     assert "openedPanel = !panel" in background
     assert "transcript-segment-view-model" in background
@@ -245,6 +245,7 @@ def test_timedtext_interceptor_captures_player_fetch_and_xhr_responses_without_s
     assert 'url.pathname.endsWith("/api/timedtext")' in interceptor
     assert "searchParams.get(\"pot\")" in interceptor
     assert "body_length" in interceptor
+    assert "stored_body_length" in interceptor
     assert "MAX_TOTAL_BODY_CHARS" in interceptor
     assert "takeLatest(expected)" in interceptor
     assert "rawUrl" not in interceptor.split("return {", 1)[-1]

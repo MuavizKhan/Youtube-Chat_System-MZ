@@ -74,7 +74,7 @@
         const cutoff = Date.now() - MAX_AGE_MS;
         for (let index = records.length - 1; index >= 0; index -= 1) {
             if (records[index].captured_at < cutoff) {
-                totalBodyChars -= records[index].body_length || 0;
+                totalBodyChars -= records[index].stored_body_length || 0;
                 records.splice(index, 1);
             }
         }
@@ -99,6 +99,7 @@
         const safeBody = typeof body === "string" ? body : "";
         const tooLarge = safeBody.length > MAX_BODY_CHARS;
         const bodyLength = safeBody.length;
+        const storedBodyLength = tooLarge ? 0 : bodyLength;
         const record = {
             ...metadata,
             status: Number.isFinite(Number(status)) ? Number(status) : 0,
@@ -106,22 +107,20 @@
             transport,
             body: tooLarge ? "" : safeBody,
             body_length: bodyLength,
+            stored_body_length: storedBodyLength,
             too_large: tooLarge,
             body_read_failed: bodyReadFailed,
             captured_at: Date.now()
         };
 
-        if (!tooLarge) {
-            totalBodyChars += bodyLength;
-        }
-
+        totalBodyChars += storedBodyLength;
         records.push(record);
         while (
             records.length > MAX_RECORDS ||
             totalBodyChars > MAX_TOTAL_BODY_CHARS
         ) {
             const removed = records.shift();
-            totalBodyChars -= removed?.body_length || 0;
+            totalBodyChars -= removed?.stored_body_length || 0;
         }
     };
 
@@ -276,8 +275,8 @@
                     continue;
                 }
                 records.splice(index, 1);
-                totalBodyChars -= record.body_length || 0;
-                const { captured_at: _capturedAt, ...result } = record;
+                totalBodyChars -= record.stored_body_length || 0;
+                const { captured_at: _capturedAt, stored_body_length: _storedBodyLength, ...result } = record;
                 return result;
             }
             return null;
