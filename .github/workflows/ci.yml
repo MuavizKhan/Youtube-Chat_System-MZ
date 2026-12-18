@@ -50,6 +50,7 @@ jobs:
           node --check chrome-extension/config.js
           node --check chrome-extension/background.js
           node --check chrome-extension/content.js
+          node --check chrome-extension/timedtext_interceptor.js
 
       - name: Run automated tests
         run: python -m pytest
