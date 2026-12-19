@@ -49,6 +49,20 @@ MANIFEST_PATH = (
 )
 REPORT_DIRECTORY = PROJECT_ROOT / "evaluation_reports"
 
+# YouTube's 2026 search UI can render yt-lockup-view-model cards instead of
+# the legacy ytd-video-renderer/#video-title structure. Keep both selectors,
+# plus a generic watch-link fallback for thumbnail-only anchors.
+SEARCH_RESULT_LINK_SELECTOR = (
+    "a#video-title[href], "
+    "a#video-title-link[href], "
+    "a.ytLockupMetadataViewModelTitle[href], "
+    "a.yt-lockup-metadata-view-model__title[href], "
+    "a.ytLockupViewModelContentImage[href], "
+    "yt-lockup-view-model a[href*='/watch?v='], "
+    "ytd-video-renderer a[href*='/watch?v='], "
+    "a[href*='/watch?v=']"
+)
+
 REQUIRED_NAMESPACE = "phase14-1-unseen-video-corpus-20261216"
 EXPECTED_EMBEDDING_MODEL = (
     "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
@@ -451,26 +465,81 @@ def _dismiss_consent(page: Any) -> None:
         pass
 
 
+def _search_page_diagnostic(page: Any) -> dict[str, Any]:
+    """Capture bounded, non-transcript diagnostics when search results do not render."""
+    try:
+        diagnostic = page.evaluate(
+            """() => {
+                const body = String(document.body?.innerText || "").replace(/\s+/g, " ");
+                const lower = body.toLowerCase();
+                const count = selector => {
+                    try { return document.querySelectorAll(selector).length; }
+                    catch (_) { return 0; }
+                };
+                return {
+                    url: location.href,
+                    title: document.title || "",
+                    legacy_result_count: count("a#video-title[href]"),
+                    modern_title_count: count("a.ytLockupMetadataViewModelTitle[href], a.yt-lockup-metadata-view-model__title[href]"),
+                    modern_card_count: count("yt-lockup-view-model"),
+                    watch_link_count: count("a[href*='/watch?v=']"),
+                    consent_prompt: /before you continue|consent/i.test(lower),
+                    bot_challenge: /unusual traffic|not a robot|automated quer|captcha/i.test(lower),
+                    no_results: /no results found|no results/i.test(lower),
+                    body_excerpt: body.slice(0, 500)
+                };
+            }"""
+        )
+        return diagnostic if isinstance(diagnostic, dict) else {"diagnostic": "invalid page diagnostic"}
+    except Exception as error:
+        return {"diagnostic_error": str(error)[:300]}
+
+
 def discover_candidates(page: Any, query: str, limit: int) -> list[dict[str, str]]:
     search_url = "https://www.youtube.com/results?" + urlencode(
         {"search_query": query, "hl": "en"}
     )
     page.goto(search_url, wait_until="domcontentloaded", timeout=45000)
     _dismiss_consent(page)
-    page.wait_for_selector(
-        "a#video-title[href]",
-        timeout=25000,
-    )
-    locator = page.locator("a#video-title[href]")
+    try:
+        page.wait_for_selector(
+            SEARCH_RESULT_LINK_SELECTOR,
+            state="attached",
+            timeout=25000,
+        )
+    except Exception as error:
+        diagnostic = _search_page_diagnostic(page)
+        raise RuntimeError(
+            "YouTube search results did not expose a recognized video link within "
+            "25 seconds. Page diagnostic: "
+            + json.dumps(diagnostic, ensure_ascii=False, sort_keys=True)
+            + "; original wait error: "
+            + str(error)[:300]
+        ) from error
+
+    locator = page.locator(SEARCH_RESULT_LINK_SELECTOR)
     candidates: list[dict[str, str]] = []
     seen: set[str] = set()
     stagnant_rounds = 0
     for _ in range(12):
         rows = locator.evaluate_all(
-            """elements => elements.map(element => ({
-                href: element.href || "",
-                title: element.getAttribute("title") || element.textContent || ""
-            }))"""
+            """elements => elements.map(element => {
+                const card = element.closest(
+                    "yt-lockup-view-model, ytd-video-renderer, " +
+                    "ytd-rich-item-renderer, ytd-grid-video-renderer"
+                );
+                const titleElement = card?.querySelector(
+                    "a.ytLockupMetadataViewModelTitle, " +
+                    "a.yt-lockup-metadata-view-model__title, " +
+                    "a#video-title, a#video-title-link, h3 a[href*='/watch'], h3"
+                );
+                const title = titleElement?.getAttribute("title") ||
+                    titleElement?.textContent ||
+                    element.getAttribute("title") ||
+                    element.textContent ||
+                    "";
+                return { href: element.href || "", title };
+            })"""
         )
         previous_count = len(candidates)
         for row in rows:
@@ -497,7 +566,6 @@ def discover_candidates(page: Any, query: str, limit: int) -> list[dict[str, str
         page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
         page.wait_for_timeout(750)
     return candidates
-
 
 def read_player_info(page: Any, expected_video_id: str) -> dict[str, Any]:
     page.wait_for_function(
