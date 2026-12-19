@@ -1530,23 +1530,18 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
             const captureTranscriptFromPanel = async () => {
                 const segmentSelector =
                     "transcript-segment-view-model, ytd-transcript-segment-renderer";
-                const panelSelector = [
-                    'ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-searchable-transcript"]',
-                    'ytd-engagement-panel-section-list-renderer[target-id="PAmodern_transcript_view"]',
-                    'ytd-engagement-panel-section-list-renderer[target-id*="transcript" i]'
-                ].join(", ");
                 const expandedPanel = () => {
-                    const panels = Array.from(document.querySelectorAll(panelSelector));
-                    return panels.find((candidate) =>
-                        candidate.getAttribute("visibility") === "ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"
-                    ) || Array.from(
+                    const expandedPanels = Array.from(
                         document.querySelectorAll("ytd-engagement-panel-section-list-renderer")
-                    ).find((candidate) =>
-                        candidate.getAttribute("visibility") === "ENGAGEMENT_PANEL_VISIBILITY_EXPANDED" &&
-                        (
-                            candidate.querySelector(segmentSelector) ||
-                            /transcript|PAmodern/i.test(candidate.getAttribute("target-id") || "")
-                        )
+                    ).filter((candidate) =>
+                        candidate.getAttribute("visibility") === "ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"
+                    );
+                    // Prefer the panel that actually contains transcript rows. YouTube
+                    // can leave an empty legacy panel wrapper alongside the modern view.
+                    return expandedPanels.find((candidate) =>
+                        candidate.querySelector(segmentSelector)
+                    ) || expandedPanels.find((candidate) =>
+                        /transcript|PAmodern/i.test(candidate.getAttribute("target-id") || "")
                     ) || null;
                 };
                 const panelHasSegments = (candidate) =>
