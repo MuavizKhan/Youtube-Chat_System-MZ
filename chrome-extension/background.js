@@ -19,11 +19,77 @@ importScripts("config.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r7";
-const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r7";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
+const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
 globalThis.__YTAI_BACKGROUND_BUILD_ID = EXTENSION_BACKGROUND_BUILD_ID;
+
+// The watch page exposes its WEB client version, which must not be reused for
+// an IOS InnerTube request. Resolve the public YouTube iOS app version instead.
+const IOS_CLIENT_VERSION_LOOKUP_URL =
+    "https://itunes.apple.com/lookup?id=544007664&country=us";
+const IOS_CLIENT_VERSION_CACHE_MS = 6 * 60 * 60 * 1000;
+let cachedIOSClientVersion = "";
+let cachedIOSClientVersionExpiresAt = 0;
+let iosClientVersionLookupPromise = null;
+
+async function resolveCurrentIOSClientVersion() {
+    if (
+        cachedIOSClientVersion &&
+        Date.now() < cachedIOSClientVersionExpiresAt
+    ) {
+        return cachedIOSClientVersion;
+    }
+    if (iosClientVersionLookupPromise) {
+        return iosClientVersionLookupPromise;
+    }
+
+    iosClientVersionLookupPromise = (async () => {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 8000);
+        try {
+            const response = await fetch(IOS_CLIENT_VERSION_LOOKUP_URL, {
+                method: "GET",
+                credentials: "omit",
+                cache: "no-store",
+                headers: { "Accept": "application/json" },
+                signal: controller.signal
+            });
+            if (!response.ok) {
+                throw new Error(
+                    "Apple App Store lookup returned HTTP " + response.status + "."
+                );
+            }
+
+            const payload = await response.json();
+            const app = Array.isArray(payload?.results)
+                ? payload.results.find((item) =>
+                    item?.bundleId === "com.google.ios.youtube"
+                )
+                : null;
+            const version = String(app?.version || "").trim();
+            if (!/^\d+(?:\.\d+){1,3}$/.test(version)) {
+                throw new Error(
+                    "Apple App Store lookup did not return a valid YouTube iOS version."
+                );
+            }
+
+            cachedIOSClientVersion = version;
+            cachedIOSClientVersionExpiresAt =
+                Date.now() + IOS_CLIENT_VERSION_CACHE_MS;
+            return version;
+        } finally {
+            clearTimeout(timeoutId);
+        }
+    })();
+
+    try {
+        return await iosClientVersionLookupPromise;
+    } finally {
+        iosClientVersionLookupPromise = null;
+    }
+}
 
 const BACKEND_URL =
     `${BACKEND_BASE_URL}/chat`;
@@ -614,14 +680,36 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
         throw new Error("Browser caption capture is unavailable in this extension context.");
     }
 
+    let iosClientVersion = "";
+    let iosClientVersionLookupError = "";
+    if (
+        capturePreferences?.language &&
+        capturePreferences?.acquisition_method === "youtube_player_timedtext"
+    ) {
+        try {
+            iosClientVersion = await resolveCurrentIOSClientVersion();
+        } catch (error) {
+            iosClientVersionLookupError =
+                String(error?.message || error).replace(/\s+/g, " ").slice(0, 180);
+        }
+    }
+
     const results = await chrome.scripting.executeScript({
         target: { tabId },
         world: "MAIN",
-        args: [videoId, capturePreferences, TIMEDTEXT_INTERCEPTOR_BUILD_ID],
+        args: [
+            videoId,
+            capturePreferences,
+            TIMEDTEXT_INTERCEPTOR_BUILD_ID,
+            iosClientVersion,
+            iosClientVersionLookupError
+        ],
         func: async (
             expectedVideoId,
             requestedCapturePreferences = {},
-            expectedInterceptorBuildId = ""
+            expectedInterceptorBuildId = "",
+            expectedIOSClientVersion = "",
+            iosClientVersionLookupError = ""
         ) => {
             const currentVideoId = () => {
                 try {
@@ -967,16 +1055,12 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     return window.ytcfg?.data_?.[key] ?? "";
                 };
 
-                const apiKey = String(readConfig("INNERTUBE_API_KEY") || "").trim();
-                const clientVersion = String(
-                    readConfig("INNERTUBE_CLIENT_VERSION") ||
-                    readConfig("INNERTUBE_CONTEXT")?.client?.clientVersion ||
-                    ""
-                ).trim();
-                if (!apiKey || !clientVersion) {
+                const clientVersion = String(expectedIOSClientVersion || "").trim();
+                if (!clientVersion) {
                     return {
                         response: null,
-                        diagnostic: "The watch page did not expose its current InnerTube API key and client version."
+                        diagnostic: iosClientVersionLookupError ||
+                            "The current YouTube iOS client version could not be resolved."
                     };
                 }
 
@@ -999,7 +1083,6 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     "/youtubei/v1/player",
                     window.location.origin
                 );
-                playerApiUrl.searchParams.set("key", apiKey);
                 playerApiUrl.searchParams.set("prettyPrint", "false");
 
                 const playerController = new AbortController();
@@ -1013,7 +1096,12 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         method: "POST",
                         credentials: "same-origin",
                         cache: "no-store",
-                        headers: { "Content-Type": "application/json" },
+                        headers: {
+                            "Content-Type": "application/json",
+                            "Accept": "application/json",
+                            "X-YouTube-Client-Name": "5",
+                            "X-YouTube-Client-Version": clientVersion
+                        },
                         body: JSON.stringify({
                             videoId: expectedVideoId,
                             context: {
@@ -1023,15 +1111,28 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                                     hl: String(readConfig("HL") || "en"),
                                     gl: String(readConfig("GL") || "US")
                                 }
-                            }
+                            },
+                            contentCheckOk: true,
+                            racyCheckOk: true
                         }),
                         signal: playerController.signal
                     });
                     if (!response.ok) {
+                        let apiError = "";
+                        try {
+                            const errorPayload = await response.json();
+                            const status = String(errorPayload?.error?.status || "").trim();
+                            const message = String(errorPayload?.error?.message || "")
+                                .replace(/\s+/g, " ")
+                                .slice(0, 120);
+                            apiError = [status, message].filter(Boolean).join(": ");
+                        } catch (_error) {
+                            // Some edge responses are not JSON; never log full response bodies.
+                        }
                         return {
                             response: null,
                             diagnostic: "IOS InnerTube player request returned HTTP " +
-                                response.status + "."
+                                response.status + (apiError ? " (" + apiError + ")" : "") + "."
                         };
                     }
                     alternatePlayerResponse = await response.json();
