@@ -19,7 +19,7 @@ importScripts("config.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-transcript-panel-dom-20261219-r9";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-transcript-panel-unlabeled-20261219-r10";
 const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
@@ -1536,13 +1536,77 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     ).filter((candidate) =>
                         candidate.getAttribute("visibility") === "ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"
                     );
-                    // Prefer the panel that actually contains transcript rows. YouTube
-                    // can leave an empty legacy panel wrapper alongside the modern view.
+                    const hasTranscriptIdentity = (candidate) => {
+                        const nestedTarget = candidate.querySelector(
+                            "[data-target-id], yt-section-list-renderer[target-id]"
+                        );
+                        const labels = Array.from(
+                            candidate.querySelectorAll("[aria-label]")
+                        ).slice(0, 20).map((element) =>
+                            element.getAttribute("aria-label") || ""
+                        );
+                        const identity = [
+                            candidate.getAttribute("target-id"),
+                            candidate.getAttribute("data-target-id"),
+                            nestedTarget?.getAttribute("data-target-id"),
+                            nestedTarget?.getAttribute("target-id"),
+                            candidate.getAttribute("aria-label"),
+                            ...labels
+                        ].filter(Boolean).join(" ");
+                        return /transcript|transcription|PAmodern/i.test(identity);
+                    };
+                    // Prefer actual caption rows, then explicit transcript identity.
+                    // Recent YouTube builds can omit target-id from the expanded
+                    // engagement panel; when it is the only expanded panel, use it
+                    // as a candidate and let the strict segment/track checks decide.
                     return expandedPanels.find((candidate) =>
                         candidate.querySelector(segmentSelector)
-                    ) || expandedPanels.find((candidate) =>
-                        /transcript|PAmodern/i.test(candidate.getAttribute("target-id") || "")
-                    ) || null;
+                    ) || expandedPanels.find(hasTranscriptIdentity) ||
+                        (expandedPanels.length === 1 ? expandedPanels[0] : null);
+                };
+                const panelDiscoveryDiagnostic = () => {
+                    const allPanels = Array.from(document.querySelectorAll(
+                        "ytd-engagement-panel-section-list-renderer"
+                    ));
+                    const expandedPanels = allPanels.filter((candidate) =>
+                        candidate.getAttribute("visibility") === "ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"
+                    );
+                    const transcriptControls = Array.from(document.querySelectorAll(
+                        "button, [role='button'], tp-yt-paper-button, yt-button-shape, ytd-button-renderer"
+                    )).map((element) => ({
+                        tag: element.tagName.toLowerCase(),
+                        label: (
+                            element.getAttribute("aria-label") || ""
+                        ) + " " + (
+                            element.getAttribute("title") || ""
+                        ) + " " + (
+                            element.textContent || ""
+                        )
+                    })).filter((item) =>
+                        /transcript|transcription/i.test(item.label)
+                    ).slice(0, 12);
+                    return {
+                        engagement_panel_count: allPanels.length,
+                        expanded_panel_count: expandedPanels.length,
+                        expanded_panels: expandedPanels.slice(0, 5).map((candidate) => ({
+                            target_id: candidate.getAttribute("target-id"),
+                            data_target_id: candidate.getAttribute("data-target-id"),
+                            aria_label: candidate.getAttribute("aria-label"),
+                            segment_count: candidate.querySelectorAll(segmentSelector).length,
+                            transcript_accessible_labels: Array.from(
+                                candidate.querySelectorAll("[aria-label]")
+                            ).map((element) =>
+                                element.getAttribute("aria-label") || ""
+                            ).filter((label) =>
+                                /transcript|transcription/i.test(label)
+                            ).slice(0, 8)
+                        })),
+                        transcript_section_count: document.querySelectorAll(
+                            "ytd-video-description-transcript-section-renderer, " +
+                            "yt-video-description-transcript-section-view-model"
+                        ).length,
+                        transcript_controls: transcriptControls
+                    };
                 };
                 const panelHasSegments = (candidate) =>
                     Boolean(candidate && candidate.querySelector(segmentSelector));
@@ -1719,7 +1783,8 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         code: sawPanel ? "TRANSCRIPT_PANEL_INCOMPLETE" : "NO_TRANSCRIPT_PANEL",
                         message: sawPanel
                             ? "YouTube opened a transcript panel but did not render timestamped caption rows."
-                            : "YouTube did not expose its built-in transcript panel for this video."
+                            : "YouTube did not expose its built-in transcript panel for this video.",
+                        browser_diagnostic: panelDiscoveryDiagnostic()
                     };
                 }
 
@@ -1913,7 +1978,8 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     ok: false,
                     code: panelCapture.code || "REQUESTED_CAPTURE_METHOD_UNAVAILABLE",
                     message: "The requested transcript-panel route was unavailable. " +
-                        String(panelCapture.message || "")
+                        String(panelCapture.message || ""),
+                    browser_diagnostic: panelCapture.browser_diagnostic || null
                 };
             }
 
@@ -2193,8 +2259,13 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
 
     let capture = mainFrameResult.result;
     if (!capture || capture.ok !== true) {
+        const diagnostic = capture?.browser_diagnostic
+            ? " Panel discovery diagnostic: " +
+                JSON.stringify(capture.browser_diagnostic)
+            : "";
         const error = new Error(
-            capture?.message || "The YouTube player did not provide captions."
+            (capture?.message || "The YouTube player did not provide captions.") +
+            diagnostic
         );
         error.errorCode = capture?.code || "BROWSER_CAPTURE_FAILED";
         throw error;
