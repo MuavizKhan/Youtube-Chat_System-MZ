@@ -5,7 +5,7 @@
     // response includes the same session and proof-of-origin state it uses for
     // the visible captions. Keep this bridge bounded and transient.
     const API_KEY = "__YTAI_TIMEDTEXT_CAPTURE_V1__";
-    const BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r5";
+    const BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r6";
     const MAX_BODY_CHARS = 8000000;
     const MAX_RECORDS = 4;
     const MAX_TOTAL_BODY_CHARS = 10000000;

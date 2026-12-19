@@ -19,7 +19,8 @@ importScripts("config.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r5";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r6";
+const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r6";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
 globalThis.__YTAI_BACKGROUND_BUILD_ID = EXTENSION_BACKGROUND_BUILD_ID;
@@ -1223,7 +1224,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                 if (
                     !interceptor ||
                     interceptor.version !== 1 ||
-                    interceptor.build_id !== "phase14-1-player-response-capture-20261218-r4" ||
+                    interceptor.build_id !== TIMEDTEXT_INTERCEPTOR_BUILD_ID ||
                     typeof interceptor.takeLatest !== "function"
                 ) {
                     return {
