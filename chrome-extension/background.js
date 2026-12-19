@@ -1675,7 +1675,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     panel = expandedPanel();
                 }
 
-                if (!panel) {
+                if (!panelHasSegments(panel)) {
                     const expandDescription = document.querySelector(
                         "#description-inline-expander #expand, " +
                         "ytd-text-inline-expander #expand, " +
@@ -1697,7 +1697,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     if (showButton) {
                         try {
                             showButton.click();
-                            openedPanel = true;
+                            openedPanel = !panel;
                         } catch (_error) {
                             // Panel detection below reports whether the click took effect.
                         }

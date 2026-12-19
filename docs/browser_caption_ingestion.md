@@ -102,3 +102,5 @@ A MAIN-world function injected with `chrome.scripting.executeScript` is serializ
 - Scroll the panel incrementally and de-duplicate timestamp/text pairs so virtualized rows are harvested instead of returning only the initial viewport.
 - Require timestamp coverage through at least 95% of the player-reported duration before accepting this route. Partial transcript-panel captures fail closed.
 - Extension version 1.5.1; background build ID `phase14-1-transcript-panel-dom-20261219-r9`. The timed-text interceptor remains build r8 because its implementation did not change.
+
+- An expanded but empty panel wrapper does not suppress transcript-button discovery; an already-open panel is not closed by the capture flow unless the flow itself opened it.

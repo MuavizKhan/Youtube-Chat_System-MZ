@@ -76,7 +76,8 @@ def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks(
 
     assert 'baseCaptionUrl.searchParams.get("exp") === "xpe"' in background
     assert "captureTranscriptFromPanel" in background
-    assert "openedPanel = true" in background
+    assert "if (!panelHasSegments(panel))" in background
+    assert "openedPanel = !panel" in background
     assert "transcript-segment-view-model" in background
     assert "ytd-transcript-segment-renderer" in background
     assert "ytd-video-description-transcript-section-renderer" in background
@@ -380,14 +381,16 @@ def test_timedtext_interceptor_build_identity_is_passed_into_the_injected_main_w
         ROOT / "chrome-extension" / "timedtext_interceptor.js"
     ).read_text(encoding="utf-8")
 
-    expected_build = "phase14-1-transcript-panel-dom-20261219-r9"
+    expected_background_build = "phase14-1-transcript-panel-dom-20261219-r9"
+    expected_interceptor_build = "phase14-1-innertube-ios-timedtext-20261219-r8"
     capture_start = background.index("async function fetchBrowserTranscriptFromTab(")
     main_world_start = background.index("    const results = await chrome.scripting.executeScript({", capture_start)
     main_world_end = background.index("    const mainFrameResult =", main_world_start)
     injected_capture = background[main_world_start:main_world_end]
 
-    assert f'const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "{expected_build}"' in background
-    assert f'const BUILD_ID = "{expected_build}"' in interceptor
+    assert f'const EXTENSION_BACKGROUND_BUILD_ID = "{expected_background_build}"' in background
+    assert f'const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "{expected_interceptor_build}"' in background
+    assert f'const BUILD_ID = "{expected_interceptor_build}"' in interceptor
     assert "iosClientVersion" in background
     assert "iosClientVersionLookupError" in background
     assert "args: [" in injected_capture
