@@ -183,7 +183,7 @@ After Phase 14.1 passes, the Phase 14.2 work already described in the roadmap sh
 
 ### Transcript-panel route follow-up (2026-12-19)
 
-The first live attempt at the second English acquisition route returned `NO_TRANSCRIPT_PANEL` for three candidates, even though their exact generated English caption tracks were present in player metadata. The extension's panel path was updated for current YouTube UI variants: modern `PAmodern_transcript_view` and legacy searchable panels, lazy description expansion and button discovery, virtualized transcript scrolling, and a 95% timeline-coverage requirement. The route still fails closed when the rendered transcript cannot be verified as sufficiently complete. Extension version 1.5.1; background build r9.
+The first live attempts at the second English acquisition route returned `NO_TRANSCRIPT_PANEL` for multiple candidates, even though their exact generated English caption tracks were present in player metadata. Code review found that current YouTube variants can omit `target-id` from the expanded engagement-panel element. The previous implementation only selected expanded panels with transcript rows or a transcript-like `target-id`, so it could misclassify an open but still-loading panel as absent. The follow-up selects caption-bearing panels first, then transcript-related accessible labels/target IDs, and finally a sole expanded panel as a candidate. It preserves strict timestamp-row, exact-track and 95% timeline checks and attaches bounded non-transcript DOM diagnostics to a discovery failure. Extension version 1.5.2; background build `phase14-1-transcript-panel-unlabeled-20261219-r10`; timed-text interceptor remains r8.
 
 
 ### Transcript-panel staging timeout alignment (2026-12-19)
