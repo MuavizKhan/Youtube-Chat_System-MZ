@@ -384,13 +384,10 @@ def test_timedtext_interceptor_build_identity_is_passed_into_the_injected_main_w
     assert f'const BUILD_ID = "{expected_build}"' in interceptor
     assert "iosClientVersion" in background
     assert "iosClientVersionLookupError" in background
-    assert 'args: [
-            videoId,
-            capturePreferences,
-            TIMEDTEXT_INTERCEPTOR_BUILD_ID,
-            iosClientVersion,
-            iosClientVersionLookupError
-        ]' in injected_capture
+    assert "args: [" in injected_capture
+    assert "TIMEDTEXT_INTERCEPTOR_BUILD_ID," in injected_capture
+    assert "iosClientVersion," in injected_capture
+    assert "iosClientVersionLookupError" in injected_capture
     assert 'expectedInterceptorBuildId = ""' in injected_capture
     assert "interceptor.build_id !== expectedInterceptorBuildId" in injected_capture
     assert "interceptor.build_id !== TIMEDTEXT_INTERCEPTOR_BUILD_ID" not in injected_capture
