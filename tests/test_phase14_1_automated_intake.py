@@ -1,0 +1,512 @@
+import json
+from collections import Counter
+
+import pytest
+
+from scripts import phase14_1_automated_intake as intake
+
+
+@pytest.mark.parametrize(
+    ("language", "timeline_class", "expected_hint"),
+    [
+        ("en", "short", "under 10 minutes"),
+        ("en", "medium", "10 to 30 minute"),
+        ("en", "long", "long-form full-length"),
+        ("hi", "short", "10 मिनट"),
+        ("ar", "short", "أقل من 10 دقائق"),
+    ],
+)
+def test_candidate_search_query_includes_the_target_timeline_hint(
+    language,
+    timeline_class,
+    expected_hint,
+):
+    query = intake.build_candidate_search_query(
+        language,
+        "education_tutorials",
+        timeline_class,
+    )
+    assert expected_hint in query
+
+
+def test_short_english_education_query_does_not_bias_toward_complete_courses():
+    query = intake.build_candidate_search_query(
+        "en",
+        "education_tutorials",
+        "short",
+    )
+    assert "quick short tutorial under 10 minutes" in query
+    assert "course lecture" not in query
+
+
+def test_candidate_search_query_rejects_unknown_timeline_class():
+    with pytest.raises(ValueError, match="No .* search hint"):
+        intake.build_candidate_search_query(
+            "en",
+            "education_tutorials",
+            "unknown",
+        )
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("https://www.youtube.com/watch?v=YcAYmIFtA0o", "YcAYmIFtA0o"),
+        ("https://youtu.be/YcAYmIFtA0o?t=30", "YcAYmIFtA0o"),
+        ("https://www.youtube.com/shorts/YcAYmIFtA0o", "YcAYmIFtA0o"),
+        ("https://www.youtube.com/embed/YcAYmIFtA0o", "YcAYmIFtA0o"),
+        ("https://notyoutube.com/watch?v=YcAYmIFtA0o", None),
+        ("https://example.com/watch?v=YcAYmIFtA0o", None),
+        ("not-a-url", None),
+    ],
+)
+def test_extract_video_id_accepts_only_youtube_video_urls(value, expected):
+    assert intake.extract_video_id(value) == expected
+
+
+def test_add_query_parameters_preserves_youtube_video_id_and_existing_query():
+    base_url = "https://www.youtube.com/watch?v=LDkvRFCm8No"
+
+    inspection_url = intake.add_query_parameters(
+        base_url,
+        {"ytai_capture_inspect": "1"},
+    )
+    capture_url = intake.add_query_parameters(
+        base_url,
+        {
+            "ytai_capture_language": "en",
+            "ytai_capture_generated": "false",
+            "ytai_capture_method": "youtube_transcript_panel",
+        },
+    )
+
+    assert intake.extract_video_id(inspection_url) == "LDkvRFCm8No"
+    assert intake.extract_video_id(capture_url) == "LDkvRFCm8No"
+    assert intake.parse_qs(intake.urlparse(inspection_url).query) == {
+        "v": ["LDkvRFCm8No"],
+        "ytai_capture_inspect": ["1"],
+    }
+    assert intake.parse_qs(intake.urlparse(capture_url).query) == {
+        "v": ["LDkvRFCm8No"],
+        "ytai_capture_language": ["en"],
+        "ytai_capture_generated": ["false"],
+        "ytai_capture_method": ["youtube_transcript_panel"],
+    }
+
+
+@pytest.mark.parametrize(
+    ("language", "generated", "expected_kind"),
+    [
+        ("en", True, "asr"),
+        ("hi", False, ""),
+        ("ar", True, "asr"),
+    ],
+)
+def test_find_requested_track_matches_language_and_variant(
+    language,
+    generated,
+    expected_kind,
+):
+    tracks = [
+        {"languageCode": "en-US", "kind": "asr", "vssId": "a.en"},
+        {"languageCode": "hi", "kind": "", "vssId": "a.hi"},
+        {"languageCode": "ar", "kind": "asr", "vssId": "a.ar"},
+    ]
+    selected = intake.find_requested_track(
+        tracks,
+        language=language,
+        generated=generated,
+    )
+    assert selected is not None
+    assert selected["kind"] == expected_kind
+
+
+def test_find_requested_track_does_not_silently_choose_wrong_variant():
+    tracks = [
+        {"languageCode": "en", "kind": "asr"},
+        {"languageCode": "hi", "kind": ""},
+    ]
+    assert intake.find_requested_track(
+        tracks,
+        language="en",
+        generated=False,
+    ) is None
+
+
+@pytest.mark.parametrize(
+    ("span", "expected"),
+    [
+        (600, "short"),
+        (600.1, "medium"),
+        (1799.9, "medium"),
+        (1800, "long"),
+    ],
+)
+def test_classify_timeline_uses_caption_span_boundaries(span, expected):
+    assert intake.classify_timeline(span) == expected
+
+
+def test_required_capture_method_targets_each_unmet_route_then_stops():
+    counts = Counter()
+    assert intake.required_capture_method("en", counts) == "youtube_player_timedtext"
+
+    counts["en:youtube_player_timedtext"] = 2
+    assert intake.required_capture_method("en", counts) == "youtube_transcript_panel"
+
+    counts["en:youtube_transcript_panel"] = 2
+    assert intake.required_capture_method("en", counts) is None
+
+    # Route balancing is language-scoped.
+    assert intake.required_capture_method("hi", counts) == "youtube_player_timedtext"
+
+
+@pytest.mark.parametrize(
+    ("title", "description", "expected"),
+    [
+        ("Podcast interview with founder", "", "interviews_podcasts"),
+        ("Hindi विज्ञान explainer", "", "science_technology"),
+        ("تحليل الاقتصاد والأعمال", "", "business_workplace"),
+        ("समाचार और चुनाव विश्लेषण", "", "news_explainers"),
+        ("Ancient history and culture", "", "culture_history_arts"),
+        ("Python tutorial lesson", "", "education_tutorials"),
+        ("A generic video", "", None),
+    ],
+)
+def test_infer_content_domain_uses_player_metadata_clues(title, description, expected):
+    assert intake.infer_content_domain(title, description) == expected
+
+
+def test_infer_speaking_style_has_a_bounded_known_fallback():
+    assert intake.infer_speaking_style("", "", "education_tutorials") == "lecture_tutorial"
+    assert intake.infer_speaking_style(
+        "A podcast interview",
+        "",
+        "science_technology",
+    ) == "interview_podcast"
+
+
+def test_validate_observed_index_requires_browser_provenance_and_expected_matrix():
+    slot = {
+        "expected_language_code": "en",
+        "expected_generated": True,
+        "expected_timeline_class": "medium",
+    }
+    metadata = {
+        "transcript_language_code": "en-US",
+        "transcript_generated": True,
+        "transcript_source": "youtube_browser_captions",
+        "transcript_fingerprint": "a" * 64,
+        "transcript_acquisition_method": "youtube_player_timedtext",
+        "transcript_timeline_span_seconds": 900,
+    }
+
+    passed, detail, method = intake.validate_observed_index(metadata, slot)
+
+    assert passed is True
+    assert "900.0s" in detail
+    assert method == "youtube_player_timedtext"
+
+
+def test_validate_observed_index_rejects_api_transcripts():
+    slot = {
+        "expected_language_code": "en",
+        "expected_generated": True,
+        "expected_timeline_class": "medium",
+    }
+    metadata = {
+        "transcript_language_code": "en",
+        "transcript_generated": True,
+        "transcript_source": "youtube_transcript_api",
+        "transcript_fingerprint": "a" * 64,
+        "transcript_acquisition_method": "youtube_player_timedtext",
+        "transcript_timeline_span_seconds": 900,
+    }
+    passed, detail, method = intake.validate_observed_index(metadata, slot)
+    assert passed is False
+    assert "browser-captured" in detail
+    assert method is None
+
+
+def test_read_staged_capture_returns_only_safe_metadata(tmp_path, monkeypatch):
+    video_id = "YcAYmIFtA0o"
+    staged_dir = tmp_path / "data" / "browser_transcripts"
+    staged_dir.mkdir(parents=True)
+    payload = {
+        "video_id": video_id,
+        "language": "English",
+        "language_code": "en",
+        "is_generated": True,
+        "acquisition_method": "youtube_transcript_panel",
+        "fingerprint": "b" * 64,
+        "snippets": [
+            {"text": "This transcript text must not be returned.", "start": 0, "duration": 1}
+        ],
+    }
+    (staged_dir / f"{video_id}.json").write_text(
+        json.dumps(payload),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(intake, "PROJECT_ROOT", tmp_path)
+
+    observed = intake.read_staged_capture(video_id)
+
+    assert observed == {
+        "language_code": "en",
+        "is_generated": True,
+        "fingerprint": "b" * 64,
+        "acquisition_method": "youtube_transcript_panel",
+        "segment_count": 1,
+    }
+    assert "This transcript text" not in repr(observed)
+
+
+def test_automated_intake_cli_help_does_not_require_playwright_installation():
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    project_root = Path(__file__).resolve().parents[1]
+    script = project_root / "scripts" / "phase14_1_automated_intake.py"
+    result = subprocess.run(
+        [sys.executable, str(script), "--help"],
+        cwd=project_root,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "--max-results-per-search" in result.stdout
+    assert "--index-timeout-seconds" in result.stdout
+    assert "--case-id" in result.stdout
+    assert "--max-capture-attempts-per-slot" in result.stdout
+
+
+
+def test_validate_observed_index_rejects_non_finite_timeline_values():
+    slot = {
+        "expected_language_code": "en",
+        "expected_generated": True,
+        "expected_timeline_class": "medium",
+    }
+    metadata = {
+        "transcript_language_code": "en",
+        "transcript_generated": True,
+        "transcript_source": "youtube_browser_captions",
+        "transcript_fingerprint": "c" * 64,
+        "transcript_acquisition_method": "youtube_player_timedtext",
+        "transcript_timeline_span_seconds": float("nan"),
+    }
+
+    passed, detail, method = intake.validate_observed_index(metadata, slot)
+
+    assert passed is False
+    assert "valid caption timeline span" in detail
+    assert method is None
+
+
+def test_load_manifest_resumes_template_without_overwriting_candidate_slots(tmp_path):
+    manifest_path = tmp_path / "phase14_1_unseen_video_corpus.json"
+    template_path = tmp_path / "phase14_1_unseen_video_corpus.template.json"
+    template = {
+        "dataset_id": "phase14_1_unseen_video_corpus_v1",
+        "manifest_status": "candidate_intake_template",
+        "cases": [{"case_id": f"U14-{index:02d}"} for index in range(1, 31)],
+    }
+    template_path.write_text(json.dumps(template), encoding="utf-8")
+    manifest_path.write_text(json.dumps(template), encoding="utf-8")
+
+    resumed = intake._load_manifest(template_path, manifest_path)
+
+    assert resumed["manifest_status"] == "automated_intake_in_progress"
+    assert [case["case_id"] for case in resumed["cases"]] == [
+        f"U14-{index:02d}" for index in range(1, 31)
+    ]
+
+
+def test_load_manifest_refuses_to_replace_unreadable_existing_data(tmp_path):
+    manifest_path = tmp_path / "phase14_1_unseen_video_corpus.json"
+    template_path = tmp_path / "phase14_1_unseen_video_corpus.template.json"
+    template_path.write_text(
+        json.dumps({
+            "dataset_id": "phase14_1_unseen_video_corpus_v1",
+            "manifest_status": "candidate_intake_template",
+            "cases": [{"case_id": f"U14-{index:02d}"} for index in range(1, 31)],
+        }),
+        encoding="utf-8",
+    )
+    manifest_path.write_text("{not valid json", encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="will not be overwritten"):
+        intake._load_manifest(template_path, manifest_path)
+
+    assert manifest_path.read_text(encoding="utf-8") == "{not valid json"
+
+
+
+def test_discover_candidates_scrolls_for_more_results_and_deduplicates():
+    class FakeLocator:
+        def __init__(self, page):
+            self.page = page
+
+        def evaluate_all(self, _script):
+            return self.page.result_batches[
+                min(self.page.scroll_count, len(self.page.result_batches) - 1)
+            ]
+
+    class FakePage:
+        def __init__(self):
+            self.scroll_count = 0
+            self.result_batches = [
+                [
+                    {
+                        "href": "https://www.youtube.com/watch?v=abcdefghijk",
+                        "title": "First candidate",
+                    },
+                    {
+                        "href": "https://www.youtube.com/watch?v=lmnopqrstuv",
+                        "title": "Second candidate",
+                    },
+                ],
+                [
+                    {
+                        "href": "https://www.youtube.com/watch?v=lmnopqrstuv",
+                        "title": "Duplicate second candidate",
+                    },
+                    {
+                        "href": "https://www.youtube.com/watch?v=wxyzABCDEFG",
+                        "title": "Third candidate",
+                    },
+                ],
+            ]
+
+        def goto(self, *_args, **_kwargs):
+            return None
+
+        def get_by_role(self, *_args, **_kwargs):
+            raise RuntimeError("No consent dialog")
+
+        def wait_for_selector(self, *_args, **_kwargs):
+            return None
+
+        def locator(self, _selector):
+            return FakeLocator(self)
+
+        def evaluate(self, *_args, **_kwargs):
+            self.scroll_count += 1
+
+        def wait_for_timeout(self, _milliseconds):
+            return None
+
+    page = FakePage()
+    candidates = intake.discover_candidates(page, "English tutorial", 3)
+
+    assert [candidate["video_id"] for candidate in candidates] == [
+        "abcdefghijk",
+        "lmnopqrstuv",
+        "wxyzABCDEFG",
+    ]
+    assert page.scroll_count == 1
+
+
+
+def test_automated_intake_supports_single_slot_capture_probes():
+    from scripts import phase14_1_automated_intake as intake
+
+    import inspect
+    parameters = inspect.signature(intake.run_automated_intake).parameters
+
+    assert "case_ids" in parameters
+    assert "max_capture_attempts_per_slot" in parameters
+
+
+def test_automated_intake_uses_full_reload_for_same_video_track_changes():
+    project_root = intake.PROJECT_ROOT
+    source = (
+        project_root / "scripts" / "phase14_1_automated_intake.py"
+    ).read_text(encoding="utf-8")
+
+    assert "if extract_video_id(page.url) == video_id:" in source
+    assert "window.history.replaceState({}, '', targetUrl)" in source
+    assert "add_query_parameters(" in source
+    assert "ytai_capture_inspect" in source
+    assert 'page.reload(' in source
+
+def test_read_extension_build_identity_reads_manifest_and_background_build_id(tmp_path):
+    extension_path = tmp_path / "chrome-extension"
+    extension_path.mkdir()
+    (extension_path / "manifest.json").write_text(
+        json.dumps({"version": "1.5.0"}),
+        encoding="utf-8",
+    )
+    (extension_path / "background.js").write_text(
+        'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";\\n',
+        encoding="utf-8",
+    )
+
+    assert intake.read_extension_build_identity(extension_path) == {
+        "extension_version": "1.5.0",
+        "background_build_id": "phase14-1-innertube-ios-timedtext-20261219-r8",
+    }
+
+
+def test_verify_extension_service_worker_build_rejects_a_stale_persistent_profile(tmp_path):
+    extension_path = tmp_path / "chrome-extension"
+    extension_path.mkdir()
+    (extension_path / "manifest.json").write_text(
+        json.dumps({"version": "1.5.0"}),
+        encoding="utf-8",
+    )
+    (extension_path / "background.js").write_text(
+        'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";\\n',
+        encoding="utf-8",
+    )
+
+    class FakeWorker:
+        url = "chrome-extension://test/background.js"
+
+        def evaluate(self, _expression):
+            return {
+                "extension_version": "1.4.4",
+                "background_build_id": "phase14-1-xml-isolated-20261218-r1",
+            }
+
+    class FakeContext:
+        service_workers = [FakeWorker()]
+
+    with pytest.raises(RuntimeError, match="different YouTube AI extension background worker"):
+        intake.verify_extension_service_worker_build(FakeContext(), extension_path)
+
+
+def test_verify_extension_service_worker_build_accepts_the_current_checkout(tmp_path):
+    extension_path = tmp_path / "chrome-extension"
+    extension_path.mkdir()
+    (extension_path / "manifest.json").write_text(
+        json.dumps({"version": "1.5.0"}),
+        encoding="utf-8",
+    )
+    (extension_path / "background.js").write_text(
+        'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";\\n',
+        encoding="utf-8",
+    )
+
+    class FakeWorker:
+        url = "chrome-extension://test/background.js"
+
+        def evaluate(self, _expression):
+            return {
+                "extension_version": "1.5.0",
+                "background_build_id": "phase14-1-innertube-ios-timedtext-20261219-r8",
+            }
+
+    class FakeContext:
+        service_workers = [FakeWorker()]
+
+    assert intake.verify_extension_service_worker_build(
+        FakeContext(),
+        extension_path,
+    ) == {
+        "extension_version": "1.5.0",
+        "background_build_id": "phase14-1-innertube-ios-timedtext-20261219-r8",
+    }
+

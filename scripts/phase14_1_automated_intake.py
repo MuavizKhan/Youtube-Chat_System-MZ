@@ -1,0 +1,1539 @@
+"""Discover and index the Phase 14.1 corpus through an automated browser session.
+
+The script launches Playwright's bundled Chromium with the repository extension,
+searches YouTube for candidates, verifies the actual player caption track, lets
+the extension submit that exact track, waits for the durable index, and writes
+the acceptance manifest from observed player/index metadata.
+
+No transcript text is copied into the manifest or report.
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import math
+import re
+import sys
+import tempfile
+import time
+import uuid
+from collections import Counter
+from datetime import date, datetime, timezone
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.parse import (
+    parse_qs,
+    parse_qsl,
+    urlencode,
+    urlparse,
+    urlsplit,
+    urlunsplit,
+)
+from urllib.request import Request, urlopen
+from typing import Any
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+TEMPLATE_PATH = (
+    PROJECT_ROOT
+    / "evaluation_data"
+    / "phase14_1_unseen_video_corpus.template.json"
+)
+MANIFEST_PATH = (
+    PROJECT_ROOT
+    / "evaluation_data"
+    / "phase14_1_unseen_video_corpus.json"
+)
+REPORT_DIRECTORY = PROJECT_ROOT / "evaluation_reports"
+
+REQUIRED_NAMESPACE = "phase14-1-unseen-video-corpus-20261216"
+EXPECTED_EMBEDDING_MODEL = (
+    "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+)
+VIDEO_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{11}$")
+FINGERPRINT_PATTERN = re.compile(r"^[0-9a-f]{64}$")
+LANGUAGE_PRIORITY = ("en", "hi", "ur", "ar")
+ACQUISITION_METHODS = (
+    "youtube_player_timedtext",
+    "youtube_transcript_panel",
+)
+TIMELINE_LIMITS = {"short_max": 600, "long_min": 1800}
+
+# Search queries deliberately describe both the language and subject format.
+# The active player, not the search result, remains authoritative for captions.
+SEARCH_QUERIES: dict[tuple[str, str], str] = {
+    ("en", "education_tutorials"): "English tutorial lesson teaching how-to",
+    ("en", "interviews_podcasts"): "English interview podcast conversation",
+    ("en", "science_technology"): "English science technology explainer documentary",
+    ("en", "business_workplace"): "English business workplace career discussion",
+    ("en", "news_explainers"): "English news explainer analysis report",
+    ("en", "culture_history_arts"): "English history culture arts documentary",
+    ("hi", "education_tutorials"): "Hindi tutorial course lesson पढ़ाई व्याख्या",
+    ("hi", "interviews_podcasts"): "Hindi podcast interview बातचीत साक्षात्कार",
+    ("hi", "science_technology"): "Hindi science technology explainer विज्ञान तकनीक",
+    ("hi", "business_workplace"): "Hindi business career workplace discussion व्यापार",
+    ("hi", "news_explainers"): "Hindi news explainer समाचार विश्लेषण",
+    ("hi", "culture_history_arts"): "Hindi history culture arts documentary इतिहास संस्कृति",
+    ("ar", "education_tutorials"): "شرح تعليمي درس باللغة العربية",
+    ("ar", "interviews_podcasts"): "مقابلة بودكاست حوار عربي",
+    ("ar", "science_technology"): "شرح علوم تكنولوجيا علمي باللغة العربية",
+    ("ar", "business_workplace"): "الأعمال الاقتصاد الوظائف مقابلة نقاش عربي",
+    ("ar", "news_explainers"): "شرح إخباري تحليل أخبار باللغة العربية",
+    ("ar", "culture_history_arts"): "تاريخ ثقافة فنون وثائقي عربي",
+}
+
+TIMELINE_SEARCH_HINTS: dict[str, dict[str, str]] = {
+    "short": {
+        "en": "quick short tutorial under 10 minutes",
+        "hi": "छोटा त्वरित ट्यूटोरियल 10 मिनट",
+        "ar": "شرح تعليمي قصير أقل من 10 دقائق",
+    },
+    "medium": {
+        "en": "10 to 30 minute lesson",
+        "hi": "10 से 30 मिनट का पाठ",
+        "ar": "درس من 10 إلى 30 دقيقة",
+    },
+    "long": {
+        "en": "long-form full-length lesson lecture",
+        "hi": "लंबा पूर्ण पाठ व्याख्यान",
+        "ar": "درس طويل كامل ومحاضرة كاملة",
+    },
+}
+
+
+def build_candidate_search_query(
+    language: str,
+    domain: str,
+    timeline_class: str,
+) -> str:
+    """Bias candidate discovery toward a slot's timeline class.
+
+    These terms only shape YouTube search ranking. The indexed caption
+    timestamps remain the sole source of timeline classification and admission.
+    """
+    base_query = SEARCH_QUERIES.get((language, domain))
+    if not base_query:
+        raise ValueError(
+            f"No discovery query for language/domain {(language, domain)!r}."
+        )
+    timeline_hints = TIMELINE_SEARCH_HINTS.get(timeline_class)
+    hint = timeline_hints.get(language) if timeline_hints else None
+    if not hint:
+        raise ValueError(
+            f"No {language!r} search hint for timeline class {timeline_class!r}."
+        )
+    return f"{base_query} {hint}"
+
+
+DOMAIN_STYLE_DEFAULTS = {
+    "education_tutorials": "lecture_tutorial",
+    "interviews_podcasts": "interview_podcast",
+    "science_technology": "one_person_explainer",
+    "business_workplace": "panel_discussion",
+    "news_explainers": "news_presentation",
+    "culture_history_arts": "documentary_narration",
+}
+
+DOMAIN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "interviews_podcasts",
+        re.compile(
+            r"podcast|interview|conversation|fireside|"
+            r"साक्षात्कार|बातचीत|पॉडकास्ट|"
+            r"مقابلة|بودكاست|حوار|لقاء",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "news_explainers",
+        re.compile(
+            r"\bnews\b|headlines|bulletin|breaking|current affairs|"
+            r"समाचार|खबर|न्यूज़|चुनाव|राजनीति|"
+            r"أخبار|عاجل|نشرة|انتخابات|سياسة",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "science_technology",
+        re.compile(
+            r"science|technology|\btech\b|artificial intelligence|\bAI\b|"
+            r"physics|chemistry|biology|space|computer|programming|"
+            r"विज्ञान|तकनीक|टेक्नोलॉजी|कंप्यूटर|अंतरिक्ष|"
+            r"علوم|تكنولوجيا|تقنية|ذكاء اصطناعي|فيزياء|كيمياء",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "business_workplace",
+        re.compile(
+            r"business|workplace|career|economy|finance|entrepreneur|startup|market|"
+            r"व्यापार|व्यवसाय|करियर|अर्थव्यवस्था|वित्त|नौकरी|स्टार्टअप|"
+            r"الأعمال|اقتصاد|وظائف|ريادة|سوق|شركة|مال",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "culture_history_arts",
+        re.compile(
+            r"history|historical|culture|arts?|music|literature|film|cinema|"
+            r"civilization|ancient|biography|"
+            r"इतिहास|संस्कृति|कला|संगीत|साहित्य|फिल्म|सभ्यता|"
+            r"تاريخ|ثقافة|فنون|موسيقى|أدب|سينما|حضارة",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "education_tutorials",
+        re.compile(
+            r"tutorial|course|lesson|lecture|class|learn|how to|explained|"
+            r"शिक्षा|पाठ|सीखें|ट्यूटोरियल|कोर्स|कक्षा|"
+            r"تعليم|درس|تعلم|دورة|شرح|محاضرة",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+STYLE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "interview_podcast",
+        re.compile(
+            r"podcast|interview|conversation|fireside|साक्षात्कार|बातचीत|पॉडकास्ट|مقابلة|بودكاست|حوار",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "panel_discussion",
+        re.compile(
+            r"panel|debate|roundtable|discussion|बहस|चर्चा|परिचर्चा|مناظرة|نقاش",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "news_presentation",
+        re.compile(
+            r"news|bulletin|headlines|समाचार|खबर|न्यूज़|أخبار|نشرة|إخباري",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "documentary_narration",
+        re.compile(
+            r"documentary|history|historical|biography|इतिहास|वृत्तचित्र|تاريخ|وثائقي",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "demonstration_walkthrough",
+        re.compile(
+            r"demo|demonstration|walkthrough|step.by.step|tutorial|प्रयोग|ट्यूटोरियल|شرح عملي|خطوة بخطوة",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "lecture_tutorial",
+        re.compile(
+            r"lecture|lesson|class|course|व्यास|कक्षा|पाठ|محاضرة|درس|دورة",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+
+
+def read_extension_build_identity(extension_path: Path) -> dict[str, str]:
+    """Read the manifest version and immutable background build ID from disk."""
+    manifest_path = extension_path / "manifest.json"
+    background_path = extension_path / "background.js"
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        background = background_path.read_text(encoding="utf-8")
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError(
+            f"Could not read the extension build identity from {extension_path}: {error}"
+        ) from error
+
+    match = re.search(
+        r'^const EXTENSION_BACKGROUND_BUILD_ID = ("[^"]+")\s*;',
+        background,
+        flags=re.MULTILINE,
+    )
+    if not match:
+        raise RuntimeError(
+            "The checked-out extension background.js does not declare "
+            "EXTENSION_BACKGROUND_BUILD_ID."
+        )
+
+    version = manifest.get("version")
+    if not isinstance(version, str) or not version.strip():
+        raise RuntimeError("The extension manifest does not contain a valid version.")
+
+    return {
+        "extension_version": version,
+        "background_build_id": json.loads(match.group(1)),
+    }
+
+
+def verify_extension_service_worker_build(
+    context: Any,
+    extension_path: Path,
+) -> dict[str, str]:
+    """Fail before candidate discovery unless Chromium runs the checked-out worker."""
+    expected = read_extension_build_identity(extension_path)
+    workers = list(getattr(context, "service_workers", []) or [])
+    worker = next(
+        (candidate for candidate in workers if str(candidate.url).endswith("/background.js")),
+        None,
+    )
+    if worker is None:
+        raise RuntimeError(
+            "The automation Chromium context has no YouTube AI background.js service worker."
+        )
+
+    try:
+        loaded = worker.evaluate(
+            """() => ({
+                extension_version: chrome.runtime.getManifest().version,
+                background_build_id: globalThis.__YTAI_BACKGROUND_BUILD_ID || null
+            })"""
+        )
+    except Exception as error:
+        raise RuntimeError(
+            "Could not inspect the YouTube AI background service-worker build identity."
+        ) from error
+
+    if not isinstance(loaded, dict):
+        raise RuntimeError(
+            "The YouTube AI background service worker returned an invalid build identity."
+        )
+
+    if (
+        loaded.get("extension_version") != expected["extension_version"]
+        or loaded.get("background_build_id") != expected["background_build_id"]
+    ):
+        raise RuntimeError(
+            "The automation Chromium profile is running a different YouTube AI extension "
+            "background worker than the current checkout. "
+            f"Expected {expected}; loaded {loaded}. "
+            "Close Chromium instances using the Phase 14.1 automation profile, rename "
+            "the profile directory, and rerun the single-slot probe. "
+            "No candidate intake should proceed until this identity check passes."
+        )
+
+    return expected
+
+
+def add_query_parameters(url: str, parameters: dict[str, str]) -> str:
+    """Merge query parameters without corrupting an existing YouTube watch URL."""
+    parsed = urlsplit(url)
+    query = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    query.update({str(key): str(value) for key, value in parameters.items()})
+    return urlunsplit(
+        (
+            parsed.scheme,
+            parsed.netloc,
+            parsed.path,
+            urlencode(query),
+            parsed.fragment,
+        )
+    )
+
+
+def extract_video_id(value: str) -> str | None:
+    """Extract an 11-character ID from a YouTube watch/share URL."""
+    try:
+        parsed = urlparse(value)
+        host = (parsed.hostname or "").lower()
+        if host in {"youtu.be", "www.youtu.be"}:
+            candidate = parsed.path.strip("/").split("/", 1)[0]
+        elif host in {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"}:
+            query_id = parse_qs(parsed.query).get("v", [None])[0]
+            if query_id:
+                candidate = query_id
+            else:
+                match = re.match(
+                    r"^/(?:shorts|embed|live)/([A-Za-z0-9_-]{11})",
+                    parsed.path,
+                )
+                candidate = match.group(1) if match else None
+        else:
+            candidate = None
+    except (TypeError, ValueError):
+        return None
+    return candidate if candidate and VIDEO_ID_PATTERN.fullmatch(candidate) else None
+
+
+def language_base(language_code: Any) -> str:
+    return str(language_code or "").strip().lower().split("-", 1)[0]
+
+
+def caption_track_label(track: dict[str, Any]) -> str:
+    name = track.get("name")
+    if isinstance(name, str):
+        return name.strip()
+    if isinstance(name, dict):
+        if isinstance(name.get("simpleText"), str):
+            return name["simpleText"].strip()
+        runs = name.get("runs")
+        if isinstance(runs, list):
+            return "".join(
+                str(run.get("text") or "")
+                for run in runs
+                if isinstance(run, dict)
+            ).strip()
+    return str(track.get("languageCode") or "Unknown")
+
+
+def find_requested_track(
+    tracks: list[dict[str, Any]],
+    *,
+    language: str,
+    generated: bool,
+) -> dict[str, Any] | None:
+    """Return only a player track whose language and generated flag both match."""
+    for track in tracks:
+        if language_base(track.get("languageCode")) != language:
+            continue
+        if (track.get("kind") == "asr") is not generated:
+            continue
+        return track
+    return None
+
+
+def classify_timeline(span_seconds: float) -> str:
+    if span_seconds <= TIMELINE_LIMITS["short_max"]:
+        return "short"
+    if span_seconds >= TIMELINE_LIMITS["long_min"]:
+        return "long"
+    return "medium"
+
+
+def required_capture_method(
+    language: str,
+    route_counts: Counter[str],
+) -> str | None:
+    """Choose a real browser route that is still below its per-language minimum."""
+    for method in ACQUISITION_METHODS:
+        if route_counts[f"{language}:{method}"] < 2:
+            return method
+    return None
+
+
+def infer_content_domain(title: str, description: str) -> str | None:
+    """Infer a content domain from player title/description, not search position alone."""
+    searchable = f"{title}\n{description[:12000]}"
+    for domain, pattern in DOMAIN_PATTERNS:
+        if pattern.search(searchable):
+            return domain
+    return None
+
+
+def infer_speaking_style(title: str, description: str, domain: str) -> str:
+    """Infer style from metadata clues, falling back to the domain's search intent."""
+    searchable = f"{title}\n{description[:8000]}"
+    for style, pattern in STYLE_PATTERNS:
+        if pattern.search(searchable):
+            return style
+    return DOMAIN_STYLE_DEFAULTS[domain]
+
+
+def _dismiss_consent(page: Any) -> None:
+    """Prefer rejecting optional cookies; do not accept all by default."""
+    try:
+        page.get_by_role(
+            "button",
+            name=re.compile(r"reject all|reject optional cookies", re.IGNORECASE),
+        ).first.click(timeout=1200)
+        page.wait_for_timeout(500)
+    except Exception:
+        pass
+
+
+def discover_candidates(page: Any, query: str, limit: int) -> list[dict[str, str]]:
+    search_url = "https://www.youtube.com/results?" + urlencode(
+        {"search_query": query, "hl": "en"}
+    )
+    page.goto(search_url, wait_until="domcontentloaded", timeout=45000)
+    _dismiss_consent(page)
+    page.wait_for_selector(
+        "a#video-title[href]",
+        timeout=25000,
+    )
+    locator = page.locator("a#video-title[href]")
+    candidates: list[dict[str, str]] = []
+    seen: set[str] = set()
+    stagnant_rounds = 0
+    for _ in range(12):
+        rows = locator.evaluate_all(
+            """elements => elements.map(element => ({
+                href: element.href || "",
+                title: element.getAttribute("title") || element.textContent || ""
+            }))"""
+        )
+        previous_count = len(candidates)
+        for row in rows:
+            href = str(row.get("href") or "")
+            video_id = extract_video_id(href)
+            if not video_id or video_id in seen:
+                continue
+            seen.add(video_id)
+            candidates.append(
+                {
+                    "video_id": video_id,
+                    "video_url": f"https://www.youtube.com/watch?v={video_id}",
+                    "search_title": re.sub(r"\s+", " ", row.get("title", "")).strip(),
+                }
+            )
+            if len(candidates) >= limit:
+                return candidates
+        if len(candidates) == previous_count:
+            stagnant_rounds += 1
+        else:
+            stagnant_rounds = 0
+        if stagnant_rounds >= 2:
+            break
+        page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
+        page.wait_for_timeout(750)
+    return candidates
+
+
+def read_player_info(page: Any, expected_video_id: str) -> dict[str, Any]:
+    page.wait_for_function(
+        """expectedId => {
+            let playerResponse = null;
+            try {
+                playerResponse = document.getElementById("movie_player")
+                    ?.getPlayerResponse?.();
+            } catch (_) {}
+            playerResponse = playerResponse || window.ytInitialPlayerResponse;
+            const details = playerResponse?.videoDetails;
+            const tracks = playerResponse?.captions
+                ?.playerCaptionsTracklistRenderer?.captionTracks;
+            return (
+                details?.videoId === expectedId &&
+                Array.isArray(tracks) &&
+                tracks.length > 0
+            );
+        }""",
+        arg=expected_video_id,
+        timeout=15000,
+    )
+    info = page.evaluate(
+        """() => {
+            let playerResponse = null;
+            try {
+                playerResponse = document.getElementById("movie_player")
+                    ?.getPlayerResponse?.();
+            } catch (_) {}
+            playerResponse = playerResponse || window.ytInitialPlayerResponse;
+            const details = playerResponse?.videoDetails || {};
+            const micro = playerResponse?.microformat
+                ?.playerMicroformatRenderer || {};
+            const tracks = playerResponse?.captions
+                ?.playerCaptionsTracklistRenderer?.captionTracks || [];
+            const text = value => {
+                if (typeof value === "string") return value;
+                if (value?.simpleText) return value.simpleText;
+                if (Array.isArray(value?.runs)) {
+                    return value.runs.map(run => run?.text || "").join("");
+                }
+                return "";
+            };
+            return {
+                video_id: details.videoId || "",
+                title: details.title || "",
+                channel_name: details.author || "",
+                channel_id: details.channelId || micro.externalChannelId || "",
+                description: details.shortDescription || "",
+                length_seconds: Number(details.lengthSeconds || 0),
+                is_live: Boolean(
+                    details.isLiveContent ||
+                    micro.liveBroadcastDetails?.isLiveNow
+                ),
+                category: micro.category || "",
+                caption_tracks: tracks.map(track => ({
+                    languageCode: track.languageCode || "",
+                    kind: track.kind || "",
+                    name: text(track.name),
+                    vssId: track.vssId || "",
+                    has_base_url: Boolean(track.baseUrl)
+                }))
+            };
+        }"""
+    )
+    if info.get("video_id") != expected_video_id:
+        raise RuntimeError("YouTube player metadata did not match the requested video.")
+    return info
+
+
+def request_json(url: str, timeout_seconds: float = 10.0) -> dict[str, Any] | None:
+    request = Request(
+        url,
+        headers={"Accept": "application/json", "User-Agent": "Phase14.1-Corpus-Intake/1.0"},
+    )
+    try:
+        with urlopen(request, timeout=timeout_seconds) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except HTTPError as error:
+        try:
+            body = error.read().decode("utf-8", errors="replace")
+            parsed = json.loads(body)
+            return parsed if isinstance(parsed, dict) else None
+        except (OSError, json.JSONDecodeError):
+            return None
+    except (URLError, TimeoutError, OSError, json.JSONDecodeError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def read_staged_capture(video_id: str) -> dict[str, Any] | None:
+    staged_path = (
+        PROJECT_ROOT
+        / "data"
+        / "browser_transcripts"
+        / f"{video_id}.json"
+    )
+    try:
+        payload = json.loads(staged_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict) or payload.get("video_id") != video_id:
+        return None
+    fingerprint = payload.get("fingerprint")
+    if not isinstance(fingerprint, str) or not FINGERPRINT_PATTERN.fullmatch(fingerprint):
+        return None
+    if language_base(payload.get("language_code")) not in {"en", "hi", "ar"}:
+        return None
+    if type(payload.get("is_generated")) is not bool:
+        return None
+    if payload.get("acquisition_method") not in ACQUISITION_METHODS:
+        return None
+    return {
+        "language_code": language_base(payload.get("language_code")),
+        "is_generated": payload["is_generated"],
+        "fingerprint": fingerprint,
+        "acquisition_method": payload["acquisition_method"],
+        "segment_count": len(payload.get("snippets") or []),
+    }
+
+
+def read_page_capture_diagnostic(page: Any) -> dict[str, Any]:
+    """Read only safe URL/extension state needed to diagnose a missing browser capture."""
+    try:
+        value = page.evaluate(
+            """() => {
+                const url = new URL(window.location.href);
+                const readJsonAttribute = (name) => {
+                    const raw = document.documentElement?.getAttribute(name);
+                    if (!raw) return null;
+                    try { return JSON.parse(raw); } catch (_) { return raw; }
+                };
+                return {
+                    video_id: url.searchParams.get("v") || "",
+                    capture_language: url.searchParams.get("ytai_capture_language"),
+                    capture_generated: url.searchParams.get("ytai_capture_generated"),
+                    capture_method: url.searchParams.get("ytai_capture_method"),
+                    content_script_version: document.documentElement?.getAttribute(
+                        "data-youtube-ai-chat-content-version"
+                    ),
+                    preparation: readJsonAttribute(
+                        "data-youtube-ai-chat-capture-preparation"
+                    )
+                };
+            }"""
+        )
+    except Exception as error:
+        return {"diagnostic_read_error": str(error)[:500]}
+    return value if isinstance(value, dict) else {"diagnostic_read_error": "Invalid diagnostic response."}
+
+
+def wait_for_staged_capture(
+    video_id: str,
+    *,
+    expected_language: str,
+    expected_generated: bool,
+    timeout_seconds: float,
+    expected_acquisition_method: str | None = None,
+    poll_interval_seconds: float = 0.5,
+) -> tuple[dict[str, Any] | None, str | None]:
+    started = time.monotonic()
+    while time.monotonic() - started < timeout_seconds:
+        staged = read_staged_capture(video_id)
+        if (
+            staged
+            and staged["language_code"] == expected_language
+            and staged["is_generated"] is expected_generated
+            and staged["segment_count"] > 0
+            and (
+                expected_acquisition_method is None
+                or staged["acquisition_method"] == expected_acquisition_method
+            )
+        ):
+            return staged, None
+        time.sleep(poll_interval_seconds)
+    return None, (
+        "The extension did not stage the requested browser caption track "
+        f"({expected_language}, generated={expected_generated}) within "
+        f"{timeout_seconds:.0f} seconds."
+    )
+
+
+def wait_for_index(
+    base_url: str,
+    video_id: str,
+    *,
+    expected_fingerprint: str,
+    vector_store_root: Path,
+    total_timeout_seconds: float,
+    capture_start_timeout_seconds: float,
+    poll_interval_seconds: float,
+) -> tuple[dict[str, Any] | None, str | None]:
+    started = time.monotonic()
+    endpoint = f"{base_url.rstrip('/')}/index/{video_id}"
+    observed_job = False
+
+    while time.monotonic() - started < total_timeout_seconds:
+        payload = request_json(endpoint)
+        if payload:
+            state = payload.get("state")
+            if state in {"queued", "building"}:
+                observed_job = True
+            if state == "ready" and payload.get("ready") is True:
+                metadata = read_index_metadata(video_id, vector_store_root) or {}
+                if metadata.get("transcript_fingerprint") == expected_fingerprint:
+                    return payload, None
+                observed_job = True
+            if state == "failed":
+                return None, (
+                    str(payload.get("error_message") or payload.get("error_code") or "Index job failed.")
+                )
+        elapsed = time.monotonic() - started
+        if not observed_job and elapsed >= capture_start_timeout_seconds:
+            return None, "The extension did not submit a browser-caption index job."
+        time.sleep(poll_interval_seconds)
+
+    return None, (
+        f"Index did not become ready with the staged transcript fingerprint "
+        f"within {total_timeout_seconds:.0f} seconds."
+    )
+
+
+def read_index_metadata(video_id: str, vector_store_root: Path) -> dict[str, Any] | None:
+    metadata_path = vector_store_root / video_id / "metadata.json"
+    try:
+        payload = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def validate_observed_index(
+    metadata: dict[str, Any],
+    slot: dict[str, Any],
+) -> tuple[bool, str, str | None]:
+    actual_language = language_base(metadata.get("transcript_language_code"))
+    if actual_language != slot["expected_language_code"]:
+        return False, f"Indexed language was {actual_language!r}.", None
+    actual_generated = metadata.get("transcript_generated")
+    if actual_generated is not slot["expected_generated"]:
+        return False, "Indexed generated/manual caption type did not match the slot.", None
+    if metadata.get("transcript_source") != "youtube_browser_captions":
+        return False, "The ready index was not built from browser-captured captions.", None
+
+    fingerprint = metadata.get("transcript_fingerprint")
+    if not isinstance(fingerprint, str) or not FINGERPRINT_PATTERN.fullmatch(fingerprint):
+        return False, "The ready index does not contain a valid transcript fingerprint.", None
+
+    method = metadata.get("transcript_acquisition_method")
+    if method not in ACQUISITION_METHODS:
+        return False, f"Unknown browser capture method: {method!r}.", None
+
+    span = metadata.get("transcript_timeline_span_seconds")
+    if (
+        not isinstance(span, (int, float))
+        or isinstance(span, bool)
+        or not math.isfinite(float(span))
+        or span <= 0
+    ):
+        return False, "The ready index does not contain a valid caption timeline span.", None
+
+    observed_timeline = classify_timeline(float(span))
+    if observed_timeline != slot["expected_timeline_class"]:
+        return (
+            False,
+            f"Caption timeline was {observed_timeline} ({float(span):.1f}s), "
+            f"not {slot['expected_timeline_class']}.",
+            method,
+        )
+    return True, f"Browser index verified; timeline span {float(span):.1f}s.", method
+
+
+def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    with temporary.open("w", encoding="utf-8", newline="\n") as stream:
+        json.dump(payload, stream, ensure_ascii=False, indent=2)
+        stream.write("\n")
+        stream.flush()
+    temporary.replace(path)
+
+
+def _load_manifest(template_path: Path, manifest_path: Path) -> dict[str, Any]:
+    if manifest_path.is_file():
+        try:
+            current = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise RuntimeError(
+                f"Existing manifest is unreadable; it will not be overwritten: {error}"
+            ) from error
+
+        if not isinstance(current, dict) or current.get("dataset_id") != (
+            "phase14_1_unseen_video_corpus_v1"
+        ):
+            raise RuntimeError(
+                "Existing manifest does not match the Phase 14.1 dataset; "
+                "it will not be overwritten."
+            )
+        if not isinstance(current.get("cases"), list) or len(current["cases"]) != 30:
+            raise RuntimeError(
+                "Existing manifest does not contain the 30 Phase 14.1 slots; "
+                "it will not be overwritten."
+            )
+        if current.get("manifest_status") not in {
+            "candidate_intake_template",
+            "automated_intake_in_progress",
+            "ready_for_acceptance",
+        }:
+            raise RuntimeError(
+                "Existing manifest has an unexpected status; it will not be overwritten."
+            )
+        current["manifest_status"] = "automated_intake_in_progress"
+        current["description"] = (
+            "Automatically discovered and player-verified candidate corpus. "
+            "Acceptance readiness is set only after all 30 cases and coverage checks pass."
+        )
+        return current
+
+    template = json.loads(template_path.read_text(encoding="utf-8"))
+    manifest = copy.deepcopy(template)
+    manifest["manifest_status"] = "automated_intake_in_progress"
+    manifest["description"] = (
+        "Automatically discovered and player-verified candidate corpus. "
+        "Acceptance readiness is set only after all 30 cases and coverage checks pass."
+    )
+    return manifest
+
+
+def _style_for_case(info: dict[str, Any], domain: str) -> str:
+    return infer_speaking_style(
+        str(info.get("title") or ""),
+        str(info.get("description") or ""),
+        domain,
+    )
+
+
+def _case_from_observation(
+    slot: dict[str, Any],
+    info: dict[str, Any],
+    track: dict[str, Any],
+    metadata: dict[str, Any],
+    method: str,
+) -> dict[str, Any]:
+    style = _style_for_case(info, slot["content_domain"])
+    span = float(metadata["transcript_timeline_span_seconds"])
+    title = re.sub(r"\s+", " ", str(info.get("title") or "")).strip()
+    channel_name = re.sub(r"\s+", " ", str(info.get("channel_name") or "")).strip()
+    channel_id = str(info.get("channel_id") or "").strip()
+    label = caption_track_label(track)
+    return {
+        **slot,
+        "candidate_status": "accepted",
+        "caption_verified_in_player": True,
+        "video_id": info["video_id"],
+        "video_url": f"https://www.youtube.com/watch?v={info['video_id']}",
+        "video_title": title[:1000],
+        "channel_name": channel_name[:300],
+        "channel_id": channel_id,
+        "speaking_style": style,
+        "accent_or_variety": "not_assessed",
+        "caption_track_label": label[:300],
+        "verification_date": date.today().isoformat(),
+        "verification_notes": (
+            "Automated YouTube player verification confirmed the selected "
+            f"{slot['expected_language_code']} caption track "
+            f"({'auto-generated' if slot['expected_generated'] else 'publisher-uploaded'}); "
+            f"the ready index independently confirmed browser source, {method}, "
+            f"and a {span:.1f}s caption timeline. Content domain follows a "
+            "multilingual player title/description classifier. Speaking style is "
+            "inferred from title/description clues and may use the domain fallback; "
+            "accent/variety was not assessed."
+        ),
+    }
+
+
+def _existing_accepted_state(
+    manifest: dict[str, Any],
+    vector_store_root: Path,
+) -> tuple[set[str], Counter[str], Counter[str], Counter[str], Counter[str]]:
+    used_video_ids: set[str] = set()
+    channel_counts: Counter[str] = Counter()
+    route_counts: Counter[str] = Counter()
+    route_counts_by_language: Counter[str] = Counter()
+    style_counts_by_language: Counter[str] = Counter()
+
+    for case in manifest.get("cases", []):
+        if not isinstance(case, dict) or case.get("candidate_status") != "accepted":
+            continue
+        video_id = case.get("video_id")
+        if not isinstance(video_id, str):
+            continue
+        used_video_ids.add(video_id)
+        channel_id = case.get("channel_id")
+        if isinstance(channel_id, str) and channel_id:
+            channel_counts[channel_id] += 1
+        metadata = read_index_metadata(video_id, vector_store_root) or {}
+        method = metadata.get("transcript_acquisition_method")
+        language = language_base(metadata.get("transcript_language_code"))
+        if method in ACQUISITION_METHODS and language:
+            route_counts[f"{language}:{method}"] += 1
+        style = case.get("speaking_style")
+        if style:
+            style_counts_by_language[f"{case.get('expected_language_code')}:{style}"] += 1
+    return (
+        used_video_ids,
+        channel_counts,
+        route_counts,
+        route_counts_by_language,
+        style_counts_by_language,
+    )
+
+
+def run_automated_intake(
+    *,
+    template_path: Path,
+    manifest_path: Path,
+    base_url: str,
+    max_results_per_search: int,
+    index_timeout_seconds: float,
+    capture_start_timeout_seconds: float,
+    case_ids: set[str] | None = None,
+    max_capture_attempts_per_slot: int | None = None,
+) -> dict[str, Any]:
+    from Backend.rag_system.config import (
+        EMBEDDING_MODEL,
+        RAG_INDEX_NAMESPACE,
+        VECTOR_STORE_ROOT,
+    )
+    from scripts.phase14_1_unseen_video_corpus import (
+        _protected_video_ids,
+        validate_manifest,
+    )
+
+    if RAG_INDEX_NAMESPACE != REQUIRED_NAMESPACE:
+        raise RuntimeError(
+            f"Set RAG_INDEX_NAMESPACE={REQUIRED_NAMESPACE!r} before running this script; "
+            f"observed {RAG_INDEX_NAMESPACE!r}."
+        )
+    if EMBEDDING_MODEL != EXPECTED_EMBEDDING_MODEL:
+        raise RuntimeError(
+            f"Expected embedding model {EXPECTED_EMBEDDING_MODEL!r}; "
+            f"observed {EMBEDDING_MODEL!r}."
+        )
+
+    health = request_json(f"{base_url.rstrip('/')}/openapi.json")
+    if not health:
+        raise RuntimeError(
+            f"Backend is not reachable at {base_url}. Start the Phase 14.1 backend first."
+        )
+
+    manifest = _load_manifest(template_path, manifest_path)
+    cases = manifest.get("cases")
+    if not isinstance(cases, list) or len(cases) != 30:
+        raise RuntimeError("The Phase 14.1 template must contain exactly 30 target slots.")
+
+    known_case_ids = {
+        case.get("case_id") for case in cases if isinstance(case, dict)
+    }
+    selected_case_ids = set(case_ids) if case_ids else known_case_ids
+    unknown_case_ids = selected_case_ids - known_case_ids
+    if unknown_case_ids:
+        raise RuntimeError(
+            "Unknown Phase 14.1 case IDs: " + ", ".join(sorted(unknown_case_ids))
+        )
+    if max_capture_attempts_per_slot is not None and max_capture_attempts_per_slot < 1:
+        raise RuntimeError("max_capture_attempts_per_slot must be positive.")
+
+    processing_cases = [
+        case for case in cases
+        if isinstance(case, dict) and case.get("case_id") in selected_case_ids
+    ]
+    protected_ids = _protected_video_ids()
+    (
+        used_video_ids,
+        channel_counts,
+        route_counts,
+        _route_counts_by_language,
+        style_counts_by_language,
+    ) = _existing_accepted_state(manifest, VECTOR_STORE_ROOT)
+
+    # Resume accepted slots without changing their identity.
+    accepted_case_ids = {
+        case.get("case_id")
+        for case in cases
+        if isinstance(case, dict) and case.get("candidate_status") == "accepted"
+    }
+    candidate_cache: dict[tuple[str, str, str], list[dict[str, str]]] = {}
+    info_cache: dict[str, dict[str, Any]] = {}
+    attempt_log: list[dict[str, Any]] = []
+    slot_failures: list[str] = []
+
+    try:
+        from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+        from playwright.sync_api import sync_playwright
+    except ImportError as error:
+        raise RuntimeError(
+            "Playwright is not installed. Run: "
+            "python -m pip install -r requirements-phase14-automation.txt"
+        ) from error
+
+    extension_path = PROJECT_ROOT / "chrome-extension"
+    profile_path = (
+        Path(tempfile.gettempdir())
+        / "youtube-chat-phase14-1-automation-profile"
+    )
+    profile_path.mkdir(parents=True, exist_ok=True)
+
+    with sync_playwright() as playwright:
+        context = playwright.chromium.launch_persistent_context(
+            str(profile_path),
+            channel="chromium",
+            headless=False,
+            viewport={"width": 1440, "height": 1000},
+            args=[
+                f"--disable-extensions-except={extension_path}",
+                f"--load-extension={extension_path}",
+                "--no-first-run",
+                "--no-default-browser-check",
+            ],
+        )
+        try:
+            if not context.service_workers:
+                try:
+                    context.wait_for_event("serviceworker", timeout=20000)
+                except PlaywrightTimeoutError as error:
+                    raise RuntimeError(
+                        "The YouTube AI extension service worker did not start in Chromium."
+                    ) from error
+            if not context.service_workers:
+                raise RuntimeError("The YouTube AI extension was not loaded.")
+
+            extension_identity = verify_extension_service_worker_build(
+                context,
+                extension_path,
+            )
+            print(
+                "[extension-preflight] verified extension version "
+                f"{extension_identity['extension_version']} "
+                f"with background build {extension_identity['background_build_id']}"
+            )
+
+            page = context.pages[0] if context.pages else context.new_page()
+
+            for slot in processing_cases:
+                if slot.get("case_id") in accepted_case_ids:
+                    continue
+
+                language = slot["expected_language_code"]
+                domain = slot["content_domain"]
+                timeline_class = str(slot["expected_timeline_class"])
+                query_key = (language, domain, timeline_class)
+                if query_key not in candidate_cache:
+                    try:
+                        query = build_candidate_search_query(
+                            language,
+                            domain,
+                            timeline_class,
+                        )
+                    except ValueError as error:
+                        slot_failures.append(
+                            f"{slot['case_id']}: {error}"
+                        )
+                        continue
+                    try:
+                        candidate_cache[query_key] = discover_candidates(
+                            page,
+                            query,
+                            max_results_per_search,
+                        )
+                    except Exception as error:
+                        candidate_cache[query_key] = []
+                        attempt_log.append(
+                            {
+                                "case_id": slot["case_id"],
+                                "stage": "discovery",
+                                "query": query,
+                                "error": str(error)[:1000],
+                            }
+                        )
+
+                accepted = False
+                capture_attempts_for_slot = 0
+                for candidate in candidate_cache[query_key]:
+                    video_id = candidate["video_id"]
+                    if video_id in protected_ids or video_id in used_video_ids:
+                        continue
+
+                    if video_id not in info_cache:
+                        # Inspect metadata first without allowing the extension
+                        # to create an index for a candidate that may fail the
+                        # domain, caption-track or basic-video filters.
+                        inspection_url = add_query_parameters(
+                            candidate["video_url"],
+                            {"ytai_capture_inspect": "1"},
+                        )
+                        try:
+                            page.goto(
+                                inspection_url,
+                                wait_until="domcontentloaded",
+                                timeout=45000,
+                            )
+                            _dismiss_consent(page)
+                            page.wait_for_selector(
+                                "#youtube-ai-chat-launcher",
+                                timeout=20000,
+                            )
+                            info_cache[video_id] = read_player_info(page, video_id)
+                        except Exception as error:
+                            attempt_log.append(
+                                {
+                                    "case_id": slot["case_id"],
+                                    "video_id": video_id,
+                                    "stage": "player",
+                                    "error": str(error)[:1000],
+                                }
+                            )
+                            continue
+
+                    info = info_cache[video_id]
+                    if info.get("is_live") or int(info.get("length_seconds") or 0) <= 0:
+                        continue
+                    if not info.get("title") or not info.get("channel_name") or not info.get("channel_id"):
+                        continue
+
+                    observed_domain = infer_content_domain(
+                        str(info.get("title") or ""),
+                        str(info.get("description") or ""),
+                    )
+                    if observed_domain != domain:
+                        attempt_log.append(
+                            {
+                                "case_id": slot["case_id"],
+                                "video_id": video_id,
+                                "stage": "domain_filter",
+                                "reason": (
+                                    f"Player metadata mapped to {observed_domain!r}, "
+                                    f"not requested domain {domain!r}."
+                                ),
+                            }
+                        )
+                        continue
+
+                    track = find_requested_track(
+                        info.get("caption_tracks", []),
+                        language=language,
+                        generated=slot["expected_generated"],
+                    )
+                    if track is None:
+                        attempt_log.append(
+                            {
+                                "case_id": slot["case_id"],
+                                "video_id": video_id,
+                                "stage": "caption_filter",
+                                "reason": "The active player did not expose the requested language/track variant.",
+                            }
+                        )
+                        continue
+                    expected_generated_value = (
+                        "true" if slot["expected_generated"] else "false"
+                    )
+                    if (
+                        max_capture_attempts_per_slot is not None
+                        and capture_attempts_for_slot >= max_capture_attempts_per_slot
+                    ):
+                        attempt_log.append(
+                            {
+                                "case_id": slot["case_id"],
+                                "video_id": video_id,
+                                "stage": "capture_probe_limit",
+                                "reason": (
+                                    "Reached max_capture_attempts_per_slot="
+                                    f"{max_capture_attempts_per_slot}."
+                                ),
+                            }
+                        )
+                        break
+                    capture_attempts_for_slot += 1
+                    requested_method = required_capture_method(language, route_counts)
+                    current_query = parse_qs(urlparse(page.url).query)
+                    page_matches_request = (
+                        extract_video_id(page.url) == video_id
+                        and current_query.get("ytai_capture_language", [None])[0] == language
+                        and current_query.get("ytai_capture_generated", [None])[0]
+                            == expected_generated_value
+                        and current_query.get("ytai_capture_method", [None])[0]
+                            == requested_method
+                    )
+                    if not page_matches_request:
+                        capture_parameters = {
+                            "ytai_capture_language": language,
+                            "ytai_capture_generated": expected_generated_value,
+                        }
+                        if requested_method:
+                            capture_parameters["ytai_capture_method"] = requested_method
+                        capture_url = add_query_parameters(
+                            candidate["video_url"],
+                            capture_parameters,
+                        )
+                        if extract_video_id(page.url) == video_id:
+                            # YouTube may treat a same-video query change as SPA
+                            # navigation and keep the old content-script state.
+                            # Change the URL without firing SPA events, then
+                            # reload so the document initializer captures the
+                            # requested language/variant exactly once.
+                            page.evaluate(
+                                "(targetUrl) => window.history.replaceState({}, '', targetUrl)",
+                                capture_url,
+                            )
+                            page.reload(
+                                wait_until="domcontentloaded",
+                                timeout=45000,
+                            )
+                        else:
+                            page.goto(
+                                capture_url,
+                                wait_until="domcontentloaded",
+                                timeout=45000,
+                            )
+                    else:
+                        # A previous visit to this exact URL may already have
+                        # completed or failed while the SPA content script still
+                        # remembers that video as ready. Reload to create a fresh
+                        # document and guarantee another exact-track request.
+                        page.reload(
+                            wait_until="domcontentloaded",
+                            timeout=45000,
+                        )
+                    page.wait_for_selector(
+                        "#youtube-ai-chat-launcher",
+                        timeout=20000,
+                    )
+
+                    staged, failure = wait_for_staged_capture(
+                        video_id,
+                        expected_language=language,
+                        expected_generated=slot["expected_generated"],
+                        timeout_seconds=capture_start_timeout_seconds,
+                        expected_acquisition_method=requested_method,
+                    )
+                    if failure or staged is None:
+                        diagnostic = read_page_capture_diagnostic(page)
+                        attempt_log.append(
+                            {
+                                "case_id": slot["case_id"],
+                                "video_id": video_id,
+                                "stage": "browser_stage",
+                                "error": failure or "No valid staged browser caption capture.",
+                                "diagnostic": diagnostic,
+                            }
+                        )
+                        print(
+                            f"[browser-stage-failed] {video_id}: "
+                            f"request={diagnostic.get('preparation')!r} "
+                            f"url_track=({diagnostic.get('capture_language')}, "
+                            f"{diagnostic.get('capture_generated')}, "
+                            f"{diagnostic.get('capture_method')})"
+                        )
+                        continue
+
+                    status, failure = wait_for_index(
+                        base_url,
+                        video_id,
+                        expected_fingerprint=staged["fingerprint"],
+                        vector_store_root=VECTOR_STORE_ROOT,
+                        total_timeout_seconds=index_timeout_seconds,
+                        capture_start_timeout_seconds=capture_start_timeout_seconds,
+                        poll_interval_seconds=2.0,
+                    )
+                    if failure:
+                        attempt_log.append(
+                            {
+                                "case_id": slot["case_id"],
+                                "video_id": video_id,
+                                "stage": "index",
+                                "error": failure,
+                            }
+                        )
+                        continue
+                    metadata = read_index_metadata(video_id, VECTOR_STORE_ROOT)
+                    if metadata is None:
+                        attempt_log.append(
+                            {
+                                "case_id": slot["case_id"],
+                                "video_id": video_id,
+                                "stage": "metadata",
+                                "error": "The ready index did not contain metadata.json.",
+                            }
+                        )
+                        continue
+
+                    if (
+                        metadata.get("transcript_fingerprint") != staged["fingerprint"]
+                        or metadata.get("transcript_acquisition_method")
+                            != staged["acquisition_method"]
+                    ):
+                        attempt_log.append(
+                            {
+                                "case_id": slot["case_id"],
+                                "video_id": video_id,
+                                "stage": "provenance_match",
+                                "reason": "The ready index fingerprint or capture method differs from the staged browser transcript.",
+                            }
+                        )
+                        continue
+
+                    valid, detail, method = validate_observed_index(metadata, slot)
+                    if not valid:
+                        attempt_log.append(
+                            {
+                                "case_id": slot["case_id"],
+                                "video_id": video_id,
+                                "stage": "index_validation",
+                                "reason": detail,
+                            }
+                        )
+                        continue
+
+                    # Do not fill all slots with one capture route. Ensure both
+                    # routes are represented at least twice for each language.
+                    route_key = f"{language}:{method}"
+                    other_method = next(
+                        item for item in ACQUISITION_METHODS if item != method
+                    )
+                    other_route_key = f"{language}:{other_method}"
+                    if (
+                        route_counts[route_key] >= 2
+                        and route_counts[other_route_key] < 2
+                    ):
+                        attempt_log.append(
+                            {
+                                "case_id": slot["case_id"],
+                                "video_id": video_id,
+                                "stage": "capture_route_balance",
+                                "reason": (
+                                    f"{method} already has two accepted {language} cases; "
+                                    f"still need {other_method}."
+                                ),
+                            }
+                        )
+                        continue
+
+                    channel_id = str(info["channel_id"])
+                    if channel_counts[channel_id] >= 2:
+                        continue
+
+                    speaking_style = _style_for_case(info, domain)
+                    language_styles = {
+                        key.split(":", 1)[1]
+                        for key, count in style_counts_by_language.items()
+                        if count > 0 and key.startswith(f"{language}:")
+                    }
+                    all_styles = {
+                        key.split(":", 1)[1]
+                        for key, count in style_counts_by_language.items()
+                        if count > 0
+                    }
+                    if (
+                        (len(language_styles) < 2 and speaking_style in language_styles)
+                        or (len(all_styles) < 4 and speaking_style in all_styles)
+                    ):
+                        attempt_log.append(
+                            {
+                                "case_id": slot["case_id"],
+                                "video_id": video_id,
+                                "stage": "speaking_style_balance",
+                                "reason": (
+                                    f"Player metadata inferred {speaking_style}; "
+                                    "a new style is needed to satisfy the per-language "
+                                    "and overall style-diversity requirements."
+                                ),
+                            }
+                        )
+                        continue
+
+                    case = _case_from_observation(
+                        slot,
+                        info,
+                        track,
+                        metadata,
+                        method or "",
+                    )
+                    for index, existing in enumerate(cases):
+                        if existing.get("case_id") == slot["case_id"]:
+                            cases[index] = case
+                            break
+
+                    used_video_ids.add(video_id)
+                    channel_counts[channel_id] += 1
+                    route_counts[route_key] += 1
+                    style_counts_by_language[
+                        f"{language}:{speaking_style}"
+                    ] += 1
+                    accepted_case_ids.add(slot["case_id"])
+                    accepted = True
+                    _write_json_atomic(manifest_path, manifest)
+                    print(
+                        f"[accepted {len(accepted_case_ids)}/30] "
+                        f"{slot['case_id']} {language} {domain} "
+                        f"{video_id} {method} "
+                        f"{metadata.get('transcript_timeline_span_seconds')}s"
+                    )
+                    break
+
+                if not accepted:
+                    message = (
+                        f"{slot['case_id']}: no candidate passed player, track, "
+                        "timeline, route and channel checks."
+                    )
+                    slot_failures.append(message)
+                    print("[pending] " + message)
+
+            # Evaluate all accepted cases and mark ready only after the complete
+            # manifest matrix and observed browser-route coverage both pass.
+            accepted_cases = [
+                case for case in cases
+                if isinstance(case, dict) and case.get("candidate_status") == "accepted"
+            ]
+            all_route_coverage = True
+            for language in ("en", "hi", "ar"):
+                for method in ACQUISITION_METHODS:
+                    if route_counts[f"{language}:{method}"] < 2:
+                        all_route_coverage = False
+            if len(accepted_cases) == 30 and all_route_coverage:
+                manifest["manifest_status"] = "ready_for_acceptance"
+                try:
+                    validate_manifest(manifest)
+                except ValueError as error:
+                    manifest["manifest_status"] = "automated_intake_in_progress"
+                    slot_failures.append(f"Manifest validation failed: {error}")
+            else:
+                manifest["manifest_status"] = "automated_intake_in_progress"
+
+            _write_json_atomic(manifest_path, manifest)
+            report = {
+                "report_schema_version": "1.0.0",
+                "report_id": "phase14_1_automated_intake_v1",
+                "generated_at": datetime.now(timezone.utc).isoformat(),
+                "manifest_path": str(manifest_path),
+                "manifest_status": manifest["manifest_status"],
+                "processed_case_ids": sorted(selected_case_ids),
+                "accepted_case_count": len(accepted_cases),
+                "target_case_count": 30,
+                "unique_channel_count": len(
+                    {
+                        case.get("channel_id")
+                        for case in accepted_cases
+                        if case.get("channel_id")
+                    }
+                ),
+                "route_counts_by_language": {
+                    language: {
+                        method: route_counts[f"{language}:{method}"]
+                        for method in ACQUISITION_METHODS
+                    }
+                    for language in ("en", "hi", "ar")
+                },
+                "slot_failures": slot_failures,
+                "attempt_log": attempt_log,
+                "acceptance_manifest_ready": (
+                    manifest["manifest_status"] == "ready_for_acceptance"
+                ),
+            }
+            REPORT_DIRECTORY.mkdir(parents=True, exist_ok=True)
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
+            report_id = uuid.uuid4().hex[:8]
+            report_path = REPORT_DIRECTORY / (
+                f"phase14_1_automated_intake_{stamp}-{report_id}.json"
+            )
+            report["report_path"] = str(report_path)
+            _write_json_atomic(report_path, report)
+            return report
+        finally:
+            # Chromium can terminate independently (for example, after a
+            # Windows browser crash). Do not let a close error replace the
+            # actual intake exception or completed report.
+            try:
+                context.close()
+            except Exception as close_error:
+                print(
+                    "[cleanup warning] Chromium context was already closed: "
+                    + str(close_error),
+                    file=sys.stderr,
+                )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Automatically discover, browser-verify and index the Phase 14.1 corpus."
+        )
+    )
+    parser.add_argument("--template", type=Path, default=TEMPLATE_PATH)
+    parser.add_argument("--manifest", type=Path, default=MANIFEST_PATH)
+    parser.add_argument("--base-url", default="http://127.0.0.1:8000")
+    parser.add_argument("--max-results-per-search", type=int, default=50)
+    parser.add_argument("--index-timeout-seconds", type=float, default=600.0)
+    parser.add_argument("--capture-start-timeout-seconds", type=float, default=90.0)
+    parser.add_argument(
+        "--case-id",
+        action="append",
+        dest="case_ids",
+        help="Process only this case ID; repeat the flag to select multiple slots.",
+    )
+    parser.add_argument(
+        "--max-capture-attempts-per-slot",
+        type=int,
+        default=None,
+        help="Stop each selected slot after this many exact browser capture attempts.",
+    )
+    args = parser.parse_args()
+
+    if args.max_results_per_search < 1:
+        parser.error("--max-results-per-search must be positive.")
+    if args.index_timeout_seconds <= 0 or args.capture_start_timeout_seconds <= 0:
+        parser.error("Timeout values must be greater than zero.")
+    if args.max_capture_attempts_per_slot is not None and args.max_capture_attempts_per_slot < 1:
+        parser.error("--max-capture-attempts-per-slot must be positive.")
+
+    try:
+        report = run_automated_intake(
+            template_path=args.template,
+            manifest_path=args.manifest,
+            base_url=args.base_url,
+            max_results_per_search=args.max_results_per_search,
+            index_timeout_seconds=args.index_timeout_seconds,
+            capture_start_timeout_seconds=args.capture_start_timeout_seconds,
+            case_ids=set(args.case_ids) if args.case_ids else None,
+            max_capture_attempts_per_slot=args.max_capture_attempts_per_slot,
+        )
+    except Exception as error:
+        print(f"Automated intake failed: {error}", file=sys.stderr)
+        return 2
+
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if report["acceptance_manifest_ready"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

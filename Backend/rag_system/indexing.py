@@ -241,6 +241,7 @@ def transcript_to_documents(
         getattr(transcript, "fingerprint", None)
         or _fingerprint_transcript(transcript)
     )
+    transcript_acquisition_method = getattr(transcript, "acquisition_method", None)
 
     for segment_id, snippet in enumerate(transcript.snippets):
 
@@ -287,6 +288,9 @@ def transcript_to_documents(
 
                 "transcript_fingerprint":
                     transcript_fingerprint,
+
+                "transcript_acquisition_method":
+                    transcript_acquisition_method,
 
                 "segment_id":
                     segment_id,
@@ -767,6 +771,9 @@ def split_into_timestamped_chunks(
             "transcript_fingerprint":
                 first_document.metadata.get("transcript_fingerprint"),
 
+            "transcript_acquisition_method":
+                first_document.metadata.get("transcript_acquisition_method"),
+
             "video_metadata":
                 first_document.metadata.get("video_metadata"),
         }
@@ -1040,6 +1047,33 @@ def build_index_metadata(
         metadata_result["transcript_source"] = transcript_source
         metadata_result["transcript_fingerprint"] = transcript_fingerprint
 
+    acquisition_methods = {
+        chunk.metadata.get("transcript_acquisition_method")
+        for chunk in chunks
+    }
+    has_acquisition_method = any(
+        value is not None for value in acquisition_methods
+    )
+    if has_acquisition_method:
+        if len(acquisition_methods) != 1 or None in acquisition_methods:
+            raise ValueError(
+                "Cannot build index metadata because transcript acquisition "
+                "method must be consistent across all chunks."
+            )
+        acquisition_method = next(iter(acquisition_methods))
+        if (
+            acquisition_method not in {
+                "youtube_player_timedtext",
+                "youtube_transcript_panel",
+            }
+            or metadata_result.get("transcript_source") != "youtube_browser_captions"
+        ):
+            raise ValueError(
+                "Cannot build index metadata because transcript acquisition "
+                "method is unsupported for the recorded transcript source."
+            )
+        metadata_result["transcript_acquisition_method"] = acquisition_method
+
     return metadata_result
 
 # private validation helper
@@ -1196,6 +1230,16 @@ def _validate_vector_store_contents(
             or re.fullmatch(r"[0-9a-f]{64}", metadata["transcript_fingerprint"]) is None
         ):
             return False, False
+
+    acquisition_method = metadata.get("transcript_acquisition_method")
+    if acquisition_method is not None and (
+        acquisition_method not in {
+            "youtube_player_timedtext",
+            "youtube_transcript_panel",
+        }
+        or metadata.get("transcript_source") != "youtube_browser_captions"
+    ):
+        return False, False
 
     # Additive field: legacy indexes without this key remain loadable, but
     # explicit language-selection requests will rebuild them because their

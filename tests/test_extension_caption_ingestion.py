@@ -16,7 +16,8 @@ def test_extension_can_read_caption_tracks_in_the_youtube_page_world():
 
     assert "scripting" in manifest["permissions"]
     assert "https://www.youtube.com/*" in manifest["host_permissions"]
-    assert manifest["version"] == "1.4.2"
+    assert "https://itunes.apple.com/*" in manifest["host_permissions"]
+    assert manifest["version"] == "1.5.0"
     assert "chrome.scripting.executeScript" in background
     assert 'world: "MAIN"' in background
     assert "playerCaptionsTracklistRenderer" in background
@@ -43,6 +44,7 @@ def test_extension_reconnects_open_youtube_tabs_after_reload():
     assert 'type: "extension_ping"' in background
     assert "chrome.scripting.executeScript" in background
     assert 'files: ["content.js"]' in background
+    assert 'files: ["timedtext_interceptor.js"]' in background
     assert 'world: "ISOLATED"' in background
     assert "data-youtube-ai-chat-content-version" in content
     assert 'message.type === "extension_ping"' in content
@@ -72,7 +74,7 @@ def test_browser_caption_failure_is_visible_when_server_fallback_fails():
 def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks():
     background = BACKGROUND.read_text(encoding="utf-8")
 
-    assert 'captionUrl.searchParams.get("exp") === "xpe"' in background
+    assert 'baseCaptionUrl.searchParams.get("exp") === "xpe"' in background
     assert "captureTranscriptFromPanel" in background
     assert "openedPanel = !panel" in background
     assert "transcript-segment-view-model" in background
@@ -80,6 +82,8 @@ def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks(
     assert "ytd-video-description-transcript-section-renderer" in background
     assert "TRANSCRIPT_PANEL_INCOMPLETE" in background
     assert 'source: "youtube_transcript_panel"' in background
+    assert 'source: "youtube_player_timedtext"' in background
+    assert 'acquisition_method: capture.source || "youtube_player_timedtext"' in background
 
 
 @pytest.mark.unit
@@ -98,9 +102,10 @@ def test_parallel_tabs_share_one_index_preparation_per_video():
     background = BACKGROUND.read_text(encoding="utf-8")
 
     assert "const indexPreparationFlights = new Map()" in background
-    assert "function dispatchIndexPreparation(videoId, tabId, sendResponse)" in background
+    assert "function dispatchIndexPreparation(videoId, tabId, pageUrl, messagePreferences, sendResponse)" in background
     assert "dispatchIndexPreparation(" in background
-    assert "handleIndexPreparation(videoId, tabId, resolveFlight)" in background
+    assert "async function handleIndexPreparation(videoId, tabId, capturePreferences, sendResponse)" in background
+    assert 'const flightKey = videoId + ":" + JSON.stringify(capturePreferences)' in background
 
 
 def test_index_status_polling_uses_backoff_and_prevents_overlapping_requests():
@@ -143,3 +148,248 @@ def test_ready_index_without_video_metadata_is_upgraded_from_browser_context():
     assert "current.video_metadata_available === true" in background
     assert "video_metadata_available" in app
     assert "get_index_video_metadata(result.video_id)" in app
+
+
+
+@pytest.mark.unit
+def test_bulk_intake_can_select_exact_player_caption_language_and_track_type():
+    background = BACKGROUND.read_text(encoding="utf-8")
+
+    assert "function parseCaptionCapturePreferences(pageUrl)" in background
+    assert "function resolveCaptionCapturePreferences(pageUrl, messagePreferences)" in background
+    assert "function normalizeCapturePreferences(value)" in background
+    assert "message.capture_preferences" in background
+    assert 'url.searchParams.get("ytai_capture_language")' in background
+    assert 'url.searchParams.get("ytai_capture_generated")' in background
+    assert 'url.searchParams.get("ytai_capture_method")' in background
+    assert "requestedCapturePreferences.language" in background
+    assert "requestedCapturePreferences.generated" in background
+    assert "requestedAcquisitionMethod === \"youtube_transcript_panel\"" in background
+    assert "requestedAcquisitionMethod === \"youtube_player_timedtext\"" in background
+    assert "REQUESTED_CAPTION_TRACK_NOT_FOUND" in background
+    assert "TRANSCRIPT_PANEL_TRACK_MISMATCH" in background
+    assert 'player.setOption("captions", "track"' in background
+    assert 'player.getOption("captions", "track")' in background
+
+
+@pytest.mark.unit
+def test_bulk_capture_does_not_reuse_an_index_before_requested_track_is_captured():
+    background = BACKGROUND.read_text(encoding="utf-8")
+
+    assert "!capturePreferences.language" in background
+    assert "if (capturePreferences.language)" in background
+    assert "Never fall back to the server API" in background
+    assert "server transcript fallback is disabled" in background
+
+
+
+@pytest.mark.unit
+def test_automated_capture_request_retries_even_when_same_video_is_already_ready():
+    content = (ROOT / "chrome-extension" / "content.js").read_text(encoding="utf-8")
+
+    assert "function hasAutomatedCaptureRequest()" in content
+    assert "function getAutomatedCapturePreferences()" in content
+    assert "capture_preferences: capturePreferences" in content
+    assert "writeCapturePreparationDiagnostic" in content
+    assert "parameterNames.some((name) => pageUrl.searchParams.has(name))" in content
+    assert "const automatedCaptureRequested = capturePreferences !== null" in content
+    assert "!automatedCaptureRequested" in content
+
+
+
+@pytest.mark.unit
+def test_phase14_1_automated_intake_records_extension_capture_diagnostics():
+    source = (
+        ROOT / "scripts" / "phase14_1_automated_intake.py"
+    ).read_text(encoding="utf-8")
+
+    assert "def read_page_capture_diagnostic(page: Any)" in source
+    assert '"diagnostic": diagnostic' in source
+    assert "data-youtube-ai-chat-capture-preparation" in source
+
+
+def test_bulk_intake_inspection_page_does_not_start_indexing():
+    content = (ROOT / "chrome-extension" / "content.js").read_text(encoding="utf-8")
+
+    assert 'searchParams.get("ytai_capture_inspect") === "1"' in content
+    assert "if (!automatedInspectionOnly)" in content
+    assert "requestIndexPreparation(lastVideoId)" in content
+    assert "if (!isAutomatedInspectionOnly())" in content
+    assert "requestIndexPreparation(currentVideoId)" in content
+
+@pytest.mark.unit
+def test_manifest_installs_timedtext_interceptor_in_main_world_at_document_start():
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    entries = manifest["content_scripts"]
+    interceptor = next(
+        entry for entry in entries
+        if "timedtext_interceptor.js" in entry.get("js", [])
+    )
+
+    assert interceptor["matches"] == ["https://www.youtube.com/*"]
+    assert interceptor["run_at"] == "document_start"
+    assert interceptor["world"] == "MAIN"
+
+
+@pytest.mark.unit
+def test_timedtext_interceptor_captures_player_fetch_and_xhr_responses_without_storing_urls():
+    interceptor = (
+        ROOT / "chrome-extension" / "timedtext_interceptor.js"
+    ).read_text(encoding="utf-8")
+
+    assert "const originalFetch = window.fetch" in interceptor
+    assert "response.clone()" in interceptor
+    assert "clone.text()" in interceptor
+    assert "XMLHttpRequest.prototype" not in interceptor
+    assert "xhrPrototype.open" in interceptor
+    assert "xhrPrototype.send" in interceptor
+    assert 'url.pathname.endsWith("/api/timedtext")' in interceptor
+    assert "searchParams.get(\"pot\")" in interceptor
+    assert "body_length" in interceptor
+    assert "stored_body_length" in interceptor
+    assert "MAX_TOTAL_BODY_CHARS" in interceptor
+    assert "takeLatest(expected)" in interceptor
+    assert 'const BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8"' in interceptor
+    assert "build_id: BUILD_ID" in interceptor
+    assert "rawUrl" not in interceptor.split("return {", 1)[-1]
+    assert "console." not in interceptor
+
+
+@pytest.mark.unit
+def test_player_timedtext_capture_uses_original_player_response_instead_of_replaying_po_token_url():
+    background = BACKGROUND.read_text(encoding="utf-8")
+
+    capture_start = background.index("async function fetchBrowserTranscriptFromTab(")
+    main_world_start = background.index('world: "MAIN"', capture_start)
+    main_world_end = background.index("    const mainFrameResult =", main_world_start)
+    main_world_capture = background[main_world_start:main_world_end]
+
+    assert "getPlayerTimedTextResponse(track)" in main_world_capture
+    assert "window.__YTAI_TIMEDTEXT_CAPTURE_V1__" in main_world_capture
+    assert "response.clone" not in main_world_capture
+    assert 'fetch(captionUrl.toString()' not in main_world_capture
+    assert "isPoTokenGated" in main_world_capture
+    assert "empty/unusable responses" in main_world_capture
+
+
+@pytest.mark.unit
+def test_player_timedtext_xml_is_parsed_in_extension_isolated_world():
+    background = BACKGROUND.read_text(encoding="utf-8")
+
+    capture_start = background.index("async function fetchBrowserTranscriptFromTab(")
+    main_world_start = background.index('world: "MAIN"', capture_start)
+    main_world_end = background.index("    const mainFrameResult =", main_world_start)
+    main_world_capture = background[main_world_start:main_world_end]
+
+    parser_start = background.index("async function parseCaptionXmlInIsolatedWorld(")
+    parser_end = background.index(
+        "async function fetchBrowserTranscriptFromTab(",
+        parser_start,
+    )
+    isolated_parser = background[parser_start:parser_end]
+
+    assert "pending_xml_parse: true" in main_world_capture
+    assert "xml_payload: xmlPayload" in main_world_capture
+    assert 'response.headers.get("content-type")' in main_world_capture
+    assert "MAX_XML_RESPONSE_CHARS" in main_world_capture
+    assert "CAPTION_RESPONSE_TOO_LARGE" in main_world_capture
+    assert "new DOMParser()" not in main_world_capture
+
+    assert 'world: "ISOLATED"' in isolated_parser
+    assert 'new DOMParser().parseFromString(' in isolated_parser
+    assert '"application/xml"' in isolated_parser
+    assert 'querySelector("parsererror")' in isolated_parser
+    assert 'getElementsByTagName("*")' in isolated_parser
+    assert "CAPTION_XML_PARSE_FAILED" in isolated_parser
+    assert "delete capture.xml_payload" in background
+    assert "capture.snippets.length > 100000" in background
+    assert "totalCharacters > 1500000" in background
+    assert "CAPTION_LIMIT_EXCEEDED" in background
+    assert "trustedTypes.createPolicy" not in background
+
+@pytest.mark.unit
+def test_capture_diagnostic_records_background_worker_build_identity():
+    background = BACKGROUND.read_text(encoding="utf-8")
+    content = (ROOT / "chrome-extension" / "content.js").read_text(encoding="utf-8")
+
+    assert 'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8"' in background
+    assert "globalThis.__YTAI_BACKGROUND_BUILD_ID = EXTENSION_BACKGROUND_BUILD_ID" in background
+    assert "background_build_id: EXTENSION_BACKGROUND_BUILD_ID" in background
+    assert "background_build_id: response?.background_build_id || null" in content
+
+
+
+@pytest.mark.unit
+def test_ios_client_version_is_resolved_from_app_store_not_the_watch_page_web_config():
+    background = BACKGROUND.read_text(encoding="utf-8")
+    capture_start = background.index("async function fetchBrowserTranscriptFromTab(")
+    resolver = background[:capture_start]
+    main_world_capture = background[
+        background.index('world: "MAIN"', capture_start):
+        background.index("    const mainFrameResult =", capture_start)
+    ]
+
+    assert "https://itunes.apple.com/lookup?id=544007664&country=us" in resolver
+    assert 'bundleId === "com.google.ios.youtube"' in resolver
+    assert 'credentials: "omit"' in resolver
+    assert "IOS_CLIENT_VERSION_CACHE_MS" in resolver
+    assert "expectedIOSClientVersion" in main_world_capture
+    assert 'readConfig("INNERTUBE_CLIENT_VERSION")' not in main_world_capture
+    assert 'readConfig("INNERTUBE_API_KEY")' not in main_world_capture
+
+
+@pytest.mark.unit
+def test_po_token_gated_web_track_falls_back_to_exact_ios_innertube_timedtext_track():
+    background = BACKGROUND.read_text(encoding="utf-8")
+
+    capture_start = background.index("async function fetchBrowserTranscriptFromTab(")
+    main_world_start = background.index('world: "MAIN"', capture_start)
+    main_world_end = background.index("    const mainFrameResult =", main_world_start)
+    main_world_capture = background[main_world_start:main_world_end]
+
+    assert "const fetchInnertubeTimedTextFallback = async (track) =>" in main_world_capture
+    assert "expectedIOSClientVersion" in main_world_capture
+    assert 'readConfig("INNERTUBE_API_KEY")' not in main_world_capture
+    assert 'readConfig("INNERTUBE_CLIENT_VERSION")' not in main_world_capture
+    assert 'clientName: "IOS"' in main_world_capture
+    assert '"X-YouTube-Client-Name": "5"' in main_world_capture
+    assert '"X-YouTube-Client-Version": clientVersion' in main_world_capture
+    assert 'credentials: "omit"' in main_world_capture
+    assert "contentCheckOk: true" in main_world_capture
+    assert "racyCheckOk: true" in main_world_capture
+    assert '"/youtubei/v1/player"' in main_world_capture
+    assert 'timedTextUrl.searchParams.set("fmt", "json3")' in main_world_capture
+    assert 'candidateUrl.searchParams.get("tlang")' in main_world_capture
+    assert '(candidate?.kind === "asr") !== targetGenerated' in main_world_capture
+    assert "requirePoToken && emptyResponses > 0" in main_world_capture
+    assert "fallbackDiagnostic" in main_world_capture
+    assert "params:" not in main_world_capture
+    assert 'source: "youtube_player_timedtext"' in main_world_capture
+
+
+
+@pytest.mark.unit
+def test_timedtext_interceptor_build_identity_is_passed_into_the_injected_main_world_function():
+    background = BACKGROUND.read_text(encoding="utf-8")
+    interceptor = (
+        ROOT / "chrome-extension" / "timedtext_interceptor.js"
+    ).read_text(encoding="utf-8")
+
+    expected_build = "phase14-1-innertube-ios-timedtext-20261219-r8"
+    capture_start = background.index("async function fetchBrowserTranscriptFromTab(")
+    main_world_start = background.index("    const results = await chrome.scripting.executeScript({", capture_start)
+    main_world_end = background.index("    const mainFrameResult =", main_world_start)
+    injected_capture = background[main_world_start:main_world_end]
+
+    assert f'const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "{expected_build}"' in background
+    assert f'const BUILD_ID = "{expected_build}"' in interceptor
+    assert "iosClientVersion" in background
+    assert "iosClientVersionLookupError" in background
+    assert "args: [" in injected_capture
+    assert "TIMEDTEXT_INTERCEPTOR_BUILD_ID," in injected_capture
+    assert "iosClientVersion," in injected_capture
+    assert "iosClientVersionLookupError" in injected_capture
+    assert 'expectedInterceptorBuildId = ""' in injected_capture
+    assert "interceptor.build_id !== expectedInterceptorBuildId" in injected_capture
+    assert "interceptor.build_id !== TIMEDTEXT_INTERCEPTOR_BUILD_ID" not in injected_capture
+

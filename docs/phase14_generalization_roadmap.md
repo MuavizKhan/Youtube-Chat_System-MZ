@@ -123,19 +123,15 @@ Do not close issue #142 until its original criteria are demonstrably satisfied o
 
 ## Phase 14.1 — Unseen-video generalization corpus
 
-**Next phase; tracking issue [#199](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/199).**
+**In progress; execution tracked by [issue #199](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/199).** The frozen target matrix, admission rules, local procedure and exit criteria are in [the Phase 14.1 execution document](phase14_1_unseen_video_corpus.md).
 
-Build a larger, reproducible corpus of public videos with captions actually available in the YouTube player. Select videos across:
+The acceptance target is 30 previously unregistered public videos plus six reserve candidates: ten each in English, Hindi and Arabic; five auto-generated and five publisher-uploaded tracks per language; and short/medium/long caption timelines distributed 3/4/3 per language. Six content domains receive five videos each. The corpus must use at least 15 channels (no more than two videos per channel), at least four speaking formats overall, and both browser acquisition routes at least twice per language.
 
-- short, medium, and long transcript timelines;
-- auto-generated and publisher-uploaded tracks;
-- verified supported languages;
-- different content domains, speaking styles, accents, and transcript density;
-- ordinary timed-text retrieval and browser-rendered transcript-panel acquisition where available.
+A dedicated namespace and separate manifest/report family protect the frozen 43-case answer/source benchmark and the Phase 11.0 smoke manifest. Candidate acceptance requires verification in the active YouTube player; the selected track language, type, actual acquisition route and transcript timestamp span must be inspected from the ready index, not inferred from advertised video runtime or a third-party transcript copy.
 
-For every candidate, verify the caption track and language before registering it. Record the video ID, channel/title, expected language, track type, measured transcript timeline span, actual acquisition path, and test rationale. Keep the existing 43-case suite and five-case smoke manifest frozen; store the expanded corpus in a separate manifest and namespace.
+A small backward-compatible extension/backend change records whether browser captions came from player timed-text or YouTube's rendered transcript panel. The new optional Playwright bulk-intake runner automates YouTube candidate discovery, launches a dedicated Chromium session with the unpacked extension, requests exact language/track variants, indexes candidates sequentially, and writes the manifest incrementally. It requires the staged browser transcript and ready index to share the same fingerprint before accepting a candidate. The separate acceptance runner validates the complete staged transcript against index provenance and statistics, frozen embedding/chunking configuration, and repeat-index `ready/reuse` with byte-identical persisted files. These tools make no Groq chat calls and do not alter retrieval or answer generation. Domain and speaking-style fields created by automated intake are explicitly marked as metadata-based inferences; accent/variety remains unassessed.
 
-The objective is to expose generalization failures, not to maximize a pass count. A failed case must retain its original diagnostics and be triaged for a root cause. Do not add video-ID-specific production behavior as a shortcut.
+A passing result means only that the selected 30 caption-accessible videos passed this indexing corpus. It does not establish universal YouTube compatibility or answer factuality. The objective remains to expose generalization failures, retain every rejection and failure report, and avoid video-ID-specific production behavior.
 
 ## Phase 14.2 — Browser caption and indexing lifecycle reliability
 

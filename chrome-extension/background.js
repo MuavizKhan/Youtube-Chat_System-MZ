@@ -19,6 +19,78 @@ importScripts("config.js");
 // ============================================================
 
 
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
+const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
+// Exposed only in the extension service-worker global so the automation
+// runner can verify that Chromium actually loaded this checkout's worker.
+globalThis.__YTAI_BACKGROUND_BUILD_ID = EXTENSION_BACKGROUND_BUILD_ID;
+
+// The watch page exposes its WEB client version, which must not be reused for
+// an IOS InnerTube request. Resolve the public YouTube iOS app version instead.
+const IOS_CLIENT_VERSION_LOOKUP_URL =
+    "https://itunes.apple.com/lookup?id=544007664&country=us";
+const IOS_CLIENT_VERSION_CACHE_MS = 6 * 60 * 60 * 1000;
+let cachedIOSClientVersion = "";
+let cachedIOSClientVersionExpiresAt = 0;
+let iosClientVersionLookupPromise = null;
+
+async function resolveCurrentIOSClientVersion() {
+    if (
+        cachedIOSClientVersion &&
+        Date.now() < cachedIOSClientVersionExpiresAt
+    ) {
+        return cachedIOSClientVersion;
+    }
+    if (iosClientVersionLookupPromise) {
+        return iosClientVersionLookupPromise;
+    }
+
+    iosClientVersionLookupPromise = (async () => {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 8000);
+        try {
+            const response = await fetch(IOS_CLIENT_VERSION_LOOKUP_URL, {
+                method: "GET",
+                credentials: "omit",
+                cache: "no-store",
+                headers: { "Accept": "application/json" },
+                signal: controller.signal
+            });
+            if (!response.ok) {
+                throw new Error(
+                    "Apple App Store lookup returned HTTP " + response.status + "."
+                );
+            }
+
+            const payload = await response.json();
+            const app = Array.isArray(payload?.results)
+                ? payload.results.find((item) =>
+                    item?.bundleId === "com.google.ios.youtube"
+                )
+                : null;
+            const version = String(app?.version || "").trim();
+            if (!/^\d+(?:\.\d+){1,3}$/.test(version)) {
+                throw new Error(
+                    "Apple App Store lookup did not return a valid YouTube iOS version."
+                );
+            }
+
+            cachedIOSClientVersion = version;
+            cachedIOSClientVersionExpiresAt =
+                Date.now() + IOS_CLIENT_VERSION_CACHE_MS;
+            return version;
+        } finally {
+            clearTimeout(timeoutId);
+        }
+    })();
+
+    try {
+        return await iosClientVersionLookupPromise;
+    } finally {
+        iosClientVersionLookupPromise = null;
+    }
+}
+
 const BACKEND_URL =
     `${BACKEND_BASE_URL}/chat`;
 
@@ -48,8 +120,8 @@ const CHAT_REQUEST_TIMEOUT_MS =
 const CONTENT_SCRIPT_MARKER =
     "data-youtube-ai-chat-content-version";
 
-// Multiple YouTube tabs can request the same video simultaneously. Share one
-// capture/upload/fallback flow per video during this service-worker lifetime.
+// Multiple YouTube tabs can request the same video and exact caption track.
+// Share only identical requests; a generic flow must not swallow an exact-track capture.
 const indexPreparationFlights = new Map();
 
 async function injectFreshYouTubeContentScript(tabId) {
@@ -74,6 +146,14 @@ async function injectFreshYouTubeContentScript(tabId) {
         await chrome.scripting.insertCSS({
             target: { tabId },
             files: ["style.css"]
+        });
+
+        // document_start injection is unavailable for an already-open tab, so
+        // install the same page-world request observer during lifecycle recovery.
+        await chrome.scripting.executeScript({
+            target: { tabId },
+            world: "MAIN",
+            files: ["timedtext_interceptor.js"]
         });
 
         await chrome.scripting.executeScript({
@@ -243,6 +323,8 @@ chrome.runtime.onMessage.addListener(
             dispatchIndexPreparation(
                 videoId,
                 sender?.tab?.id,
+                senderUrl,
+                message.capture_preferences,
                 sendResponse
             );
             return true;
@@ -425,16 +507,210 @@ chrome.runtime.onMessage.addListener(
  // 3. PREPARE VIDEO INDEX
  // ============================================================
 
-async function fetchBrowserTranscriptFromTab(tabId, videoId) {
+const MAX_CAPTION_XML_RESPONSE_CHARS = 8000000;
+
+// The timed-text request must run in YouTube's MAIN world so it can reuse the
+// player's authenticated request and proof-of-origin token. XML parsing is
+// deliberately separate: page CSP/Trusted Types must not control extension
+// parsing, and the response body must never enter diagnostics or persistence.
+async function parseCaptionXmlInIsolatedWorld(tabId, videoId, rawXml) {
+    if (
+        typeof rawXml !== "string" ||
+        !rawXml.trim() ||
+        rawXml.length > MAX_CAPTION_XML_RESPONSE_CHARS
+    ) {
+        const error = new Error("The caption XML response is empty or exceeds the parsing safety limit.");
+        error.errorCode = "CAPTION_RESPONSE_TOO_LARGE";
+        throw error;
+    }
+
+    let parseResults;
+    try {
+        parseResults = await chrome.scripting.executeScript({
+            target: { tabId },
+            world: "ISOLATED",
+            args: [videoId, rawXml],
+            func: (expectedVideoId, raw) => {
+                const currentVideoId = () => {
+                    try {
+                        const pageUrl = new URL(window.location.href);
+                        const queryId = pageUrl.searchParams.get("v");
+                        if (queryId) {
+                            return queryId;
+                        }
+                        const pathMatch = pageUrl.pathname.match(
+                            /\/(?:shorts|embed)\/([A-Za-z0-9_-]{11})/
+                        );
+                        return pathMatch ? pathMatch[1] : null;
+                    } catch (_error) {
+                        return null;
+                    }
+                };
+
+                if (currentVideoId() !== expectedVideoId) {
+                    return {
+                        ok: false,
+                        code: "VIDEO_CHANGED",
+                        message: "The YouTube video changed before caption XML could be parsed."
+                    };
+                }
+
+                const normalizedXml = String(raw || "")
+                    .replace(/^\uFEFF/, "")
+                    .trim();
+                if (
+                    !/^(?:<\?xml\b[\s\S]*?\?>\s*)?<(?:transcript|timedtext)(?:\s|>)/i.test(
+                        normalizedXml
+                    )
+                ) {
+                    return {
+                        ok: false,
+                        code: "CAPTION_RESPONSE_NOT_XML",
+                        message: "The caption response did not contain a recognized timed-text XML document."
+                    };
+                }
+
+                let documentNode;
+                try {
+                    documentNode = new DOMParser().parseFromString(
+                        normalizedXml,
+                        "application/xml"
+                    );
+                } catch (_error) {
+                    return {
+                        ok: false,
+                        code: "CAPTION_XML_PARSE_FAILED",
+                        message: "The timed-text XML could not be parsed in the extension isolated world."
+                    };
+                }
+
+                if (documentNode.querySelector("parsererror")) {
+                    return {
+                        ok: false,
+                        code: "CAPTION_XML_PARSE_FAILED",
+                        message: "The timed-text endpoint returned malformed XML."
+                    };
+                }
+
+                const root = documentNode.documentElement;
+                const rootName = String(root?.localName || root?.nodeName || "")
+                    .split(":")
+                    .pop()
+                    .toLowerCase();
+                if (!root || !["transcript", "timedtext"].includes(rootName)) {
+                    return {
+                        ok: false,
+                        code: "CAPTION_RESPONSE_NOT_XML",
+                        message: "The XML root element was not a recognized YouTube timed-text document."
+                    };
+                }
+
+                const textNodes = Array.from(root.getElementsByTagName("*"))
+                    .filter((node) =>
+                        String(node.localName || node.nodeName)
+                            .split(":")
+                            .pop()
+                            .toLowerCase() === "text"
+                    );
+                const snippets = textNodes
+                    .map((node) => ({
+                        text: (node.textContent || "").replace(/\s+/g, " ").trim(),
+                        start: Number(node.getAttribute("start")),
+                        duration: Number(node.getAttribute("dur") || 0)
+                    }))
+                    .filter((item) =>
+                        item.text &&
+                        Number.isFinite(item.start) &&
+                        item.start >= 0 &&
+                        Number.isFinite(item.duration) &&
+                        item.duration >= 0
+                    );
+
+                if (!snippets.length) {
+                    return {
+                        ok: false,
+                        code: "CAPTION_XML_NO_SEGMENTS",
+                        message: "The timed-text XML document contained no valid caption segments."
+                    };
+                }
+
+                if (currentVideoId() !== expectedVideoId) {
+                    return {
+                        ok: false,
+                        code: "VIDEO_CHANGED",
+                        message: "The YouTube video changed while caption XML was being parsed."
+                    };
+                }
+
+                return { ok: true, snippets };
+            }
+        });
+    } catch (_error) {
+        const error = new Error("The caption XML parser could not run in the extension isolated world.");
+        error.errorCode = "CAPTION_XML_ISOLATED_PARSE_FAILED";
+        throw error;
+    }
+
+    const frameResult = parseResults?.find((entry) => entry.frameId === 0) || parseResults?.[0];
+    if (!frameResult) {
+        const error = new Error("Chrome did not return a result from the isolated-world caption XML parser.");
+        error.errorCode = "CAPTION_XML_ISOLATED_PARSE_FAILED";
+        throw error;
+    }
+    if (frameResult.error) {
+        const error = new Error("The isolated-world caption XML parser did not complete.");
+        error.errorCode = "CAPTION_XML_ISOLATED_PARSE_FAILED";
+        throw error;
+    }
+
+    const parsed = frameResult.result;
+    if (!parsed || parsed.ok !== true || !Array.isArray(parsed.snippets)) {
+        const error = new Error(
+            parsed?.message || "The timed-text XML could not be parsed."
+        );
+        error.errorCode = parsed?.code || "CAPTION_XML_PARSE_FAILED";
+        throw error;
+    }
+
+    return parsed.snippets;
+}
+
+async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences = {}) {
     if (typeof tabId !== "number" || !chrome.scripting?.executeScript) {
         throw new Error("Browser caption capture is unavailable in this extension context.");
+    }
+
+    let iosClientVersion = "";
+    let iosClientVersionLookupError = "";
+    if (
+        capturePreferences?.language &&
+        capturePreferences?.acquisition_method === "youtube_player_timedtext"
+    ) {
+        try {
+            iosClientVersion = await resolveCurrentIOSClientVersion();
+        } catch (error) {
+            iosClientVersionLookupError =
+                String(error?.message || error).replace(/\s+/g, " ").slice(0, 180);
+        }
     }
 
     const results = await chrome.scripting.executeScript({
         target: { tabId },
         world: "MAIN",
-        args: [videoId],
-        func: async (expectedVideoId) => {
+        args: [
+            videoId,
+            capturePreferences,
+            TIMEDTEXT_INTERCEPTOR_BUILD_ID,
+            iosClientVersion,
+            iosClientVersionLookupError
+        ],
+        func: async (
+            expectedVideoId,
+            requestedCapturePreferences = {},
+            expectedInterceptorBuildId = "",
+            expectedIOSClientVersion = "",
+            iosClientVersionLookupError = ""
+        ) => {
             const currentVideoId = () => {
                 try {
                     const pageUrl = new URL(window.location.href);
@@ -448,6 +724,8 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId) {
                     return null;
                 }
             };
+
+            const MAX_XML_RESPONSE_CHARS = 8000000;
 
             if (currentVideoId() !== expectedVideoId) {
                 return {
@@ -531,7 +809,46 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId) {
             const languagePriority = ["en", "hi", "ur", "ar"];
             const languageBase = (track) =>
                 String(track.languageCode || "").toLowerCase().split("-")[0];
-            const orderedTracks = [...captionTracks].sort((first, second) => {
+            const requestedLanguage = String(
+                requestedCapturePreferences.language || ""
+            ).trim().toLowerCase().split("-", 1)[0];
+            const requestedGenerated = typeof requestedCapturePreferences.generated === "boolean"
+                ? requestedCapturePreferences.generated
+                : null;
+            const requestedAcquisitionMethod = String(
+                requestedCapturePreferences.acquisition_method || ""
+            ).trim();
+            const allowedAcquisitionMethods = new Set([
+                "youtube_player_timedtext",
+                "youtube_transcript_panel"
+            ]);
+            if (
+                requestedAcquisitionMethod &&
+                !allowedAcquisitionMethods.has(requestedAcquisitionMethod)
+            ) {
+                return {
+                    ok: false,
+                    code: "REQUESTED_CAPTURE_METHOD_INVALID",
+                    message: "The requested browser caption acquisition method is unsupported."
+                };
+            }
+            const eligibleTracks = captionTracks.filter((track) => {
+                const languageMatches = !requestedLanguage ||
+                    languageBase(track) === requestedLanguage;
+                const generatedMatches = requestedGenerated === null ||
+                    (track.kind === "asr") === requestedGenerated;
+                return languageMatches && generatedMatches;
+            });
+            if (requestedLanguage && eligibleTracks.length === 0) {
+                return {
+                    ok: false,
+                    code: "REQUESTED_CAPTION_TRACK_NOT_FOUND",
+                    message: "The player does not expose the requested " +
+                        requestedLanguage + " caption track and variant."
+                };
+            }
+            const tracksForCapture = requestedLanguage ? eligibleTracks : captionTracks;
+            const orderedTracks = [...tracksForCapture].sort((first, second) => {
                 const firstLanguage = languagePriority.indexOf(languageBase(first));
                 const secondLanguage = languagePriority.indexOf(languageBase(second));
                 const firstRank = firstLanguage < 0 ? languagePriority.length : firstLanguage;
@@ -721,30 +1038,495 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId) {
                 return snippets;
             };
 
-            const parseXml = (raw) => {
-                const documentNode = new DOMParser().parseFromString(raw, "application/xml");
-                if (documentNode.querySelector("parsererror")) {
-                    return [];
+            // YouTube's WEB player can return empty HTTP 200 responses for exp=xpe
+            // captions even when it emits token-bearing requests. In that case, ask the
+            // page's own InnerTube endpoint for the same player track using its current
+            // IOS client context, then fetch the matching clean timed-text URL.
+            const fetchInnertubeTimedTextFallback = async (track) => {
+                const readConfig = (key) => {
+                    try {
+                        const configured = window.ytcfg?.get?.(key);
+                        if (configured !== undefined && configured !== null) {
+                            return configured;
+                        }
+                    } catch (_error) {
+                        // Older YouTube builds may expose only ytcfg.data_.
+                    }
+                    return window.ytcfg?.data_?.[key] ?? "";
+                };
+
+                const clientVersion = String(expectedIOSClientVersion || "").trim();
+                if (!clientVersion) {
+                    return {
+                        response: null,
+                        diagnostic: iosClientVersionLookupError ||
+                            "The current YouTube iOS client version could not be resolved."
+                    };
                 }
-                return Array.from(documentNode.getElementsByTagName("text"))
-                    .map((node) => ({
-                        text: (node.textContent || "").replace(/\s+/g, " ").trim(),
-                        start: Number(node.getAttribute("start")),
-                        duration: Number(node.getAttribute("dur") || 0)
-                    }))
-                    .filter((item) =>
-                        item.text &&
-                        Number.isFinite(item.start) &&
-                        item.start >= 0 &&
-                        Number.isFinite(item.duration) &&
-                        item.duration >= 0
+
+                const targetLanguage = languageBase(track);
+                const targetGenerated = track?.kind === "asr";
+                let targetTranslatedLanguage = "";
+                try {
+                    targetTranslatedLanguage = new URL(
+                        track.baseUrl,
+                        window.location.origin
+                    ).searchParams.get("tlang") || "";
+                } catch (_error) {
+                    return {
+                        response: null,
+                        diagnostic: "The selected WEB caption track URL could not be parsed."
+                    };
+                }
+
+                const playerApiUrl = new URL(
+                    "/youtubei/v1/player",
+                    window.location.origin
+                );
+                playerApiUrl.searchParams.set("prettyPrint", "false");
+
+                const playerController = new AbortController();
+                const playerTimeout = setTimeout(
+                    () => playerController.abort(),
+                    5000
+                );
+                let alternatePlayerResponse;
+                try {
+                    const response = await fetch(playerApiUrl.toString(), {
+                        method: "POST",
+                        credentials: "omit",
+                        cache: "no-store",
+                        headers: {
+                            "Content-Type": "application/json",
+                            "Accept": "application/json",
+                            "X-YouTube-Client-Name": "5",
+                            "X-YouTube-Client-Version": clientVersion
+                        },
+                        body: JSON.stringify({
+                            videoId: expectedVideoId,
+                            context: {
+                                client: {
+                                    clientName: "IOS",
+                                    clientVersion,
+                                    hl: String(readConfig("HL") || "en"),
+                                    gl: String(readConfig("GL") || "US")
+                                }
+                            },
+                            contentCheckOk: true,
+                            racyCheckOk: true
+                        }),
+                        signal: playerController.signal
+                    });
+                    if (!response.ok) {
+                        let apiError = "";
+                        try {
+                            const errorPayload = await response.json();
+                            const status = String(errorPayload?.error?.status || "").trim();
+                            const message = String(errorPayload?.error?.message || "")
+                                .replace(/\s+/g, " ")
+                                .slice(0, 120);
+                            apiError = [status, message].filter(Boolean).join(": ");
+                        } catch (_error) {
+                            // Some edge responses are not JSON; never log full response bodies.
+                        }
+                        return {
+                            response: null,
+                            diagnostic: "IOS InnerTube player request returned HTTP " +
+                                response.status + (apiError ? " (" + apiError + ")" : "") + "."
+                        };
+                    }
+                    alternatePlayerResponse = await response.json();
+                } catch (error) {
+                    return {
+                        response: null,
+                        diagnostic: "IOS InnerTube player request failed: " +
+                            (error?.name === "AbortError"
+                                ? "timed out"
+                                : String(error?.message || error))
+                    };
+                } finally {
+                    clearTimeout(playerTimeout);
+                }
+
+                const returnedVideoId =
+                    alternatePlayerResponse?.videoDetails?.videoId ||
+                    alternatePlayerResponse?.videoId ||
+                    "";
+                if (returnedVideoId && returnedVideoId !== expectedVideoId) {
+                    return {
+                        response: null,
+                        diagnostic: "IOS InnerTube returned player metadata for a different video."
+                    };
+                }
+
+                const playability = String(
+                    alternatePlayerResponse?.playabilityStatus?.status || ""
+                );
+                if (playability && playability !== "OK") {
+                    const reason = String(
+                        alternatePlayerResponse?.playabilityStatus?.reason || playability
+                    ).replace(/\s+/g, " ").slice(0, 120);
+                    return {
+                        response: null,
+                        diagnostic: "IOS InnerTube player status was " +
+                            playability + (reason ? " (" + reason + ")" : "") + "."
+                    };
+                }
+
+                const alternateTracks = alternatePlayerResponse?.captions
+                    ?.playerCaptionsTracklistRenderer?.captionTracks || [];
+                const matchingTrack = alternateTracks.find((candidate) => {
+                    if (
+                        languageBase(candidate) !== targetLanguage ||
+                        (candidate?.kind === "asr") !== targetGenerated ||
+                        !candidate?.baseUrl
+                    ) {
+                        return false;
+                    }
+                    try {
+                        const candidateUrl = new URL(
+                            candidate.baseUrl,
+                            window.location.origin
+                        );
+                        return (
+                            candidateUrl.searchParams.get("tlang") || ""
+                        ) === targetTranslatedLanguage;
+                    } catch (_error) {
+                        return false;
+                    }
+                });
+                if (!matchingTrack) {
+                    return {
+                        response: null,
+                        diagnostic: "IOS InnerTube returned " + alternateTracks.length +
+                            " caption tracks but none matched the requested language and generated/manual variant."
+                    };
+                }
+
+                let timedTextUrl;
+                try {
+                    timedTextUrl = new URL(
+                        matchingTrack.baseUrl,
+                        window.location.origin
                     );
+                } catch (_error) {
+                    return {
+                        response: null,
+                        diagnostic: "The IOS caption timed-text URL could not be parsed."
+                    };
+                }
+                if (
+                    timedTextUrl.origin !== window.location.origin ||
+                    !timedTextUrl.pathname.endsWith("/api/timedtext") ||
+                    timedTextUrl.searchParams.get("v") !== expectedVideoId
+                ) {
+                    return {
+                        response: null,
+                        diagnostic: "The IOS caption track did not provide a same-origin timed-text URL for the requested video."
+                    };
+                }
+                timedTextUrl.searchParams.set("fmt", "json3");
+
+                const captionController = new AbortController();
+                const captionTimeout = setTimeout(
+                    () => captionController.abort(),
+                    7000
+                );
+                try {
+                    const response = await fetch(timedTextUrl.toString(), {
+                        method: "GET",
+                        credentials: "same-origin",
+                        cache: "no-store",
+                        signal: captionController.signal
+                    });
+                    const contentType = String(
+                        response.headers.get("content-type") || ""
+                    ).split(";", 1)[0].trim().toLowerCase().slice(0, 80);
+                    if (!response.ok) {
+                        return {
+                            response: null,
+                            diagnostic: "IOS timed-text request returned HTTP " +
+                                response.status + " (" + (contentType || "unknown content type") + ")."
+                        };
+                    }
+                    const body = await response.text();
+                    if (!body) {
+                        return {
+                            response: null,
+                            diagnostic: "IOS timed-text request returned an empty HTTP " +
+                                response.status + " response (" +
+                                (contentType || "unknown content type") + ")."
+                        };
+                    }
+                    if (body.length > MAX_XML_RESPONSE_CHARS) {
+                        return {
+                            response: null,
+                            error: {
+                                code: "CAPTION_RESPONSE_TOO_LARGE",
+                                message: "The IOS timed-text response exceeded the browser parsing safety limit."
+                            }
+                        };
+                    }
+                    return {
+                        response: {
+                            body,
+                            contentType,
+                            status: response.status,
+                            transport: "innertube_ios_timedtext",
+                            hasPoToken: false,
+                            format: "json3"
+                        },
+                        diagnostic: "IOS InnerTube timed-text fallback succeeded."
+                    };
+                } catch (error) {
+                    return {
+                        response: null,
+                        diagnostic: "IOS timed-text request failed: " +
+                            (error?.name === "AbortError"
+                                ? "timed out"
+                                : String(error?.message || error))
+                    };
+                } finally {
+                    clearTimeout(captionTimeout);
+                }
             };
 
-            // YouTube's timed-text endpoint can return HTTP 200 with an empty
-            // body for exp=xpe tracks because it expects a player-issued PO token.
-            // The native transcript panel already has YouTube's own authenticated
-            // request path, so use the rendered segments as a browser-side fallback.
+            // Capture the response to the player's own timed-text request. If
+            // the WEB client remains gated, use the clean same-track IOS InnerTube URL.
+            const getPlayerTimedTextResponse = async (track) => {
+                if (!track?.baseUrl) {
+                    return {
+                        response: null,
+                        matchedResponses: 0,
+                        emptyResponses: 0,
+                        lastStatus: 0,
+                        lastContentType: ""
+                    };
+                }
+
+                let baseUrl;
+                try {
+                    baseUrl = new URL(track.baseUrl, window.location.origin);
+                } catch (_error) {
+                    return {
+                        response: null,
+                        matchedResponses: 0,
+                        emptyResponses: 0,
+                        lastStatus: 0,
+                        lastContentType: ""
+                    };
+                }
+
+                const requirePoToken = baseUrl.searchParams.get("exp") === "xpe";
+                const expectedTrack = {
+                    video_id: expectedVideoId,
+                    language: baseUrl.searchParams.get("lang") || track.languageCode || "",
+                    caps: baseUrl.searchParams.get("caps") || "",
+                    translated_language: baseUrl.searchParams.get("tlang") || "",
+                    require_po_token: requirePoToken
+                };
+                const interceptor = window.__YTAI_TIMEDTEXT_CAPTURE_V1__;
+                if (
+                    !interceptor ||
+                    interceptor.version !== 1 ||
+                    interceptor.build_id !== expectedInterceptorBuildId ||
+                    typeof interceptor.takeLatest !== "function"
+                ) {
+                    return {
+                        response: null,
+                        matchedResponses: 0,
+                        emptyResponses: 0,
+                        lastStatus: 0,
+                        lastContentType: "",
+                        interceptorAvailable: false
+                    };
+                }
+
+                let matchedResponses = 0;
+                let emptyResponses = 0;
+                let lastStatus = 0;
+                let lastContentType = "";
+
+                const takeResponse = () => {
+                    const result = interceptor.takeLatest(expectedTrack);
+                    if (!result) {
+                        return null;
+                    }
+                    matchedResponses += 1;
+                    lastStatus = Number(result.status) || 0;
+                    lastContentType = String(result.content_type || "").slice(0, 80);
+                    if (result.too_large) {
+                        return {
+                            error: {
+                                code: "CAPTION_RESPONSE_TOO_LARGE",
+                                message: "The YouTube player caption response exceeded the browser parsing safety limit."
+                            }
+                        };
+                    }
+                    if (result.body_read_failed) {
+                        emptyResponses += 1;
+                        return null;
+                    }
+                    if (typeof result.body !== "string" || result.body.length === 0) {
+                        emptyResponses += 1;
+                        return null;
+                    }
+                    if (lastStatus < 200 || lastStatus >= 300) {
+                        emptyResponses += 1;
+                        return null;
+                    }
+                    return {
+                        body: result.body,
+                        contentType: lastContentType,
+                        status: lastStatus,
+                        transport: result.transport || "unknown",
+                        hasPoToken: result.has_po_token === true,
+                        format: result.format || ""
+                    };
+                };
+
+                const alreadyCaptured = takeResponse();
+                if (alreadyCaptured?.error) {
+                    return {
+                        response: null,
+                        matchedResponses,
+                        emptyResponses,
+                        lastStatus,
+                        lastContentType,
+                        error: alreadyCaptured.error,
+                        interceptorAvailable: true
+                    };
+                }
+                if (alreadyCaptured) {
+                    return {
+                        response: alreadyCaptured,
+                        matchedResponses,
+                        emptyResponses,
+                        lastStatus,
+                        lastContentType,
+                        interceptorAvailable: true
+                    };
+                }
+
+                try {
+                    const player = document.getElementById("movie_player");
+                    if (player && typeof player.setOption === "function") {
+                        player.setOption("captions", "track", {
+                            languageCode: track.languageCode,
+                            kind: track.kind,
+                            vssId: track.vssId
+                        });
+                    }
+                } catch (_error) {
+                    // The captions button below may still trigger the selected track.
+                }
+
+                const deadline = Date.now() + (requirePoToken ? 9500 : 4000);
+                let lastToggleAt = 0;
+                while (Date.now() < deadline) {
+                    if (currentVideoId() !== expectedVideoId) {
+                        return {
+                            response: null,
+                            matchedResponses,
+                            emptyResponses,
+                            lastStatus,
+                            lastContentType,
+                            videoChanged: true,
+                            interceptorAvailable: true
+                        };
+                    }
+
+                    const captured = takeResponse();
+                    if (captured?.error) {
+                        return {
+                            response: null,
+                            matchedResponses,
+                            emptyResponses,
+                            lastStatus,
+                            lastContentType,
+                            error: captured.error,
+                            interceptorAvailable: true
+                        };
+                    }
+                    if (captured) {
+                        return {
+                            response: captured,
+                            matchedResponses,
+                            emptyResponses,
+                            lastStatus,
+                            lastContentType,
+                            interceptorAvailable: true
+                        };
+                    }
+                    if (requirePoToken && emptyResponses > 0) {
+                        break;
+                    }
+
+                    // The first caption request may precede BotGuard's PO-token
+                    // issuance. Re-toggle captions so the player emits a fresh
+                    // request; the interceptor ignores token-less xpe requests.
+                    if (Date.now() - lastToggleAt >= 1300) {
+                        const captionsButton = document.querySelector(".ytp-subtitles-button");
+                        if (captionsButton) {
+                            if (captionsButton.getAttribute("aria-pressed") === "true") {
+                                captionsButton.click();
+                                await new Promise((resolve) => setTimeout(resolve, 160));
+                            }
+                            captionsButton.click();
+                            lastToggleAt = Date.now();
+                        }
+                    }
+
+                    await new Promise((resolve) => setTimeout(resolve, 180));
+                }
+
+                if (requirePoToken && emptyResponses > 0) {
+                    const fallback = await fetchInnertubeTimedTextFallback(track);
+                    if (fallback.error) {
+                        return {
+                            response: null,
+                            matchedResponses,
+                            emptyResponses,
+                            lastStatus,
+                            lastContentType,
+                            interceptorAvailable: true,
+                            error: fallback.error,
+                            fallbackDiagnostic: fallback.diagnostic
+                        };
+                    }
+                    if (fallback.response) {
+                        return {
+                            response: fallback.response,
+                            matchedResponses,
+                            emptyResponses,
+                            lastStatus,
+                            lastContentType,
+                            interceptorAvailable: true,
+                            fallbackDiagnostic: fallback.diagnostic
+                        };
+                    }
+                    return {
+                        response: null,
+                        matchedResponses,
+                        emptyResponses,
+                        lastStatus,
+                        lastContentType,
+                        interceptorAvailable: true,
+                        fallbackDiagnostic: fallback.diagnostic
+                    };
+                }
+
+                return {
+                    response: null,
+                    matchedResponses,
+                    emptyResponses,
+                    lastStatus,
+                    lastContentType,
+                    interceptorAvailable: true
+                };
+            };
+
+            // The native transcript panel is a separate, explicitly audited route.
             const captureTranscriptFromPanel = async () => {
                 const segmentSelector =
                     "transcript-segment-view-model, ytd-transcript-segment-renderer";
@@ -827,6 +1609,28 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId) {
 
                 let panel = expandedPanel();
                 let openedPanel = false;
+                let playerSelectedTrack = null;
+                if (requestedLanguage && orderedTracks.length) {
+                    try {
+                        const player = document.getElementById("movie_player");
+                        const requestedTrack = orderedTracks[0];
+                        if (player && typeof player.setOption === "function") {
+                            player.setOption("captions", "track", {
+                                languageCode: requestedTrack.languageCode,
+                                kind: requestedTrack.kind,
+                                vssId: requestedTrack.vssId
+                            });
+                            await new Promise((resolve) => setTimeout(resolve, 350));
+                            if (typeof player.getOption === "function") {
+                                playerSelectedTrack = player.getOption("captions", "track");
+                            }
+                        }
+                    } catch (_error) {
+                        // The transcript panel below remains the authority on
+                        // whether YouTube actually selected the requested track.
+                    }
+                    panel = expandedPanel();
+                }
                 if (!panelHasSegments(panel)) {
                     let showButton = document.querySelector(
                         "ytd-video-description-transcript-section-renderer button, " +
@@ -948,12 +1752,43 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId) {
                         const panelLanguage = panel.querySelector(
                             "ytd-transcript-footer-renderer #label-text"
                         )?.textContent?.trim() || "";
-                        const selectedTrack = orderedTracks.find((track) => {
+                        const panelSelectedTrack = orderedTracks.find((track) => {
                             const label = captionText(track).toLowerCase();
                             const panelLabel = panelLanguage.toLowerCase();
                             return panelLabel &&
                                 (panelLabel.includes(label) || label.includes(panelLabel));
-                        }) || orderedTracks[0] || null;
+                        });
+                        const playerSelectedMatch = playerSelectedTrack &&
+                            orderedTracks.find((track) =>
+                                playerSelectedTrack.languageCode === track.languageCode &&
+                                (playerSelectedTrack.kind || "") === (track.kind || "") &&
+                                (
+                                    !playerSelectedTrack.vssId ||
+                                    playerSelectedTrack.vssId === track.vssId
+                                )
+                            );
+                        const selectedTrack = panelSelectedTrack ||
+                            playerSelectedMatch ||
+                            (requestedLanguage ? null : orderedTracks[0] || null);
+
+                        if (
+                            requestedLanguage &&
+                            (
+                                !selectedTrack ||
+                                languageBase(selectedTrack) !== requestedLanguage ||
+                                (
+                                    requestedGenerated !== null &&
+                                    (selectedTrack.kind === "asr") !== requestedGenerated
+                                )
+                            )
+                        ) {
+                            return {
+                                ok: false,
+                                code: "TRANSCRIPT_PANEL_TRACK_MISMATCH",
+                                message: "The rendered transcript panel did not confirm the requested caption language and variant."
+                            };
+                        }
+
                         const closeButton = panel.querySelector(
                             "yt-icon-button#visibility-button button, " +
                             "button[aria-label*='Close' i], [role='button'][aria-label*='Close' i]"
@@ -986,6 +1821,21 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId) {
                 };
             };
 
+            // Bulk intake can explicitly exercise the rendered transcript-panel
+            // route instead of depending on timed-text failure to reach this fallback.
+            if (requestedAcquisitionMethod === "youtube_transcript_panel") {
+                const panelCapture = await captureTranscriptFromPanel();
+                if (panelCapture.ok) {
+                    return panelCapture;
+                }
+                return {
+                    ok: false,
+                    code: panelCapture.code || "REQUESTED_CAPTURE_METHOD_UNAVAILABLE",
+                    message: "The requested transcript-panel route was unavailable. " +
+                        String(panelCapture.message || "")
+                };
+            }
+
             // Try up to six highest-priority tracks so one unavailable track does not
             // prevent the remaining preferred languages and fallbacks from being tried.
             const attempts = orderedTracks.slice(0, 6);
@@ -995,44 +1845,177 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId) {
                     continue;
                 }
                 try {
-                    const captionUrl = new URL(track.baseUrl, window.location.origin);
-                    if (captionUrl.searchParams.get("exp") === "xpe") {
+                    const baseCaptionUrl = new URL(track.baseUrl, window.location.origin);
+                    const isPoTokenGated = baseCaptionUrl.searchParams.get("exp") === "xpe";
+                    const playerResult = await getPlayerTimedTextResponse(track);
+                    if (playerResult.videoChanged) {
+                        return {
+                            ok: false,
+                            code: "VIDEO_CHANGED",
+                            message: "The YouTube video changed while the player was retrieving captions."
+                        };
+                    }
+                    if (playerResult.error) {
+                        return {
+                            ok: false,
+                            code: playerResult.error.code,
+                            message: playerResult.error.message
+                        };
+                    }
+
+                    let raw = "";
+                    let responseContentType = "";
+                    let responseStatus = 0;
+                    let responseSource = "youtube_player_response";
+                    if (playerResult.response) {
+                        raw = playerResult.response.body;
+                        responseContentType = playerResult.response.contentType;
+                        responseStatus = playerResult.response.status;
+                    } else if (isPoTokenGated) {
                         failures.push(
-                            "This caption URL requires YouTube's runtime proof-of-origin token (exp=xpe)."
+                            "The YouTube player did not deliver a non-empty response for the " +
+                            "requested exp=xpe track (matching tokenized responses: " +
+                            playerResult.matchedResponses +
+                            "; empty/unusable responses: " + playerResult.emptyResponses +
+                            "; last HTTP status: " + (playerResult.lastStatus || "unknown") +
+                            "; content type: " + (playerResult.lastContentType || "unknown") +
+                            "; interceptor available: " + (playerResult.interceptorAvailable === true) +
+                            "; alternate player client: " +
+                            String(playerResult.fallbackDiagnostic || "not attempted") +
+                            ")."
+                        );
+                        continue;
+                    } else {
+                        // Keep the established direct-fetch behavior for ordinary
+                        // non-gated tracks. Gated tracks must use the player's response.
+                        const fallbackUrl = new URL(baseCaptionUrl.toString());
+                        fallbackUrl.searchParams.set("fmt", "json3");
+                        const controller = new AbortController();
+                        const timeoutId = setTimeout(() => controller.abort(), 8000);
+                        let response;
+                        try {
+                            response = await fetch(fallbackUrl.toString(), {
+                                method: "GET",
+                                credentials: "include",
+                                cache: "no-store",
+                                signal: controller.signal
+                            });
+                        } finally {
+                            clearTimeout(timeoutId);
+                        }
+
+                        if (!response.ok) {
+                            failures.push("HTTP " + response.status);
+                            continue;
+                        }
+                        raw = await response.text();
+                        responseContentType = String(
+                            response.headers.get("content-type") || ""
+                        ).split(";", 1)[0].trim().toLowerCase().slice(0, 80);
+                        responseStatus = response.status;
+                        responseSource = "youtube_timedtext_direct_fallback";
+                    }
+
+                    if (responseStatus < 200 || responseStatus >= 300) {
+                        failures.push(
+                            "The player timed-text response returned HTTP " +
+                            (responseStatus || "unknown") + "."
                         );
                         continue;
                     }
-                    captionUrl.searchParams.set("fmt", "json3");
-                    const controller = new AbortController();
-                    const timeoutId = setTimeout(() => controller.abort(), 8000);
-                    let response;
-                    try {
-                        response = await fetch(captionUrl.toString(), {
-                            method: "GET",
-                            credentials: "include",
-                            cache: "no-store",
-                            signal: controller.signal
-                        });
-                    } finally {
-                        clearTimeout(timeoutId);
-                    }
-
-                    if (!response.ok) {
-                        failures.push("HTTP " + response.status);
+                    if (!raw) {
+                        failures.push(
+                            "The player timed-text response was empty " +
+                            "(content type: " + (responseContentType || "unknown") +
+                            "; source: " + responseSource + ")."
+                        );
                         continue;
                     }
+                    if (raw.length > MAX_XML_RESPONSE_CHARS) {
+                        return {
+                            ok: false,
+                            code: "CAPTION_RESPONSE_TOO_LARGE",
+                            message: "The timed-text response exceeded the browser parsing safety limit."
+                        };
+                    }
 
-                    const raw = await response.text();
+                    const normalizedResponse = raw
+                        .replace(/^\uFEFF/, "")
+                        .trimStart();
                     let snippets = [];
+                    let jsonParsed = false;
+                    let xmlPayload = null;
                     try {
-                        snippets = parseJson3(JSON.parse(raw));
+                        const jsonPayload = JSON.parse(raw);
+                        jsonParsed = true;
+                        snippets = parseJson3(jsonPayload);
                     } catch (_error) {
-                        snippets = parseXml(raw);
+                        // Non-JSON3 responses are classified below before XML parsing.
                     }
 
-                    if (!snippets.length) {
-                        failures.push("The caption track returned no timed segments.");
-                        continue;
+                    if (jsonParsed) {
+                        if (!snippets.length) {
+                            failures.push("The player response contained JSON without timed caption segments.");
+                            continue;
+                        }
+                    } else {
+                        const responsePrefix = normalizedResponse.slice(0, 1024);
+                        const looksLikeHtml =
+                            /^(?:<!doctype\s+html\b|<html\b)/i.test(responsePrefix) ||
+                            /<html(?:\s|>)/i.test(responsePrefix);
+                        const looksLikeTimedTextXml =
+                            /^(?:<\?xml\b[\s\S]*?\?>\s*)?<(?:transcript|timedtext)(?:\s|>)/i.test(
+                                normalizedResponse
+                            );
+
+                        if (
+                            responseContentType.includes("html") ||
+                            looksLikeHtml ||
+                            !looksLikeTimedTextXml
+                        ) {
+                            failures.push(
+                                "The player returned an unrecognized caption response " +
+                                "(content type: " + (responseContentType || "unknown") +
+                                "; response length: " + raw.length + " characters; source: " +
+                                responseSource + ")."
+                            );
+                            continue;
+                        }
+
+                        // XML is parsed later in the extension isolated world, away
+                        // from the YouTube page's Trusted Types policy.
+                        xmlPayload = raw;
+                    }
+
+                    if (xmlPayload !== null) {
+                        if (currentVideoId() !== expectedVideoId) {
+                            return {
+                                ok: false,
+                                code: "VIDEO_CHANGED",
+                                message: "The YouTube video changed while captions were being retrieved."
+                            };
+                        }
+
+                        const videoIdFromPlayer = playerResponse?.videoDetails?.videoId;
+                        if (videoIdFromPlayer && videoIdFromPlayer !== expectedVideoId) {
+                            return {
+                                ok: false,
+                                code: "VIDEO_CHANGED",
+                                message: "The YouTube player changed videos while captions were being retrieved."
+                            };
+                        }
+
+                        return {
+                            ok: true,
+                            pending_xml_parse: true,
+                            xml_payload: xmlPayload,
+                            video_id: expectedVideoId,
+                            language: captionText(track),
+                            language_code: track.languageCode || "und",
+                            is_generated: track.kind === "asr",
+                            video_metadata: extractVideoMetadata(),
+                            source: "youtube_player_timedtext"
+                        };
                     }
 
                     const totalCharacters = snippets.reduce(
@@ -1071,13 +2054,25 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId) {
                         language_code: track.languageCode || "und",
                         is_generated: track.kind === "asr",
                         snippets,
-                        video_metadata: extractVideoMetadata()
+                        video_metadata: extractVideoMetadata(),
+                        source: "youtube_player_timedtext"
                     };
                 } catch (error) {
                     failures.push(error?.name === "AbortError"
                         ? "caption request timed out"
                         : String(error?.message || error));
                 }
+            }
+
+            // A forced timed-text request must not silently turn into a panel
+            // capture; the intake driver is balancing and auditing the exact route.
+            if (requestedAcquisitionMethod === "youtube_player_timedtext") {
+                return {
+                    ok: false,
+                    code: "REQUESTED_CAPTURE_METHOD_UNAVAILABLE",
+                    message: "The requested player timed-text route was unavailable. " +
+                        failures.join("; ")
+                };
             }
 
             // Prefer YouTube's own rendered transcript over returning a generic
@@ -1115,7 +2110,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId) {
         throw error;
     }
 
-    const capture = mainFrameResult.result;
+    let capture = mainFrameResult.result;
     if (!capture || capture.ok !== true) {
         const error = new Error(
             capture?.message || "The YouTube player did not provide captions."
@@ -1129,13 +2124,46 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId) {
         throw error;
     }
 
+    if (capture.pending_xml_parse === true) {
+        // Remove the transient response body before invoking the isolated parser
+        // or constructing the staged transcript object.
+        const xmlPayload = capture.xml_payload;
+        delete capture.xml_payload;
+        delete capture.pending_xml_parse;
+        capture.snippets = await parseCaptionXmlInIsolatedWorld(
+            tabId,
+            videoId,
+            xmlPayload
+        );
+    }
+
+    if (!Array.isArray(capture.snippets) || capture.snippets.length === 0) {
+        const error = new Error("The browser caption response contained no valid timed segments.");
+        error.errorCode = "CAPTION_XML_NO_SEGMENTS";
+        throw error;
+    }
+
+    // Apply the same indexing limits after either parser has produced segments.
+    // The MAIN-world JSON3 path checks these too, but XML reaches this shared
+    // boundary only after its isolated-world parse has completed.
+    const totalCharacters = capture.snippets.reduce(
+        (total, item) => total + String(item?.text || "").length,
+        0
+    );
+    if (capture.snippets.length > 100000 || totalCharacters > 1500000) {
+        const error = new Error("This video's caption track is larger than the current indexing limit.");
+        error.errorCode = "CAPTION_LIMIT_EXCEEDED";
+        throw error;
+    }
+
     return {
         video_id: capture.video_id,
         language: capture.language,
         language_code: capture.language_code,
         is_generated: capture.is_generated,
         snippets: capture.snippets,
-        video_metadata: capture.video_metadata || undefined
+        video_metadata: capture.video_metadata || undefined,
+        acquisition_method: capture.source || "youtube_player_timedtext"
     };
 }
 
@@ -1191,16 +2219,179 @@ async function postBrowserTranscript(transcript) {
 }
 
 
-function dispatchIndexPreparation(videoId, tabId, sendResponse) {
-    let pending = indexPreparationFlights.get(videoId);
+function parseCaptionCapturePreferences(pageUrl) {
+    try {
+        const url = new URL(pageUrl);
+        const language = String(
+            url.searchParams.get("ytai_capture_language") || ""
+        ).trim().toLowerCase();
+        const generatedValue = url.searchParams.get("ytai_capture_generated");
+        const acquisitionMethod = String(
+            url.searchParams.get("ytai_capture_method") || ""
+        ).trim();
+        const allowedAcquisitionMethods = new Set([
+            "youtube_player_timedtext",
+            "youtube_transcript_panel"
+        ]);
+        if (!language) {
+            return {};
+        }
+        if (!/^[a-z]{2,3}(?:-[a-z0-9]+)*$/i.test(language)) {
+            return {};
+        }
+        if (generatedValue !== "true" && generatedValue !== "false") {
+            return {};
+        }
+        if (acquisitionMethod && !allowedAcquisitionMethods.has(acquisitionMethod)) {
+            return {};
+        }
+        return {
+            language: language.split("-", 1)[0],
+            generated: generatedValue === "true",
+            ...(acquisitionMethod ? { acquisition_method: acquisitionMethod } : {})
+        };
+    } catch (_error) {
+        return {};
+    }
+}
+
+
+function normalizeCapturePreferences(value) {
+    if (value === undefined || value === null) {
+        return { provided: false, valid: true, preferences: {} };
+    }
+    if (typeof value !== "object" || Array.isArray(value)) {
+        return {
+            provided: true,
+            valid: false,
+            error: "The automated caption capture preferences are malformed."
+        };
+    }
+
+    const language = String(value.language || "").trim().toLowerCase().split("-", 1)[0];
+    const generated = value.generated;
+    const acquisitionMethod = String(value.acquisition_method || "").trim();
+    const allowedMethods = new Set([
+        "youtube_player_timedtext",
+        "youtube_transcript_panel"
+    ]);
+    if (!/^[a-z]{2,3}$/i.test(language) || typeof generated !== "boolean") {
+        return {
+            provided: true,
+            valid: false,
+            error: "The automated caption request must include a valid language and generated/manual flag."
+        };
+    }
+    if (acquisitionMethod && !allowedMethods.has(acquisitionMethod)) {
+        return {
+            provided: true,
+            valid: false,
+            error: "The automated caption request contains an unsupported capture method."
+        };
+    }
+    return {
+        provided: true,
+        valid: true,
+        preferences: {
+            language,
+            generated,
+            ...(acquisitionMethod ? { acquisition_method: acquisitionMethod } : {})
+        }
+    };
+}
+
+
+function resolveCaptionCapturePreferences(pageUrl, messagePreferences) {
+    const explicit = normalizeCapturePreferences(messagePreferences);
+    if (!explicit.valid) {
+        return explicit;
+    }
+
+    let urlHasCaptureMarker = false;
+    try {
+        const url = new URL(pageUrl);
+        urlHasCaptureMarker = [
+            "ytai_capture_language",
+            "ytai_capture_generated",
+            "ytai_capture_method"
+        ].some((name) => url.searchParams.has(name));
+    } catch (_error) {
+        return {
+            valid: false,
+            error: "The current YouTube page URL could not be read for caption capture."
+        };
+    }
+
+    const urlPreferences = parseCaptionCapturePreferences(pageUrl);
+    if (explicit.provided) {
+        if (
+            urlPreferences.language &&
+            (
+                urlPreferences.language !== explicit.preferences.language ||
+                urlPreferences.generated !== explicit.preferences.generated ||
+                (
+                    urlPreferences.acquisition_method &&
+                    urlPreferences.acquisition_method !== explicit.preferences.acquisition_method
+                )
+            )
+        ) {
+            return {
+                valid: false,
+                error: "The content-script caption request does not match the current YouTube page URL."
+            };
+        }
+        return { valid: true, preferences: explicit.preferences };
+    }
+
+    if (urlPreferences.language) {
+        return { valid: true, preferences: urlPreferences };
+    }
+    if (urlHasCaptureMarker) {
+        return {
+            valid: false,
+            error: "The YouTube URL contains an incomplete automated caption request; server transcript fallback is disabled."
+        };
+    }
+    return { valid: true, preferences: {} };
+}
+
+
+function withExtensionBuildInfo(result) {
+    return {
+        ...(result && typeof result === "object" ? result : { success: false }),
+        extension_version: chrome.runtime.getManifest().version,
+        background_build_id: EXTENSION_BACKGROUND_BUILD_ID
+    };
+}
+
+
+function dispatchIndexPreparation(videoId, tabId, pageUrl, messagePreferences, sendResponse) {
+    const resolved = resolveCaptionCapturePreferences(pageUrl, messagePreferences);
+    if (!resolved.valid) {
+        sendResponse(withExtensionBuildInfo({
+            success: false,
+            error_code: "AUTOMATED_CAPTURE_PREFERENCES_INVALID",
+            error: resolved.error
+        }));
+        return;
+    }
+
+    const capturePreferences = resolved.preferences || {};
+    const flightKey = videoId + ":" + JSON.stringify(capturePreferences);
+    let pending = indexPreparationFlights.get(flightKey);
     if (!pending) {
         let resolveFlight;
         pending = new Promise((resolve) => {
             resolveFlight = resolve;
         });
-        indexPreparationFlights.set(videoId, pending);
+        indexPreparationFlights.set(flightKey, pending);
 
-        void handleIndexPreparation(videoId, tabId, resolveFlight).catch((error) => {
+        void handleIndexPreparation(
+            videoId,
+            tabId,
+            capturePreferences,
+            resolveFlight
+        ).catch((error) => {
             resolveFlight({
                 success: false,
                 error: String(error?.message || error || "Video preparation failed.")
@@ -1208,29 +2399,30 @@ function dispatchIndexPreparation(videoId, tabId, sendResponse) {
         });
 
         const clearFlight = () => {
-            if (indexPreparationFlights.get(videoId) === pending) {
-                indexPreparationFlights.delete(videoId);
+            if (indexPreparationFlights.get(flightKey) === pending) {
+                indexPreparationFlights.delete(flightKey);
             }
         };
         pending.then(clearFlight, clearFlight);
     }
 
     pending.then(
-        (result) => sendResponse(result),
-        (error) => sendResponse({
+        (result) => sendResponse(withExtensionBuildInfo(result)),
+        (error) => sendResponse(withExtensionBuildInfo({
             success: false,
             error: String(error?.message || error || "Video preparation failed.")
-        })
+        }))
     );
 }
 
 
-async function handleIndexPreparation(videoId, tabId, sendResponse) {
+async function handleIndexPreparation(videoId, tabId, capturePreferences, sendResponse) {
     // Skip browser acquisition only when the index is already ready.
     // An active server-backed job can still be upgraded to browser captions.
     try {
         const current = await fetchIndexStatusForPreparation(videoId);
         if (
+            !capturePreferences.language &&
             current &&
             (
                 (
@@ -1261,7 +2453,11 @@ async function handleIndexPreparation(videoId, tabId, sendResponse) {
     let browserFailure = null;
     let browserFailureStage = "capture";
     try {
-        const transcript = await fetchBrowserTranscriptFromTab(tabId, videoId);
+        const transcript = await fetchBrowserTranscriptFromTab(
+            tabId,
+            videoId,
+            capturePreferences
+        );
         browserFailureStage = "upload";
         const data = await postBrowserTranscript(transcript);
         sendResponse({
@@ -1293,6 +2489,20 @@ async function handleIndexPreparation(videoId, tabId, sendResponse) {
                 browserErrorMessage: browserFailure.message
             }
         );
+    }
+
+    // A bulk-intake request names an exact language and generated/manual
+    // variant. Never fall back to the server API, which could silently select
+    // a different track and contaminate that corpus slot.
+    if (capturePreferences.language) {
+        sendResponse({
+            success: false,
+            video_id: videoId,
+            error_code: browserFailure?.code || "BROWSER_CAPTURE_FAILED",
+            error: browserFailure?.message ||
+                "The requested browser caption track could not be captured."
+        });
+        return;
     }
 
     // Keep the existing transcript API as a fallback when the active player

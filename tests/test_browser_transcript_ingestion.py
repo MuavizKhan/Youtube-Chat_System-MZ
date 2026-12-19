@@ -51,6 +51,7 @@ def test_browser_transcript_is_staged_and_retained_until_index_success(tmp_path,
     assert transcript.language == "English"
     assert transcript.language_code == "en"
     assert transcript.is_generated is True
+    assert transcript.acquisition_method is None
     assert transcript.source == "youtube_browser_captions"
     assert transcript.fingerprint == fingerprint_browser_transcript(submission)
     assert [item.text for item in transcript.snippets] == [
@@ -251,6 +252,33 @@ def test_submit_browser_transcript_stages_for_an_existing_active_job(monkeypatch
 
 
 @pytest.mark.unit
+def test_browser_transcript_staging_preserves_acquisition_method(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        browser_transcripts,
+        "BROWSER_TRANSCRIPT_DIRECTORY",
+        tmp_path,
+    )
+    submission = make_submission(acquisition_method="youtube_transcript_panel")
+    stage_browser_transcript(submission)
+
+    transcript = load_browser_transcript(VIDEO_ID)
+
+    assert transcript is not None
+    assert transcript.acquisition_method == "youtube_transcript_panel"
+
+
+@pytest.mark.unit
+def test_browser_transcript_fingerprint_includes_acquisition_method():
+    player_capture = make_submission(
+        acquisition_method="youtube_player_timedtext"
+    )
+    panel_capture = make_submission(
+        acquisition_method="youtube_transcript_panel"
+    )
+
+    assert fingerprint_browser_transcript(player_capture) != fingerprint_browser_transcript(panel_capture)
+
+
 def test_browser_transcript_fingerprint_changes_when_caption_content_changes():
     original = make_submission()
     changed = make_submission(
@@ -320,6 +348,7 @@ def test_browser_transcript_provenance_is_propagated_to_documents_and_chunks():
         is_generated=True,
         source="youtube_browser_captions",
         fingerprint="f" * 64,
+        acquisition_method="youtube_transcript_panel",
         snippets=[
             SimpleNamespace(
                 text="This is a browser-captured caption segment.",
@@ -332,10 +361,12 @@ def test_browser_transcript_provenance_is_propagated_to_documents_and_chunks():
     documents = indexing.transcript_to_documents(transcript)
     assert documents[0].metadata["transcript_source"] == "youtube_browser_captions"
     assert documents[0].metadata["transcript_fingerprint"] == "f" * 64
+    assert documents[0].metadata["transcript_acquisition_method"] == "youtube_transcript_panel"
 
     chunks = indexing.split_into_timestamped_chunks(documents)
     assert chunks[0].metadata["transcript_source"] == "youtube_browser_captions"
     assert chunks[0].metadata["transcript_fingerprint"] == "f" * 64
+    assert chunks[0].metadata["transcript_acquisition_method"] == "youtube_transcript_panel"
 
 
 
