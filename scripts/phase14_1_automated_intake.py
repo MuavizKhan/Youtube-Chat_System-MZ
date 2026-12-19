@@ -705,10 +705,14 @@ def wait_for_staged_capture(
                 "runtime_error",
             }:
                 error_code = str(preparation.get("error_code") or "BROWSER_CAPTURE_FAILED")
-                error_message = str(
-                    preparation.get("error") or preparation.get("runtime_error") or
-                    "The extension reported that browser caption preparation failed."
-                ).replace("\\s+", " ").strip()[:500]
+                error_message = re.sub(
+                    r"\s+",
+                    " ",
+                    str(
+                        preparation.get("error") or preparation.get("runtime_error") or
+                        "The extension reported that browser caption preparation failed."
+                    ),
+                ).strip()[:500]
                 return None, f"Extension capture preparation failed ({error_code}): {error_message}"
         time.sleep(poll_interval_seconds)
     return None, (

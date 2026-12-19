@@ -168,7 +168,9 @@ def test_capture_start_timeout_covers_panel_collection_budget(
     ) == expected
 
 
-def test_wait_for_staged_capture_stops_on_explicit_extension_failure():
+def test_wait_for_staged_capture_stops_on_explicit_extension_failure(monkeypatch):
+    monkeypatch.setattr(intake, "read_staged_capture", lambda _video_id: None)
+
     class FailedPreparationPage:
         def evaluate(self, _script):
             return {
