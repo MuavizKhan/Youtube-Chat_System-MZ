@@ -354,6 +354,7 @@ def test_po_token_gated_web_track_falls_back_to_exact_ios_innertube_timedtext_tr
     assert 'clientName: "IOS"' in main_world_capture
     assert '"X-YouTube-Client-Name": "5"' in main_world_capture
     assert '"X-YouTube-Client-Version": clientVersion' in main_world_capture
+    assert 'credentials: "omit"' in main_world_capture
     assert "contentCheckOk: true" in main_world_capture
     assert "racyCheckOk: true" in main_world_capture
     assert '"/youtubei/v1/player"' in main_world_capture

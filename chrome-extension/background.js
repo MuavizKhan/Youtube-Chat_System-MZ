@@ -1094,7 +1094,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                 try {
                     const response = await fetch(playerApiUrl.toString(), {
                         method: "POST",
-                        credentials: "same-origin",
+                        credentials: "omit",
                         cache: "no-store",
                         headers: {
                             "Content-Type": "application/json",
