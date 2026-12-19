@@ -19,7 +19,7 @@ importScripts("config.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-transcript-panel-dom-20261219-r9";
 const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
@@ -1530,28 +1530,35 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
             const captureTranscriptFromPanel = async () => {
                 const segmentSelector =
                     "transcript-segment-view-model, ytd-transcript-segment-renderer";
+                const panelSelector = [
+                    'ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-searchable-transcript"]',
+                    'ytd-engagement-panel-section-list-renderer[target-id="PAmodern_transcript_view"]',
+                    'ytd-engagement-panel-section-list-renderer[target-id*="transcript" i]'
+                ].join(", ");
                 const expandedPanel = () => {
-                    const panels = Array.from(
+                    const panels = Array.from(document.querySelectorAll(panelSelector));
+                    return panels.find((candidate) =>
+                        candidate.getAttribute("visibility") === "ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"
+                    ) || Array.from(
                         document.querySelectorAll("ytd-engagement-panel-section-list-renderer")
-                    ).filter((panel) =>
-                        panel.getAttribute("visibility") === "ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"
-                    );
-                    return panels.find((panel) => panel.querySelector(segmentSelector)) ||
-                        panels.find((panel) =>
-                            /transcript/i.test(panel.getAttribute("target-id") || "")
-                        ) ||
-                        null;
+                    ).find((candidate) =>
+                        candidate.getAttribute("visibility") === "ENGAGEMENT_PANEL_VISIBILITY_EXPANDED" &&
+                        (
+                            candidate.querySelector(segmentSelector) ||
+                            /transcript|PAmodern/i.test(candidate.getAttribute("target-id") || "")
+                        )
+                    ) || null;
                 };
-                const panelHasSegments = (panel) =>
-                    Boolean(panel && panel.querySelector(segmentSelector));
+                const panelHasSegments = (candidate) =>
+                    Boolean(candidate && candidate.querySelector(segmentSelector));
                 const pageStillMatches = () => {
-                    if (currentVideoId() !== expectedVideoId) {
-                        return false;
-                    }
+                    if (currentVideoId() !== expectedVideoId) return false;
                     const renderedId = document.querySelector("ytd-watch-flexy")
                         ?.getAttribute("video-id");
                     return !renderedId || renderedId === expectedVideoId;
                 };
+                const delay = (milliseconds) =>
+                    new Promise((resolve) => setTimeout(resolve, milliseconds));
                 const parseTimestampSeconds = (value) => {
                     const text = String(value || "").trim();
                     const hours = text.match(/(\d+)\s*(?:h|hours?)/i);
@@ -1563,38 +1570,27 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             Number(seconds?.[1] || 0);
                     }
                     const clock = text.match(/\d+(?::\d{1,2}){1,2}/);
-                    if (!clock) {
-                        return null;
-                    }
+                    if (!clock) return null;
                     const parts = clock[0].split(":").map(Number);
-                    if (parts.some((part) => !Number.isFinite(part))) {
-                        return null;
-                    }
+                    if (parts.some((part) => !Number.isFinite(part))) return null;
                     return parts.length === 3
                         ? parts[0] * 3600 + parts[1] * 60 + parts[2]
                         : parts[0] * 60 + parts[1];
                 };
                 const readSegment = (segment) => {
-                    const isModern =
-                        segment.tagName.toLowerCase() === "transcript-segment-view-model";
-                    const timestampElement = isModern
-                        ? (
-                            segment.querySelector(".ytwTranscriptSegmentViewModelTimestamp") ||
-                            Array.from(segment.querySelectorAll("[class*='Timestamp']"))
-                                .find((element) => !/A11y/i.test(String(element.className || "")))
-                        )
-                        : segment.querySelector(".segment-timestamp");
-                    const textElement = isModern
-                        ? segment.querySelector(".ytAttributedStringHost, [role='text']")
-                        : segment.querySelector(".segment-text") ||
-                            segment.querySelector("yt-formatted-string");
+                    const timestampElement = segment.querySelector(
+                        ".ytwTranscriptSegmentViewModelTimestamp, .segment-timestamp, [class*='Timestamp']"
+                    );
+                    const textElement = segment.querySelector(
+                        ".segment-text, .ytAttributedStringHost, [role='text'], yt-formatted-string"
+                    );
                     let text = "";
                     if (textElement) {
                         text = textElement.textContent || "";
                     } else {
                         const clone = segment.cloneNode(true);
                         clone.querySelectorAll(
-                            "script, style, template, [class*='Timestamp']"
+                            "script, style, template, [class*='Timestamp'], .ytwTranscriptSegmentViewModelTimestampA11yLabel"
                         ).forEach((element) => element.remove());
                         text = clone.textContent || "";
                     }
@@ -1605,6 +1601,54 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         text: String(text).replace(/\s+/g, " ").trim(),
                         start: parseTimestampSeconds(timestampText)
                     };
+                };
+                const findShowTranscriptButton = () => {
+                    const sectionSelector = [
+                        "ytd-video-description-transcript-section-renderer",
+                        "yt-video-description-transcript-section-view-model"
+                    ].join(", ");
+                    const scopedButtons = Array.from(document.querySelectorAll(
+                        sectionSelector + " button, " +
+                        sectionSelector + " [role='button'], " +
+                        sectionSelector + " tp-yt-paper-button, " +
+                        sectionSelector + " a"
+                    ));
+                    const labelPattern =
+                        /show\s+transcript|transcript|transcription|字幕|文字起こし|자막|النص|प्रतिलेख/i;
+                    const isVisible = (element) => {
+                        const rect = element.getBoundingClientRect();
+                        return rect.width > 0 && rect.height > 0 &&
+                            getComputedStyle(element).visibility !== "hidden";
+                    };
+                    const labelFor = (element) => (
+                        (element.getAttribute("aria-label") || "") + " " +
+                        (element.getAttribute("title") || "") + " " +
+                        (element.textContent || "")
+                    );
+                    const direct = scopedButtons.find((element) =>
+                        labelPattern.test(labelFor(element)) && isVisible(element)
+                    );
+                    if (direct) return direct;
+                    return Array.from(document.querySelectorAll(
+                        "button, [role='button'], tp-yt-paper-button, yt-button-shape, ytd-button-renderer"
+                    )).find((element) =>
+                        labelPattern.test(labelFor(element)) && isVisible(element)
+                    ) || null;
+                };
+                const findPanelScroller = (candidate) => {
+                    if (!candidate) return null;
+                    const scrollable = [
+                        candidate,
+                        ...Array.from(candidate.querySelectorAll("*"))
+                    ].filter((element) =>
+                        element.clientHeight > 80 &&
+                        element.scrollHeight > element.clientHeight + 40
+                    );
+                    scrollable.sort((first, second) =>
+                        (second.scrollHeight - second.clientHeight) -
+                        (first.scrollHeight - first.clientHeight)
+                    );
+                    return scrollable[0] || null;
                 };
 
                 let panel = expandedPanel();
@@ -1620,58 +1664,50 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                                 kind: requestedTrack.kind,
                                 vssId: requestedTrack.vssId
                             });
-                            await new Promise((resolve) => setTimeout(resolve, 350));
+                            await delay(350);
                             if (typeof player.getOption === "function") {
                                 playerSelectedTrack = player.getOption("captions", "track");
                             }
                         }
                     } catch (_error) {
-                        // The transcript panel below remains the authority on
-                        // whether YouTube actually selected the requested track.
+                        // The rendered panel and player selection below remain authoritative.
                     }
                     panel = expandedPanel();
                 }
-                if (!panelHasSegments(panel)) {
-                    let showButton = document.querySelector(
-                        "ytd-video-description-transcript-section-renderer button, " +
-                        "ytd-video-description-transcript-section-renderer [role='button']"
+
+                if (!panel) {
+                    const expandDescription = document.querySelector(
+                        "#description-inline-expander #expand, " +
+                        "ytd-text-inline-expander #expand, " +
+                        "tp-yt-paper-button#expand, " +
+                        "#expand.ytd-text-inline-expander"
                     );
-                    if (!showButton) {
-                        const expandDescription = document.querySelector(
-                            "ytd-text-inline-expander#description-inline-expander #expand, " +
-                            "ytd-text-inline-expander #expand"
-                        );
-                        if (expandDescription) {
+                    if (expandDescription) {
+                        try {
                             expandDescription.click();
-                            await new Promise((resolve) => setTimeout(resolve, 350));
-                            showButton = document.querySelector(
-                                "ytd-video-description-transcript-section-renderer button, " +
-                                "ytd-video-description-transcript-section-renderer [role='button']"
-                            );
+                        } catch (_error) {
+                            // Continue searching; some YouTube layouts are already expanded.
                         }
                     }
-                    if (!showButton) {
-                        showButton = Array.from(
-                            document.querySelectorAll("button, [role='button']")
-                        ).find((element) =>
-                            /show transcript/i.test(
-                                (element.getAttribute("aria-label") || "") + " " +
-                                (element.getAttribute("title") || "") + " " +
-                                (element.textContent || "")
-                            )
-                        );
+                    let showButton = findShowTranscriptButton();
+                    for (let attempt = 0; !showButton && attempt < 20; attempt += 1) {
+                        await delay(250);
+                        showButton = findShowTranscriptButton();
                     }
                     if (showButton) {
-                        showButton.click();
-                        openedPanel = !panel;
+                        try {
+                            showButton.click();
+                            openedPanel = true;
+                        } catch (_error) {
+                            // Panel detection below reports whether the click took effect.
+                        }
                     }
                 }
 
-                let previousSignature = "";
-                let stableChecks = 0;
+                const firstSegmentDeadline = Date.now() + 20000;
                 let sawPanel = Boolean(panel);
-                for (let waited = 0; waited < 20000; waited += 250) {
-                    await new Promise((resolve) => setTimeout(resolve, 250));
+                while (Date.now() < firstSegmentDeadline && !panelHasSegments(panel)) {
+                    await delay(250);
                     if (!pageStillMatches()) {
                         return {
                             ok: false,
@@ -1679,148 +1715,198 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             message: "The YouTube page changed while its transcript panel was loading."
                         };
                     }
+                    panel = expandedPanel() || panel;
+                    if (panel) sawPanel = true;
+                }
+                if (!panelHasSegments(panel)) {
+                    return {
+                        ok: false,
+                        code: sawPanel ? "TRANSCRIPT_PANEL_INCOMPLETE" : "NO_TRANSCRIPT_PANEL",
+                        message: sawPanel
+                            ? "YouTube opened a transcript panel but did not render timestamped caption rows."
+                            : "YouTube did not expose its built-in transcript panel for this video."
+                    };
+                }
 
-                    panel = expandedPanel();
-                    if (panel) {
-                        sawPanel = true;
-                    }
-                    const elements = panel
-                        ? Array.from(panel.querySelectorAll(segmentSelector))
-                        : [];
-                    const segments = elements
-                        .map(readSegment)
-                        .filter((segment) =>
-                            segment.text &&
-                            Number.isFinite(segment.start) &&
-                            segment.start >= 0
-                        );
-                    const loading = Boolean(panel && panel.querySelector(
-                        "ytd-continuation-item-renderer, yt-content-loading-renderer"
-                    ));
-                    const last = segments[segments.length - 1];
-                    const signature = segments.length
-                        ? [
-                            segments.length,
-                            segments[0].start,
-                            last.start,
-                            last.text.slice(0, 100),
-                            segments.reduce((sum, item) => sum + item.text.length, 0)
-                        ].join("|")
-                        : "";
+                const videoDurationSeconds = Number(
+                    playerResponse?.videoDetails?.lengthSeconds || 0
+                );
+                if (!Number.isFinite(videoDurationSeconds) || videoDurationSeconds <= 0) {
+                    return {
+                        ok: false,
+                        code: "TRANSCRIPT_PANEL_DURATION_UNKNOWN",
+                        message: "The player did not expose a valid video duration for transcript coverage verification."
+                    };
+                }
 
-                    if (signature && !loading && signature === previousSignature) {
-                        stableChecks += 1;
-                    } else {
-                        stableChecks = 0;
-                    }
-                    previousSignature = signature;
-
-                    if (stableChecks >= 4) {
-                        for (let index = 1; index < segments.length; index += 1) {
-                            if (segments[index].start < segments[index - 1].start) {
-                                return {
-                                    ok: false,
-                                    code: "TRANSCRIPT_PANEL_INCONSISTENT",
-                                    message: "YouTube's transcript panel returned timestamps out of order."
-                                };
-                            }
+                const collected = new Map();
+                let scroller = findPanelScroller(panel);
+                const savedScrollTop = scroller ? scroller.scrollTop : 0;
+                const collectionBudgetMs = Math.min(
+                    240000,
+                    Math.max(20000, 15000 + videoDurationSeconds * 60)
+                );
+                const collectionDeadline = Date.now() + collectionBudgetMs;
+                let idleChecks = 0;
+                let maxCaptionStart = 0;
+                const harvestSegments = () => {
+                    const elements = Array.from(panel.querySelectorAll(segmentSelector));
+                    for (const element of elements) {
+                        const segment = readSegment(element);
+                        if (!segment.text || !Number.isFinite(segment.start) || segment.start < 0) {
+                            continue;
                         }
+                        const key = String(segment.start) + "|" + segment.text;
+                        if (!collected.has(key)) collected.set(key, segment);
+                        maxCaptionStart = Math.max(maxCaptionStart, segment.start);
+                    }
+                };
 
-                        const totalCharacters = segments.reduce(
-                            (total, item) => total + item.text.length,
-                            0
-                        );
-                        if (
-                            segments.length > 100000 ||
-                            totalCharacters > 1500000
-                        ) {
+                try {
+                    while (Date.now() < collectionDeadline) {
+                        if (!pageStillMatches()) {
                             return {
                                 ok: false,
-                                code: "CAPTION_LIMIT_EXCEEDED",
-                                message: "This video's transcript exceeds the current indexing limit."
+                                code: "VIDEO_CHANGED",
+                                message: "The YouTube page changed while its transcript panel was being collected."
                             };
                         }
+                        panel = expandedPanel() || panel;
+                        scroller = findPanelScroller(panel) || scroller;
+                        const previousCount = collected.size;
+                        harvestSegments();
+                        idleChecks = collected.size === previousCount ? idleChecks + 1 : 0;
 
-                        const snippets = segments.map((segment, index) => ({
-                            text: segment.text,
-                            start: segment.start,
-                            duration: index + 1 < segments.length
-                                ? Math.max(0, segments[index + 1].start - segment.start)
-                                : 0
-                        }));
-
-                        const panelLanguage = panel.querySelector(
-                            "ytd-transcript-footer-renderer #label-text"
-                        )?.textContent?.trim() || "";
-                        const panelSelectedTrack = orderedTracks.find((track) => {
-                            const label = captionText(track).toLowerCase();
-                            const panelLabel = panelLanguage.toLowerCase();
-                            return panelLabel &&
-                                (panelLabel.includes(label) || label.includes(panelLabel));
-                        });
-                        const playerSelectedMatch = playerSelectedTrack &&
-                            orderedTracks.find((track) =>
-                                playerSelectedTrack.languageCode === track.languageCode &&
-                                (playerSelectedTrack.kind || "") === (track.kind || "") &&
-                                (
-                                    !playerSelectedTrack.vssId ||
-                                    playerSelectedTrack.vssId === track.vssId
-                                )
-                            );
-                        const selectedTrack = panelSelectedTrack ||
-                            playerSelectedMatch ||
-                            (requestedLanguage ? null : orderedTracks[0] || null);
-
-                        if (
-                            requestedLanguage &&
-                            (
-                                !selectedTrack ||
-                                languageBase(selectedTrack) !== requestedLanguage ||
-                                (
-                                    requestedGenerated !== null &&
-                                    (selectedTrack.kind === "asr") !== requestedGenerated
-                                )
-                            )
-                        ) {
-                            return {
-                                ok: false,
-                                code: "TRANSCRIPT_PANEL_TRACK_MISMATCH",
-                                message: "The rendered transcript panel did not confirm the requested caption language and variant."
-                            };
+                        const atBottom = !scroller ||
+                            (scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop) < 8;
+                        const timelineCoverage = maxCaptionStart / videoDurationSeconds;
+                        if (atBottom && idleChecks >= 6 && timelineCoverage >= 0.95) break;
+                        if (atBottom && idleChecks >= 40) break;
+                        if (scroller && !atBottom) {
+                            scroller.scrollTop += Math.max(160, scroller.clientHeight * 0.75);
                         }
-
-                        const closeButton = panel.querySelector(
+                        await delay(scroller && !atBottom ? 120 : 200);
+                    }
+                    harvestSegments();
+                } finally {
+                    if (scroller) {
+                        try {
+                            scroller.scrollTop = savedScrollTop;
+                        } catch (_error) {
+                            // Restoring the reader's scroll position is best-effort.
+                        }
+                    }
+                    if (openedPanel) {
+                        const closeButton = panel?.querySelector(
                             "yt-icon-button#visibility-button button, " +
                             "button[aria-label*='Close' i], [role='button'][aria-label*='Close' i]"
                         );
+                        if (closeButton) closeButton.click();
+                    }
+                }
 
-                        if (openedPanel && closeButton) {
-                            closeButton.click();
-                        }
-
+                const segments = Array.from(collected.values()).sort(
+                    (first, second) => first.start - second.start
+                );
+                const lastSegment = segments[segments.length - 1];
+                const finalCoverage = lastSegment
+                    ? lastSegment.start / videoDurationSeconds
+                    : 0;
+                if (!segments.length || finalCoverage < 0.95) {
+                    return {
+                        ok: false,
+                        code: "TRANSCRIPT_PANEL_INCOMPLETE",
+                        message: (
+                            "The rendered transcript panel did not cover enough of the video timeline " +
+                            "(" + (finalCoverage * 100).toFixed(1) + "% observed; at least 95% required)."
+                        )
+                    };
+                }
+                for (let index = 1; index < segments.length; index += 1) {
+                    if (segments[index].start < segments[index - 1].start) {
                         return {
-                            ok: true,
-                            video_id: expectedVideoId,
-                            language: panelLanguage ||
-                                (selectedTrack ? captionText(selectedTrack) : "YouTube transcript"),
-                            language_code: selectedTrack?.languageCode || "und",
-                            is_generated: selectedTrack?.kind === "asr",
-                            snippets,
-                            video_metadata: extractVideoMetadata(),
-                            source: "youtube_transcript_panel"
+                            ok: false,
+                            code: "TRANSCRIPT_PANEL_INCONSISTENT",
+                            message: "YouTube's transcript panel returned timestamps out of order."
                         };
                     }
                 }
 
+                const totalCharacters = segments.reduce(
+                    (total, item) => total + item.text.length,
+                    0
+                );
+                if (segments.length > 100000 || totalCharacters > 1500000) {
+                    return {
+                        ok: false,
+                        code: "CAPTION_LIMIT_EXCEEDED",
+                        message: "This video's transcript exceeds the current indexing limit."
+                    };
+                }
+
+                const snippets = segments.map((segment, index) => ({
+                    text: segment.text,
+                    start: segment.start,
+                    duration: index + 1 < segments.length
+                        ? Math.max(0, segments[index + 1].start - segment.start)
+                        : 0
+                }));
+                const panelLanguage = panel.querySelector(
+                    "ytd-transcript-footer-renderer #label-text, " +
+                    "[aria-label*='transcript language' i]"
+                )?.textContent?.trim() || "";
+                const panelSelectedTrack = orderedTracks.find((track) => {
+                    const label = captionText(track).toLowerCase();
+                    const panelLabel = panelLanguage.toLowerCase();
+                    return panelLabel &&
+                        (panelLabel.includes(label) || label.includes(panelLabel));
+                });
+                const playerSelectedMatch = playerSelectedTrack &&
+                    orderedTracks.find((track) =>
+                        playerSelectedTrack.languageCode === track.languageCode &&
+                        (
+                            !playerSelectedTrack.kind ||
+                            (playerSelectedTrack.kind || "") === (track.kind || "")
+                        ) &&
+                        (
+                            !playerSelectedTrack.vssId ||
+                            playerSelectedTrack.vssId === track.vssId
+                        )
+                    );
+                const selectedTrack = panelSelectedTrack ||
+                    playerSelectedMatch ||
+                    (requestedLanguage ? null : orderedTracks[0] || null);
+
+                if (
+                    requestedLanguage &&
+                    (
+                        !selectedTrack ||
+                        languageBase(selectedTrack) !== requestedLanguage ||
+                        (
+                            requestedGenerated !== null &&
+                            (selectedTrack.kind === "asr") !== requestedGenerated
+                        )
+                    )
+                ) {
+                    return {
+                        ok: false,
+                        code: "TRANSCRIPT_PANEL_TRACK_MISMATCH",
+                        message: "The rendered transcript panel did not confirm the requested caption language and variant."
+                    };
+                }
+
                 return {
-                    ok: false,
-                    code: sawPanel ? "TRANSCRIPT_PANEL_INCOMPLETE" : "NO_TRANSCRIPT_PANEL",
-                    message: sawPanel
-                        ? "YouTube opened the transcript panel but its timed segments did not finish loading."
-                        : "YouTube did not expose its built-in transcript panel for this video."
+                    ok: true,
+                    video_id: expectedVideoId,
+                    language: panelLanguage ||
+                        (selectedTrack ? captionText(selectedTrack) : "YouTube transcript"),
+                    language_code: selectedTrack?.languageCode || "und",
+                    is_generated: selectedTrack?.kind === "asr",
+                    snippets,
+                    video_metadata: extractVideoMetadata(),
+                    source: "youtube_transcript_panel"
                 };
             };
-
             // Bulk intake can explicitly exercise the rendered transcript-panel
             // route instead of depending on timed-text failure to reach this fallback.
             if (requestedAcquisitionMethod === "youtube_transcript_panel") {

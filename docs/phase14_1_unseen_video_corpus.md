@@ -179,3 +179,8 @@ A passing corpus means **30 selected, caption-accessible videos passed this inde
 - Audio transcription for videos without usable captions; this is a separate product, privacy and legal decision.
 
 After Phase 14.1 passes, the Phase 14.2 work already described in the roadmap should exercise browser caption/indexing lifecycle reliability across this corpus.
+
+
+### Transcript-panel route follow-up (2026-12-19)
+
+The first live attempt at the second English acquisition route returned `NO_TRANSCRIPT_PANEL` for three candidates, even though their exact generated English caption tracks were present in player metadata. The extension's panel path was updated for current YouTube UI variants: modern `PAmodern_transcript_view` and legacy searchable panels, lazy description expansion and button discovery, virtualized transcript scrolling, and a 95% timeline-coverage requirement. The route still fails closed when the rendered transcript cannot be verified as sufficiently complete. Extension version 1.5.1; background build r9.

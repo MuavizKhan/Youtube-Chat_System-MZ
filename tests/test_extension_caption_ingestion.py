@@ -17,7 +17,7 @@ def test_extension_can_read_caption_tracks_in_the_youtube_page_world():
     assert "scripting" in manifest["permissions"]
     assert "https://www.youtube.com/*" in manifest["host_permissions"]
     assert "https://itunes.apple.com/*" in manifest["host_permissions"]
-    assert manifest["version"] == "1.5.0"
+    assert manifest["version"] == "1.5.1"
     assert "chrome.scripting.executeScript" in background
     assert 'world: "MAIN"' in background
     assert "playerCaptionsTracklistRenderer" in background
@@ -80,6 +80,11 @@ def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks(
     assert "transcript-segment-view-model" in background
     assert "ytd-transcript-segment-renderer" in background
     assert "ytd-video-description-transcript-section-renderer" in background
+    assert "PAmodern_transcript_view" in background
+    assert "tp-yt-paper-button#expand" in background
+    assert "findShowTranscriptButton" in background
+    assert "findPanelScroller" in background
+    assert "timelineCoverage >= 0.95" in background
     assert "TRANSCRIPT_PANEL_INCOMPLETE" in background
     assert 'source: "youtube_transcript_panel"' in background
     assert 'source: "youtube_player_timedtext"' in background
@@ -312,7 +317,7 @@ def test_capture_diagnostic_records_background_worker_build_identity():
     background = BACKGROUND.read_text(encoding="utf-8")
     content = (ROOT / "chrome-extension" / "content.js").read_text(encoding="utf-8")
 
-    assert 'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8"' in background
+    assert 'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-transcript-panel-dom-20261219-r9"' in background
     assert "globalThis.__YTAI_BACKGROUND_BUILD_ID = EXTENSION_BACKGROUND_BUILD_ID" in background
     assert "background_build_id: EXTENSION_BACKGROUND_BUILD_ID" in background
     assert "background_build_id: response?.background_build_id || null" in content
@@ -375,7 +380,7 @@ def test_timedtext_interceptor_build_identity_is_passed_into_the_injected_main_w
         ROOT / "chrome-extension" / "timedtext_interceptor.js"
     ).read_text(encoding="utf-8")
 
-    expected_build = "phase14-1-innertube-ios-timedtext-20261219-r8"
+    expected_build = "phase14-1-transcript-panel-dom-20261219-r9"
     capture_start = background.index("async function fetchBrowserTranscriptFromTab(")
     main_world_start = background.index("    const results = await chrome.scripting.executeScript({", capture_start)
     main_world_end = background.index("    const mainFrameResult =", main_world_start)

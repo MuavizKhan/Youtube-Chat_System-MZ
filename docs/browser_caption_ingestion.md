@@ -92,3 +92,13 @@ the unpacked extension; it does not use the user's regular Chrome profile.
 ## Injected main-world execution context
 
 A MAIN-world function injected with `chrome.scripting.executeScript` is serialized into the page context and cannot close over service-worker constants; any expected build identity used by that function must be passed explicitly through `executeScript.args`.
+
+
+### Transcript-panel DOM compatibility and full-timeline capture (2026-12-19)
+
+- Support both the searchable legacy transcript panel and YouTube's modern `PAmodern_transcript_view` panel.
+- Find the transcript action in the description section using current button/custom-button shapes and wait for lazily rendered controls after expanding the description.
+- Accept both legacy and modern timestamp/text row selectors.
+- Scroll the panel incrementally and de-duplicate timestamp/text pairs so virtualized rows are harvested instead of returning only the initial viewport.
+- Require timestamp coverage through at least 95% of the player-reported duration before accepting this route. Partial transcript-panel captures fail closed.
+- Extension version 1.5.1; background build ID `phase14-1-transcript-panel-dom-20261219-r9`. The timed-text interceptor remains build r8 because its implementation did not change.
