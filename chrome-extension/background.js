@@ -1059,7 +1059,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                 if (playability && playability !== "OK") {
                     const reason = String(
                         alternatePlayerResponse?.playabilityStatus?.reason || playability
-                    ).replace(/\\s+/g, " ").slice(0, 120);
+                    ).replace(/\s+/g, " ").slice(0, 120);
                     return {
                         response: null,
                         diagnostic: "IOS InnerTube player status was " +
