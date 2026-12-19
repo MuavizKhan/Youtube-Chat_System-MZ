@@ -65,8 +65,8 @@ TIMELINE_LIMITS = {"short_max": 600, "long_min": 1800}
 # Search queries deliberately describe both the language and subject format.
 # The active player, not the search result, remains authoritative for captions.
 SEARCH_QUERIES: dict[tuple[str, str], str] = {
-    ("en", "education_tutorials"): "English tutorial course lesson lecture",
-    ("en", "interviews_podcasts"): "English long form interview podcast conversation",
+    ("en", "education_tutorials"): "English tutorial lesson teaching how-to",
+    ("en", "interviews_podcasts"): "English interview podcast conversation",
     ("en", "science_technology"): "English science technology explainer documentary",
     ("en", "business_workplace"): "English business workplace career discussion",
     ("en", "news_explainers"): "English news explainer analysis report",
@@ -77,13 +77,56 @@ SEARCH_QUERIES: dict[tuple[str, str], str] = {
     ("hi", "business_workplace"): "Hindi business career workplace discussion व्यापार",
     ("hi", "news_explainers"): "Hindi news explainer समाचार विश्लेषण",
     ("hi", "culture_history_arts"): "Hindi history culture arts documentary इतिहास संस्कृति",
-    ("ar", "education_tutorials"): "شرح تعليمي محاضرة درس كامل باللغة العربية",
+    ("ar", "education_tutorials"): "شرح تعليمي درس باللغة العربية",
     ("ar", "interviews_podcasts"): "مقابلة بودكاست حوار عربي",
     ("ar", "science_technology"): "شرح علوم تكنولوجيا علمي باللغة العربية",
     ("ar", "business_workplace"): "الأعمال الاقتصاد الوظائف مقابلة نقاش عربي",
     ("ar", "news_explainers"): "شرح إخباري تحليل أخبار باللغة العربية",
     ("ar", "culture_history_arts"): "تاريخ ثقافة فنون وثائقي عربي",
 }
+
+TIMELINE_SEARCH_HINTS: dict[str, dict[str, str]] = {
+    "short": {
+        "en": "quick short tutorial under 10 minutes",
+        "hi": "छोटा त्वरित ट्यूटोरियल 10 मिनट",
+        "ar": "شرح تعليمي قصير أقل من 10 دقائق",
+    },
+    "medium": {
+        "en": "10 to 30 minute lesson",
+        "hi": "10 से 30 मिनट का पाठ",
+        "ar": "درس من 10 إلى 30 دقيقة",
+    },
+    "long": {
+        "en": "long-form full-length lesson lecture",
+        "hi": "लंबा पूर्ण पाठ व्याख्यान",
+        "ar": "درس طويل كامل ومحاضرة كاملة",
+    },
+}
+
+
+def build_candidate_search_query(
+    language: str,
+    domain: str,
+    timeline_class: str,
+) -> str:
+    """Bias candidate discovery toward a slot's timeline class.
+
+    These terms only shape YouTube search ranking. The indexed caption
+    timestamps remain the sole source of timeline classification and admission.
+    """
+    base_query = SEARCH_QUERIES.get((language, domain))
+    if not base_query:
+        raise ValueError(
+            f"No discovery query for language/domain {(language, domain)!r}."
+        )
+    timeline_hints = TIMELINE_SEARCH_HINTS.get(timeline_class)
+    hint = timeline_hints.get(language) if timeline_hints else None
+    if not hint:
+        raise ValueError(
+            f"No {language!r} search hint for timeline class {timeline_class!r}."
+        )
+    return f"{base_query} {hint}"
+
 
 DOMAIN_STYLE_DEFAULTS = {
     "education_tutorials": "lecture_tutorial",
@@ -941,7 +984,7 @@ def run_automated_intake(
         for case in cases
         if isinstance(case, dict) and case.get("candidate_status") == "accepted"
     }
-    candidate_cache: dict[tuple[str, str], list[dict[str, str]]] = {}
+    candidate_cache: dict[tuple[str, str, str], list[dict[str, str]]] = {}
     info_cache: dict[str, dict[str, Any]] = {}
     attempt_log: list[dict[str, Any]] = []
     slot_failures: list[str] = []
@@ -1004,12 +1047,18 @@ def run_automated_intake(
 
                 language = slot["expected_language_code"]
                 domain = slot["content_domain"]
-                query_key = (language, domain)
+                timeline_class = str(slot["expected_timeline_class"])
+                query_key = (language, domain, timeline_class)
                 if query_key not in candidate_cache:
-                    query = SEARCH_QUERIES.get(query_key)
-                    if not query:
+                    try:
+                        query = build_candidate_search_query(
+                            language,
+                            domain,
+                            timeline_class,
+                        )
+                    except ValueError as error:
                         slot_failures.append(
-                            f"{slot['case_id']}: no discovery query for {query_key}."
+                            f"{slot['case_id']}: {error}"
                         )
                         continue
                     try:

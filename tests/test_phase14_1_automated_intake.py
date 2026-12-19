@@ -7,6 +7,48 @@ from scripts import phase14_1_automated_intake as intake
 
 
 @pytest.mark.parametrize(
+    ("language", "timeline_class", "expected_hint"),
+    [
+        ("en", "short", "under 10 minutes"),
+        ("en", "medium", "10 to 30 minute"),
+        ("en", "long", "long-form full-length"),
+        ("hi", "short", "10 मिनट"),
+        ("ar", "short", "أقل من 10 دقائق"),
+    ],
+)
+def test_candidate_search_query_includes_the_target_timeline_hint(
+    language,
+    timeline_class,
+    expected_hint,
+):
+    query = intake.build_candidate_search_query(
+        language,
+        "education_tutorials",
+        timeline_class,
+    )
+    assert expected_hint in query
+
+
+def test_short_english_education_query_does_not_bias_toward_complete_courses():
+    query = intake.build_candidate_search_query(
+        "en",
+        "education_tutorials",
+        "short",
+    )
+    assert "quick short tutorial under 10 minutes" in query
+    assert "course lecture" not in query
+
+
+def test_candidate_search_query_rejects_unknown_timeline_class():
+    with pytest.raises(ValueError, match="No .* search hint"):
+        intake.build_candidate_search_query(
+            "en",
+            "education_tutorials",
+            "unknown",
+        )
+
+
+@pytest.mark.parametrize(
     ("value", "expected"),
     [
         ("https://www.youtube.com/watch?v=YcAYmIFtA0o", "YcAYmIFtA0o"),
