@@ -16,7 +16,7 @@ def test_extension_can_read_caption_tracks_in_the_youtube_page_world():
 
     assert "scripting" in manifest["permissions"]
     assert "https://www.youtube.com/*" in manifest["host_permissions"]
-    assert manifest["version"] == "1.4.8"
+    assert manifest["version"] == "1.4.9"
     assert "chrome.scripting.executeScript" in background
     assert 'world: "MAIN"' in background
     assert "playerCaptionsTracklistRenderer" in background
@@ -248,7 +248,7 @@ def test_timedtext_interceptor_captures_player_fetch_and_xhr_responses_without_s
     assert "stored_body_length" in interceptor
     assert "MAX_TOTAL_BODY_CHARS" in interceptor
     assert "takeLatest(expected)" in interceptor
-    assert 'const BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r6"' in interceptor
+    assert 'const BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r7"' in interceptor
     assert "build_id: BUILD_ID" in interceptor
     assert "rawUrl" not in interceptor.split("return {", 1)[-1]
     assert "console." not in interceptor
@@ -311,7 +311,7 @@ def test_capture_diagnostic_records_background_worker_build_identity():
     background = BACKGROUND.read_text(encoding="utf-8")
     content = (ROOT / "chrome-extension" / "content.js").read_text(encoding="utf-8")
 
-    assert 'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r6"' in background
+    assert 'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r7"' in background
     assert "globalThis.__YTAI_BACKGROUND_BUILD_ID = EXTENSION_BACKGROUND_BUILD_ID" in background
     assert "background_build_id: EXTENSION_BACKGROUND_BUILD_ID" in background
     assert "background_build_id: response?.background_build_id || null" in content
@@ -343,14 +343,22 @@ def test_po_token_gated_web_track_falls_back_to_exact_ios_innertube_timedtext_tr
 
 
 @pytest.mark.unit
-def test_timedtext_interceptor_bridge_build_guard_matches_current_interceptor_bundle():
+def test_timedtext_interceptor_build_identity_is_passed_into_the_injected_main_world_function():
     background = BACKGROUND.read_text(encoding="utf-8")
     interceptor = (
         ROOT / "chrome-extension" / "timedtext_interceptor.js"
     ).read_text(encoding="utf-8")
 
-    expected_build = "phase14-1-innertube-ios-timedtext-20261219-r6"
+    expected_build = "phase14-1-innertube-ios-timedtext-20261219-r7"
+    capture_start = background.index("async function fetchBrowserTranscriptFromTab(")
+    main_world_start = background.index("    const results = await chrome.scripting.executeScript({", capture_start)
+    main_world_end = background.index("    const mainFrameResult =", main_world_start)
+    injected_capture = background[main_world_start:main_world_end]
+
     assert f'const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "{expected_build}"' in background
-    assert "interceptor.build_id !== TIMEDTEXT_INTERCEPTOR_BUILD_ID" in background
     assert f'const BUILD_ID = "{expected_build}"' in interceptor
+    assert f'args: [videoId, capturePreferences, TIMEDTEXT_INTERCEPTOR_BUILD_ID]' in injected_capture
+    assert 'expectedInterceptorBuildId = ""' in injected_capture
+    assert "interceptor.build_id !== expectedInterceptorBuildId" in injected_capture
+    assert "interceptor.build_id !== TIMEDTEXT_INTERCEPTOR_BUILD_ID" not in injected_capture
 

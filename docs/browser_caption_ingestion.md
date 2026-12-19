@@ -87,3 +87,8 @@ Run `scripts/phase14_1_automated_intake.py` as documented in
 [the Phase 14.1 execution guide](phase14_1_unseen_video_corpus.md). It uses
 Playwright's bundled Chromium in a dedicated persistent browser profile with
 the unpacked extension; it does not use the user's regular Chrome profile.
+
+
+## Injected main-world execution context
+
+A MAIN-world function injected with `chrome.scripting.executeScript` is serialized into the page context and cannot close over service-worker constants; any expected build identity used by that function must be passed explicitly through `executeScript.args`.

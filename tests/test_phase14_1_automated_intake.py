@@ -394,17 +394,17 @@ def test_read_extension_build_identity_reads_manifest_and_background_build_id(tm
     extension_path = tmp_path / "chrome-extension"
     extension_path.mkdir()
     (extension_path / "manifest.json").write_text(
-        json.dumps({"version": "1.4.8"}),
+        json.dumps({"version": "1.4.9"}),
         encoding="utf-8",
     )
     (extension_path / "background.js").write_text(
-        'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r6";\\n',
+        'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r7";\\n',
         encoding="utf-8",
     )
 
     assert intake.read_extension_build_identity(extension_path) == {
-        "extension_version": "1.4.8",
-        "background_build_id": "phase14-1-innertube-ios-timedtext-20261219-r6",
+        "extension_version": "1.4.9",
+        "background_build_id": "phase14-1-innertube-ios-timedtext-20261219-r7",
     }
 
 
@@ -412,11 +412,11 @@ def test_verify_extension_service_worker_build_rejects_a_stale_persistent_profil
     extension_path = tmp_path / "chrome-extension"
     extension_path.mkdir()
     (extension_path / "manifest.json").write_text(
-        json.dumps({"version": "1.4.8"}),
+        json.dumps({"version": "1.4.9"}),
         encoding="utf-8",
     )
     (extension_path / "background.js").write_text(
-        'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r6";\\n',
+        'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r7";\\n',
         encoding="utf-8",
     )
 
@@ -440,11 +440,11 @@ def test_verify_extension_service_worker_build_accepts_the_current_checkout(tmp_
     extension_path = tmp_path / "chrome-extension"
     extension_path.mkdir()
     (extension_path / "manifest.json").write_text(
-        json.dumps({"version": "1.4.8"}),
+        json.dumps({"version": "1.4.9"}),
         encoding="utf-8",
     )
     (extension_path / "background.js").write_text(
-        'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r6";\\n',
+        'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r7";\\n',
         encoding="utf-8",
     )
 
@@ -453,8 +453,8 @@ def test_verify_extension_service_worker_build_accepts_the_current_checkout(tmp_
 
         def evaluate(self, _expression):
             return {
-                "extension_version": "1.4.8",
-                "background_build_id": "phase14-1-innertube-ios-timedtext-20261219-r6",
+                "extension_version": "1.4.9",
+                "background_build_id": "phase14-1-innertube-ios-timedtext-20261219-r7",
             }
 
     class FakeContext:
@@ -464,7 +464,7 @@ def test_verify_extension_service_worker_build_accepts_the_current_checkout(tmp_
         FakeContext(),
         extension_path,
     ) == {
-        "extension_version": "1.4.8",
-        "background_build_id": "phase14-1-innertube-ios-timedtext-20261219-r6",
+        "extension_version": "1.4.9",
+        "background_build_id": "phase14-1-innertube-ios-timedtext-20261219-r7",
     }
 

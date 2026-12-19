@@ -19,8 +19,8 @@ importScripts("config.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r6";
-const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r6";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r7";
+const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r7";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
 globalThis.__YTAI_BACKGROUND_BUILD_ID = EXTENSION_BACKGROUND_BUILD_ID;
@@ -617,8 +617,12 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
     const results = await chrome.scripting.executeScript({
         target: { tabId },
         world: "MAIN",
-        args: [videoId, capturePreferences],
-        func: async (expectedVideoId, requestedCapturePreferences = {}) => {
+        args: [videoId, capturePreferences, TIMEDTEXT_INTERCEPTOR_BUILD_ID],
+        func: async (
+            expectedVideoId,
+            requestedCapturePreferences = {},
+            expectedInterceptorBuildId = ""
+        ) => {
             const currentVideoId = () => {
                 try {
                     const pageUrl = new URL(window.location.href);
@@ -1224,7 +1228,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                 if (
                     !interceptor ||
                     interceptor.version !== 1 ||
-                    interceptor.build_id !== TIMEDTEXT_INTERCEPTOR_BUILD_ID ||
+                    interceptor.build_id !== expectedInterceptorBuildId ||
                     typeof interceptor.takeLatest !== "function"
                 ) {
                     return {
