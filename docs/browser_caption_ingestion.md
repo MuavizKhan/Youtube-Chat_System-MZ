@@ -96,11 +96,13 @@ A MAIN-world function injected with `chrome.scripting.executeScript` is serializ
 
 ### Transcript-panel DOM compatibility and full-timeline capture (2026-12-19)
 
-- Support both the searchable legacy transcript panel and YouTube's modern `PAmodern_transcript_view` panel.
+- Support the modern transcript-segment view model and legacy searchable transcript rows.
 - Find the transcript action in the description section using current button/custom-button shapes and wait for lazily rendered controls after expanding the description.
+- Identify expanded transcript panels from rendered caption rows, transcript-related accessible labels, and both `target-id`/`data-target-id` attributes. Recent YouTube UI variants can omit the panel `target-id`; when exactly one engagement panel is expanded, retain it as a candidate rather than incorrectly reporting `NO_TRANSCRIPT_PANEL`.
+- Include bounded panel-discovery diagnostics (expanded panel count, target IDs, accessible labels, segment counts and transcript control labels) when panel discovery fails; do not log transcript text.
 - Accept both legacy and modern timestamp/text row selectors.
 - Scroll the panel incrementally and de-duplicate timestamp/text pairs so virtualized rows are harvested instead of returning only the initial viewport.
 - Require timestamp coverage through at least 95% of the player-reported duration before accepting this route. Partial transcript-panel captures fail closed.
-- Extension version 1.5.1; background build ID `phase14-1-transcript-panel-dom-20261219-r9`. The timed-text interceptor remains build r8 because its implementation did not change.
+- Extension version 1.5.2; background build ID `phase14-1-transcript-panel-unlabeled-20261219-r10`. The timed-text interceptor remains build r8 because its implementation did not change.
 
 - An expanded but empty panel wrapper does not suppress transcript-button discovery; an already-open panel is not closed by the capture flow unless the flow itself opened it.
