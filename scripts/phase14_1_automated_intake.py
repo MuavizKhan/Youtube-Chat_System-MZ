@@ -470,7 +470,7 @@ def _search_page_diagnostic(page: Any) -> dict[str, Any]:
     try:
         diagnostic = page.evaluate(
             """() => {
-                const body = String(document.body?.innerText || "").replace(/\s+/g, " ");
+                const body = String(document.body?.innerText || "").replace(/\\s+/g, " ");
                 const lower = body.toLowerCase();
                 const count = selector => {
                     try { return document.querySelectorAll(selector).length; }
