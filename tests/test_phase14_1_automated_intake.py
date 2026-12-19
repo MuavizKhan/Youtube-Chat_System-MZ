@@ -146,6 +146,58 @@ def test_classify_timeline_uses_caption_span_boundaries(span, expected):
     assert intake.classify_timeline(span) == expected
 
 
+@pytest.mark.parametrize(
+    ("method", "duration_seconds", "configured", "expected"),
+    [
+        ("youtube_transcript_panel", 1800, 60, 153),
+        ("youtube_transcript_panel", 3600, 90, 261),
+        ("youtube_transcript_panel", 7200, 90, 270),
+        ("youtube_player_timedtext", 7200, 60, 60),
+    ],
+)
+def test_capture_start_timeout_covers_panel_collection_budget(
+    method,
+    duration_seconds,
+    configured,
+    expected,
+):
+    assert intake.required_capture_start_timeout_seconds(
+        configured,
+        method,
+        duration_seconds,
+    ) == expected
+
+
+def test_wait_for_staged_capture_stops_on_explicit_extension_failure():
+    class FailedPreparationPage:
+        def evaluate(self, _script):
+            return {
+                "video_id": "abcdefghijk",
+                "capture_language": None,
+                "capture_generated": None,
+                "capture_method": None,
+                "preparation": {
+                    "status": "failed",
+                    "error_code": "NO_TRANSCRIPT_PANEL",
+                    "error": "YouTube did not expose its built-in transcript panel.",
+                },
+            }
+
+    staged, failure = intake.wait_for_staged_capture(
+        "abcdefghijk",
+        expected_language="en",
+        expected_generated=True,
+        timeout_seconds=60,
+        expected_acquisition_method="youtube_transcript_panel",
+        page=FailedPreparationPage(),
+        poll_interval_seconds=0.01,
+    )
+
+    assert staged is None
+    assert "NO_TRANSCRIPT_PANEL" in failure
+    assert "did not expose" in failure
+
+
 def test_required_capture_method_targets_each_unmet_route_then_stops():
     counts = Counter()
     assert intake.required_capture_method("en", counts) == "youtube_player_timedtext"

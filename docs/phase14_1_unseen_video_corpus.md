@@ -184,3 +184,8 @@ After Phase 14.1 passes, the Phase 14.2 work already described in the roadmap sh
 ### Transcript-panel route follow-up (2026-12-19)
 
 The first live attempt at the second English acquisition route returned `NO_TRANSCRIPT_PANEL` for three candidates, even though their exact generated English caption tracks were present in player metadata. The extension's panel path was updated for current YouTube UI variants: modern `PAmodern_transcript_view` and legacy searchable panels, lazy description expansion and button discovery, virtualized transcript scrolling, and a 95% timeline-coverage requirement. The route still fails closed when the rendered transcript cannot be verified as sufficiently complete. Extension version 1.5.1; background build r9.
+
+
+### Transcript-panel staging timeout alignment (2026-12-19)
+
+The automated intake now scales the staging wait to the extension's duration-based transcript-panel scroll budget (up to four minutes) plus a 30-second margin. Player timed-text captures retain the configured timeout. The runner also stops waiting as soon as the content script reports an explicit extension-side preparation failure, preserving the returned error code/message in the attempt log rather than spending the full timeout on candidates with no transcript panel.

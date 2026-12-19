@@ -649,6 +649,30 @@ def read_page_capture_diagnostic(page: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {"diagnostic_read_error": "Invalid diagnostic response."}
 
 
+def required_capture_start_timeout_seconds(
+    configured_timeout_seconds: float,
+    acquisition_method: str | None,
+    video_length_seconds: float,
+) -> float:
+    """Cover the transcript-panel scroll budget plus a small staging margin.
+
+    The extension uses min(240s, max(20s, 15s + duration * 60ms)) for
+    rendered transcript-panel collection. Timed-text capture keeps the
+    configured timeout because it does not perform the panel scroll.
+    """
+    configured = float(configured_timeout_seconds)
+    if acquisition_method != "youtube_transcript_panel":
+        return configured
+    try:
+        duration = float(video_length_seconds)
+    except (TypeError, ValueError):
+        return configured
+    if not math.isfinite(duration) or duration <= 0:
+        return configured
+    panel_budget_seconds = min(240.0, max(20.0, 15.0 + duration * 0.06))
+    return max(configured, float(math.ceil(panel_budget_seconds + 30.0)))
+
+
 def wait_for_staged_capture(
     video_id: str,
     *,
@@ -656,6 +680,7 @@ def wait_for_staged_capture(
     expected_generated: bool,
     timeout_seconds: float,
     expected_acquisition_method: str | None = None,
+    page: Any | None = None,
     poll_interval_seconds: float = 0.5,
 ) -> tuple[dict[str, Any] | None, str | None]:
     started = time.monotonic()
@@ -672,6 +697,19 @@ def wait_for_staged_capture(
             )
         ):
             return staged, None
+        if page is not None:
+            diagnostic = read_page_capture_diagnostic(page)
+            preparation = diagnostic.get("preparation")
+            if isinstance(preparation, dict) and preparation.get("status") in {
+                "failed",
+                "runtime_error",
+            }:
+                error_code = str(preparation.get("error_code") or "BROWSER_CAPTURE_FAILED")
+                error_message = str(
+                    preparation.get("error") or preparation.get("runtime_error") or
+                    "The extension reported that browser caption preparation failed."
+                ).replace("\\s+", " ").strip()[:500]
+                return None, f"Extension capture preparation failed ({error_code}): {error_message}"
         time.sleep(poll_interval_seconds)
     return None, (
         "The extension did not stage the requested browser caption track "
@@ -1176,6 +1214,11 @@ def run_automated_intake(
                         break
                     capture_attempts_for_slot += 1
                     requested_method = required_capture_method(language, route_counts)
+                    candidate_capture_timeout_seconds = required_capture_start_timeout_seconds(
+                        capture_start_timeout_seconds,
+                        requested_method,
+                        info.get("length_seconds") or 0,
+                    )
                     current_query = parse_qs(urlparse(page.url).query)
                     page_matches_request = (
                         extract_video_id(page.url) == video_id
@@ -1234,8 +1277,9 @@ def run_automated_intake(
                         video_id,
                         expected_language=language,
                         expected_generated=slot["expected_generated"],
-                        timeout_seconds=capture_start_timeout_seconds,
+                        timeout_seconds=candidate_capture_timeout_seconds,
                         expected_acquisition_method=requested_method,
+                        page=page,
                     )
                     if failure or staged is None:
                         diagnostic = read_page_capture_diagnostic(page)
@@ -1263,7 +1307,7 @@ def run_automated_intake(
                         expected_fingerprint=staged["fingerprint"],
                         vector_store_root=VECTOR_STORE_ROOT,
                         total_timeout_seconds=index_timeout_seconds,
-                        capture_start_timeout_seconds=capture_start_timeout_seconds,
+                        capture_start_timeout_seconds=candidate_capture_timeout_seconds,
                         poll_interval_seconds=2.0,
                     )
                     if failure:
