@@ -440,10 +440,12 @@ def test_discover_candidates_scrolls_for_more_results_and_deduplicates():
         def get_by_role(self, *_args, **_kwargs):
             raise RuntimeError("No consent dialog")
 
-        def wait_for_selector(self, *_args, **_kwargs):
+        def wait_for_selector(self, selector, **_kwargs):
+            self.wait_selector = selector
             return None
 
-        def locator(self, _selector):
+        def locator(self, selector):
+            self.locator_selector = selector
             return FakeLocator(self)
 
         def evaluate(self, *_args, **_kwargs):
@@ -461,6 +463,11 @@ def test_discover_candidates_scrolls_for_more_results_and_deduplicates():
         "wxyzABCDEFG",
     ]
     assert page.scroll_count == 1
+    # Both the legacy renderer and 2026 lockup cards must remain discoverable.
+    assert "a#video-title[href]" in page.wait_selector
+    assert "yt-lockup-view-model a[href*='/watch?v=']" in page.wait_selector
+    assert "a.ytLockupMetadataViewModelTitle[href]" in page.locator_selector
+    assert "a[href*='/watch?v=']" in page.locator_selector
 
 
 
