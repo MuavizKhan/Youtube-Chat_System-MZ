@@ -19,7 +19,7 @@ importScripts("config.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-player-response-capture-20261218-r4";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r5";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
 globalThis.__YTAI_BACKGROUND_BUILD_ID = EXTENSION_BACKGROUND_BUILD_ID;
@@ -945,9 +945,248 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                 return snippets;
             };
 
-            // Capture the response to the player's own timed-text request. Do not
-            // replay a copied PO-token URL: YouTube can return an empty body even
-            // when that URL was observed in PerformanceResourceTiming.
+            // YouTube's WEB player can return empty HTTP 200 responses for exp=xpe
+            // captions even when it emits token-bearing requests. In that case, ask the
+            // page's own InnerTube endpoint for the same player track using its current
+            // IOS client context, then fetch the matching clean timed-text URL.
+            const fetchInnertubeTimedTextFallback = async (track) => {
+                const readConfig = (key) => {
+                    try {
+                        const configured = window.ytcfg?.get?.(key);
+                        if (configured !== undefined && configured !== null) {
+                            return configured;
+                        }
+                    } catch (_error) {
+                        // Older YouTube builds may expose only ytcfg.data_.
+                    }
+                    return window.ytcfg?.data_?.[key] ?? "";
+                };
+
+                const apiKey = String(readConfig("INNERTUBE_API_KEY") || "").trim();
+                const clientVersion = String(
+                    readConfig("INNERTUBE_CLIENT_VERSION") ||
+                    readConfig("INNERTUBE_CONTEXT")?.client?.clientVersion ||
+                    ""
+                ).trim();
+                if (!apiKey || !clientVersion) {
+                    return {
+                        response: null,
+                        diagnostic: "The watch page did not expose its current InnerTube API key and client version."
+                    };
+                }
+
+                const targetLanguage = languageBase(track);
+                const targetGenerated = track?.kind === "asr";
+                let targetTranslatedLanguage = "";
+                try {
+                    targetTranslatedLanguage = new URL(
+                        track.baseUrl,
+                        window.location.origin
+                    ).searchParams.get("tlang") || "";
+                } catch (_error) {
+                    return {
+                        response: null,
+                        diagnostic: "The selected WEB caption track URL could not be parsed."
+                    };
+                }
+
+                const playerApiUrl = new URL(
+                    "/youtubei/v1/player",
+                    window.location.origin
+                );
+                playerApiUrl.searchParams.set("key", apiKey);
+                playerApiUrl.searchParams.set("prettyPrint", "false");
+
+                const playerController = new AbortController();
+                const playerTimeout = setTimeout(
+                    () => playerController.abort(),
+                    5000
+                );
+                let alternatePlayerResponse;
+                try {
+                    const response = await fetch(playerApiUrl.toString(), {
+                        method: "POST",
+                        credentials: "same-origin",
+                        cache: "no-store",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            videoId: expectedVideoId,
+                            context: {
+                                client: {
+                                    clientName: "IOS",
+                                    clientVersion,
+                                    hl: String(readConfig("HL") || "en"),
+                                    gl: String(readConfig("GL") || "US")
+                                }
+                            }
+                        }),
+                        signal: playerController.signal
+                    });
+                    if (!response.ok) {
+                        return {
+                            response: null,
+                            diagnostic: "IOS InnerTube player request returned HTTP " +
+                                response.status + "."
+                        };
+                    }
+                    alternatePlayerResponse = await response.json();
+                } catch (error) {
+                    return {
+                        response: null,
+                        diagnostic: "IOS InnerTube player request failed: " +
+                            (error?.name === "AbortError"
+                                ? "timed out"
+                                : String(error?.message || error))
+                    };
+                } finally {
+                    clearTimeout(playerTimeout);
+                }
+
+                const returnedVideoId =
+                    alternatePlayerResponse?.videoDetails?.videoId ||
+                    alternatePlayerResponse?.videoId ||
+                    "";
+                if (returnedVideoId && returnedVideoId !== expectedVideoId) {
+                    return {
+                        response: null,
+                        diagnostic: "IOS InnerTube returned player metadata for a different video."
+                    };
+                }
+
+                const playability = String(
+                    alternatePlayerResponse?.playabilityStatus?.status || ""
+                );
+                if (playability && playability !== "OK") {
+                    const reason = String(
+                        alternatePlayerResponse?.playabilityStatus?.reason || playability
+                    ).replace(/\\s+/g, " ").slice(0, 120);
+                    return {
+                        response: null,
+                        diagnostic: "IOS InnerTube player status was " +
+                            playability + (reason ? " (" + reason + ")" : "") + "."
+                    };
+                }
+
+                const alternateTracks = alternatePlayerResponse?.captions
+                    ?.playerCaptionsTracklistRenderer?.captionTracks || [];
+                const matchingTrack = alternateTracks.find((candidate) => {
+                    if (
+                        languageBase(candidate) !== targetLanguage ||
+                        (candidate?.kind === "asr") !== targetGenerated ||
+                        !candidate?.baseUrl
+                    ) {
+                        return false;
+                    }
+                    try {
+                        const candidateUrl = new URL(
+                            candidate.baseUrl,
+                            window.location.origin
+                        );
+                        return (
+                            candidateUrl.searchParams.get("tlang") || ""
+                        ) === targetTranslatedLanguage;
+                    } catch (_error) {
+                        return false;
+                    }
+                });
+                if (!matchingTrack) {
+                    return {
+                        response: null,
+                        diagnostic: "IOS InnerTube returned " + alternateTracks.length +
+                            " caption tracks but none matched the requested language and generated/manual variant."
+                    };
+                }
+
+                let timedTextUrl;
+                try {
+                    timedTextUrl = new URL(
+                        matchingTrack.baseUrl,
+                        window.location.origin
+                    );
+                } catch (_error) {
+                    return {
+                        response: null,
+                        diagnostic: "The IOS caption timed-text URL could not be parsed."
+                    };
+                }
+                if (
+                    timedTextUrl.origin !== window.location.origin ||
+                    !timedTextUrl.pathname.endsWith("/api/timedtext") ||
+                    timedTextUrl.searchParams.get("v") !== expectedVideoId
+                ) {
+                    return {
+                        response: null,
+                        diagnostic: "The IOS caption track did not provide a same-origin timed-text URL for the requested video."
+                    };
+                }
+                timedTextUrl.searchParams.set("fmt", "json3");
+
+                const captionController = new AbortController();
+                const captionTimeout = setTimeout(
+                    () => captionController.abort(),
+                    7000
+                );
+                try {
+                    const response = await fetch(timedTextUrl.toString(), {
+                        method: "GET",
+                        credentials: "same-origin",
+                        cache: "no-store",
+                        signal: captionController.signal
+                    });
+                    const contentType = String(
+                        response.headers.get("content-type") || ""
+                    ).split(";", 1)[0].trim().toLowerCase().slice(0, 80);
+                    if (!response.ok) {
+                        return {
+                            response: null,
+                            diagnostic: "IOS timed-text request returned HTTP " +
+                                response.status + " (" + (contentType || "unknown content type") + ")."
+                        };
+                    }
+                    const body = await response.text();
+                    if (!body) {
+                        return {
+                            response: null,
+                            diagnostic: "IOS timed-text request returned an empty HTTP " +
+                                response.status + " response (" +
+                                (contentType || "unknown content type") + ")."
+                        };
+                    }
+                    if (body.length > MAX_XML_RESPONSE_CHARS) {
+                        return {
+                            response: null,
+                            error: {
+                                code: "CAPTION_RESPONSE_TOO_LARGE",
+                                message: "The IOS timed-text response exceeded the browser parsing safety limit."
+                            }
+                        };
+                    }
+                    return {
+                        response: {
+                            body,
+                            contentType,
+                            status: response.status,
+                            transport: "innertube_ios_timedtext",
+                            hasPoToken: false,
+                            format: "json3"
+                        },
+                        diagnostic: "IOS InnerTube timed-text fallback succeeded."
+                    };
+                } catch (error) {
+                    return {
+                        response: null,
+                        diagnostic: "IOS timed-text request failed: " +
+                            (error?.name === "AbortError"
+                                ? "timed out"
+                                : String(error?.message || error))
+                    };
+                } finally {
+                    clearTimeout(captionTimeout);
+                }
+            };
+
+            // Capture the response to the player's own timed-text request. If
+            // the WEB client remains gated, use the clean same-track IOS InnerTube URL.
             const getPlayerTimedTextResponse = async (track) => {
                 if (!track?.baseUrl) {
                     return {
@@ -1113,6 +1352,9 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             interceptorAvailable: true
                         };
                     }
+                    if (requirePoToken && emptyResponses > 0) {
+                        break;
+                    }
 
                     // The first caption request may precede BotGuard's PO-token
                     // issuance. Re-toggle captions so the player emits a fresh
@@ -1130,6 +1372,42 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     }
 
                     await new Promise((resolve) => setTimeout(resolve, 180));
+                }
+
+                if (requirePoToken && emptyResponses > 0) {
+                    const fallback = await fetchInnertubeTimedTextFallback(track);
+                    if (fallback.error) {
+                        return {
+                            response: null,
+                            matchedResponses,
+                            emptyResponses,
+                            lastStatus,
+                            lastContentType,
+                            interceptorAvailable: true,
+                            error: fallback.error,
+                            fallbackDiagnostic: fallback.diagnostic
+                        };
+                    }
+                    if (fallback.response) {
+                        return {
+                            response: fallback.response,
+                            matchedResponses,
+                            emptyResponses,
+                            lastStatus,
+                            lastContentType,
+                            interceptorAvailable: true,
+                            fallbackDiagnostic: fallback.diagnostic
+                        };
+                    }
+                    return {
+                        response: null,
+                        matchedResponses,
+                        emptyResponses,
+                        lastStatus,
+                        lastContentType,
+                        interceptorAvailable: true,
+                        fallbackDiagnostic: fallback.diagnostic
+                    };
                 }
 
                 return {
@@ -1496,6 +1774,8 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             "; last HTTP status: " + (playerResult.lastStatus || "unknown") +
                             "; content type: " + (playerResult.lastContentType || "unknown") +
                             "; interceptor available: " + (playerResult.interceptorAvailable === true) +
+                            "; alternate player client: " +
+                            String(playerResult.fallbackDiagnostic || "not attempted") +
                             ")."
                         );
                         continue;

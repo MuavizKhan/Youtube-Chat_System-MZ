@@ -16,7 +16,7 @@ def test_extension_can_read_caption_tracks_in_the_youtube_page_world():
 
     assert "scripting" in manifest["permissions"]
     assert "https://www.youtube.com/*" in manifest["host_permissions"]
-    assert manifest["version"] == "1.4.6"
+    assert manifest["version"] == "1.4.7"
     assert "chrome.scripting.executeScript" in background
     assert 'world: "MAIN"' in background
     assert "playerCaptionsTracklistRenderer" in background
@@ -248,7 +248,7 @@ def test_timedtext_interceptor_captures_player_fetch_and_xhr_responses_without_s
     assert "stored_body_length" in interceptor
     assert "MAX_TOTAL_BODY_CHARS" in interceptor
     assert "takeLatest(expected)" in interceptor
-    assert 'const BUILD_ID = "phase14-1-player-response-capture-20261218-r4"' in interceptor
+    assert 'const BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r5"' in interceptor
     assert "build_id: BUILD_ID" in interceptor
     assert "rawUrl" not in interceptor.split("return {", 1)[-1]
     assert "console." not in interceptor
@@ -311,8 +311,32 @@ def test_capture_diagnostic_records_background_worker_build_identity():
     background = BACKGROUND.read_text(encoding="utf-8")
     content = (ROOT / "chrome-extension" / "content.js").read_text(encoding="utf-8")
 
-    assert 'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-player-response-capture-20261218-r4"' in background
+    assert 'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r5"' in background
     assert "globalThis.__YTAI_BACKGROUND_BUILD_ID = EXTENSION_BACKGROUND_BUILD_ID" in background
     assert "background_build_id: EXTENSION_BACKGROUND_BUILD_ID" in background
     assert "background_build_id: response?.background_build_id || null" in content
+
+
+
+@pytest.mark.unit
+def test_po_token_gated_web_track_falls_back_to_exact_ios_innertube_timedtext_track():
+    background = BACKGROUND.read_text(encoding="utf-8")
+
+    capture_start = background.index("async function fetchBrowserTranscriptFromTab(")
+    main_world_start = background.index('world: "MAIN"', capture_start)
+    main_world_end = background.index("    const mainFrameResult =", main_world_start)
+    main_world_capture = background[main_world_start:main_world_end]
+
+    assert "const fetchInnertubeTimedTextFallback = async (track) =>" in main_world_capture
+    assert 'readConfig("INNERTUBE_API_KEY")' in main_world_capture
+    assert 'readConfig("INNERTUBE_CLIENT_VERSION")' in main_world_capture
+    assert 'clientName: "IOS"' in main_world_capture
+    assert '"/youtubei/v1/player"' in main_world_capture
+    assert 'timedTextUrl.searchParams.set("fmt", "json3")' in main_world_capture
+    assert 'candidateUrl.searchParams.get("tlang")' in main_world_capture
+    assert '(candidate?.kind === "asr") !== targetGenerated' in main_world_capture
+    assert "requirePoToken && emptyResponses > 0" in main_world_capture
+    assert "fallbackDiagnostic" in main_world_capture
+    assert "params:" not in main_world_capture
+    assert 'source: "youtube_player_timedtext"' in main_world_capture
 
