@@ -99,7 +99,7 @@ def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks(
     assert "NO_TRANSCRIPT_CONTROL" in background
     assert "TRANSCRIPT_PANEL_NOT_OPENED" in background
     assert "expandedPanels.length === 1 ? expandedPanels[0] : null" not in background
-    assert "browser_diagnostic: panelDiscoveryDiagnostic()" in background
+    assert "browser_diagnostic: diagnostic" in background
     assert "Panel discovery diagnostic: " in background
     assert "tp-yt-paper-button#expand" in background
     assert "findShowTranscriptButton" in background
@@ -400,7 +400,7 @@ def test_timedtext_interceptor_build_identity_is_passed_into_the_injected_main_w
         ROOT / "chrome-extension" / "timedtext_interceptor.js"
     ).read_text(encoding="utf-8")
 
-    expected_background_build = "phase14-1-transcript-panel-unlabeled-20261219-r10"
+    expected_background_build = "phase14-1-transcript-panel-strict-discovery-20261220-r11"
     expected_interceptor_build = "phase14-1-innertube-ios-timedtext-20261219-r8"
     capture_start = background.index("async function fetchBrowserTranscriptFromTab(")
     main_world_start = background.index("    const results = await chrome.scripting.executeScript({", capture_start)
