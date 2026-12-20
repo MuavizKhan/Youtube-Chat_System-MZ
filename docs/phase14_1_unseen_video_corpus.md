@@ -129,9 +129,9 @@ The automation excludes all frozen benchmark/smoke IDs and both Phase 14.0 overv
 For a targeted slot probe, repeat `--case-id` to select the slot and use `--exclude-video-id` for known rejected candidates. For U14-03, the previous panel probe established that `E4KANa7aIHI` exposed no visible transcript action, so skip it on the next run:
 
 ```powershell
-.\\.venv\\Scripts\\python.exe scripts/phase14_1_automated_intake.py \\
-    --case-id U14-03 \\
-    --exclude-video-id E4KANa7aIHI \\
+.\.venv\Scripts\python.exe scripts/phase14_1_automated_intake.py `
+    --case-id U14-03 `
+    --exclude-video-id E4KANa7aIHI `
     --max-capture-attempts-per-slot 5
 ```
 

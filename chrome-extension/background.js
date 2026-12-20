@@ -1809,7 +1809,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     if (showButton) {
                         try {
                             showButton.click();
-                            openedPanel = true;
+                            openedPanel = !panel;
                             clickedShowTranscript = true;
                         } catch (_error) {
                             // Panel detection below reports whether the click took effect.

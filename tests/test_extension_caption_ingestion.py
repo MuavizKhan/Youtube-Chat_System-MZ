@@ -77,7 +77,7 @@ def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks(
     assert 'baseCaptionUrl.searchParams.get("exp") === "xpe"' in background
     assert "captureTranscriptFromPanel" in background
     assert "if (!panelHasSegments(panel))" in background
-    assert "openedPanel = true" in background
+    assert "openedPanel = !panel" in background
     assert "clickedShowTranscript = true" in background
     assert "expandedPanels.find(hasTranscriptSegments)" in background
     assert "candidate.querySelector(segmentSelector)" in background
