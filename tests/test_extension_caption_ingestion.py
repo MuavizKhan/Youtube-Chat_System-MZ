@@ -86,12 +86,13 @@ def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks(
     assert "ytd-video-description-transcript-section-renderer" in background
     assert '/transcript|transcription|PAmodern_transcript_view/i.test(identity)' in background
     assert 'candidate.getAttribute("data-target-id")' in background
-    assert 'candidate.querySelectorAll("[data-target-id], yt-section-list-renderer[target-id]")' in background
+    assert '"[data-target-id], yt-section-list-renderer[target-id]"' in background
     assert "expandedPanels.find(hasTranscriptSegments)" in background
     assert "expandedPanels.find(hasTranscriptIdentity) || null" in background
     assert "isKnownNonTranscriptPanel" in background
     assert "visibleShowTranscriptButtons" in background
-    assert "style.display === \"none\"" in background
+    assert "visibleShowTranscriptButtons()[0] || null" in background
+    assert 'style.display === "none"' in background
     assert "getClientRects().length > 0" in background
     assert "isShowTranscriptLabel" in background
     assert "visible_show_transcript_control_count" in background
