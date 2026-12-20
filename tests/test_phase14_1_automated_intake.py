@@ -240,6 +240,24 @@ def test_prior_candidate_exclusions_are_scoped_to_track_route_and_permanent_fail
                 "expected_generated": True,
                 "failure_code": "NO_TRANSCRIPT_CONTROL",
             },
+            {
+                "case_id": "U14-05",
+                "video_id": "pqrstuvwxyz",
+                "stage": "browser_stage",
+                "acquisition_method": "youtube_transcript_panel",
+                "language_code": "en",
+                "expected_generated": False,
+                "failure_code": "NO_TRANSCRIPT_CONTROL",
+            },
+            {
+                "case_id": "U14-06",
+                "video_id": "BCDEFGHIJKL",
+                "stage": "browser_stage",
+                "acquisition_method": "youtube_transcript_panel",
+                "language_code": "en",
+                "expected_generated": True,
+                "failure_code": "NO_TRANSCRIPT_PANEL",
+            },
         ]
     }
     (tmp_path / "phase14_1_automated_intake_previous.json").write_text(
@@ -255,6 +273,8 @@ def test_prior_candidate_exclusions_are_scoped_to_track_route_and_permanent_fail
     )
 
     assert excluded == {"E4KANa7aIHI"}
+    assert "pqrstuvwxyz" not in excluded  # publisher-uploaded is a different track variant
+    assert "BCDEFGHIJKL" not in excluded  # legacy r10 panel classification is not trusted
 
 
 def test_prior_candidate_exclusions_ignore_malformed_reports_and_retryable_failures(tmp_path):
@@ -272,6 +292,15 @@ def test_prior_candidate_exclusions_ignore_malformed_reports_and_retryable_failu
                 "language_code": "en",
                 "expected_generated": True,
                 "failure_code": "TRANSCRIPT_PANEL_NOT_OPENED",
+            },
+            {
+                "case_id": "U14-04",
+                "video_id": "BCDEFGHIJKL",
+                "stage": "browser_stage",
+                "acquisition_method": "youtube_transcript_panel",
+                "language_code": "en",
+                "expected_generated": True,
+                "failure_code": "NO_TRANSCRIPT_PANEL",
             }]
         }),
         encoding="utf-8",

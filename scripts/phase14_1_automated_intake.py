@@ -75,9 +75,11 @@ ACQUISITION_METHODS = (
     "youtube_transcript_panel",
 )
 TIMELINE_LIMITS = {"short_max": 600, "long_min": 1800}
+# Only the new r11 code is a stable "no UI" result. The r10
+# NO_TRANSCRIPT_PANEL classification was ambiguous because its sole-expanded-
+# panel fallback could mistake unrelated panels for the transcript.
 NON_RETRYABLE_CAPTURE_FAILURE_CODES = frozenset({
     "NO_TRANSCRIPT_CONTROL",
-    "NO_TRANSCRIPT_PANEL",
 })
 
 # Search queries deliberately describe both the language and subject format.

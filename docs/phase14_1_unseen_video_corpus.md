@@ -135,7 +135,7 @@ For a targeted slot probe, repeat `--case-id` to select the slot and use `--excl
     --max-capture-attempts-per-slot 5
 ```
 
-The exclusion flag may be repeated. The runner also remembers non-retryable `NO_TRANSCRIPT_CONTROL` / `NO_TRANSCRIPT_PANEL` failures in prior intake reports and skips those video IDs for the same acquisition route, language and generated/manual variant across later slots. Transient timeouts, a clicked control that did not open a panel, and incomplete panel loads remain retryable. A limit of `1` is for a single-candidate diagnostic only; omit the limit for bulk intake or choose a higher limit when candidate rotation is intended.
+The exclusion flag may be repeated. The runner also remembers the r11 non-retryable `NO_TRANSCRIPT_CONTROL` result in prior intake reports and skips those video IDs for the same acquisition route, language and generated/manual variant across later slots. Transient timeouts, a clicked control that did not open a panel, and incomplete panel loads remain retryable. A limit of `1` is for a single-candidate diagnostic only; omit the limit for bulk intake or choose a higher limit when candidate rotation is intended.
 
 The browser window may show YouTube search results and candidate videos while the script works. Keep it open until the script exits. Public videos are the target; if YouTube requires a consent or sign-in action, complete that browser prompt once and let the run continue. A run can stop with fewer than 30 accepted cases if YouTube blocks discovery/capture or the required mix of both browser acquisition routes is unavailable. It preserves completed slots; rerun the same command to resume.
 
