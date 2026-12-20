@@ -79,18 +79,21 @@ def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks(
     assert "if (!panelHasSegments(panel))" in background
     assert "openedPanel = true" in background
     assert "clickedShowTranscript = true" in background
-    assert "expandedPanels.find((candidate) =>" in background
+    assert "expandedPanels.find(hasTranscriptSegments)" in background
     assert "candidate.querySelector(segmentSelector)" in background
     assert "transcript-segment-view-model" in background
     assert "ytd-transcript-segment-renderer" in background
     assert "ytd-video-description-transcript-section-renderer" in background
-    assert '/transcript|transcription|PAmodern/i.test(identity)' in background
+    assert '/transcript|transcription|PAmodern_transcript_view/i.test(identity)' in background
     assert 'candidate.getAttribute("data-target-id")' in background
-    assert 'candidate.querySelectorAll("[aria-label]")' in background
+    assert 'candidate.querySelectorAll("[data-target-id], yt-section-list-renderer[target-id]")' in background
     assert "expandedPanels.find(hasTranscriptSegments)" in background
     assert "expandedPanels.find(hasTranscriptIdentity) || null" in background
     assert "isKnownNonTranscriptPanel" in background
     assert "visibleShowTranscriptButtons" in background
+    assert "style.display === \"none\"" in background
+    assert "getClientRects().length > 0" in background
+    assert "isShowTranscriptLabel" in background
     assert "visible_show_transcript_control_count" in background
     assert "NO_TRANSCRIPT_CONTROL" in background
     assert "TRANSCRIPT_PANEL_NOT_OPENED" in background
