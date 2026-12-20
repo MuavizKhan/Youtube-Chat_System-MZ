@@ -67,7 +67,7 @@ From the repository root in PowerShell. The initial local template commit may be
 git status --short
 git fetch origin
 git switch phase/14-1-unseen-video-corpus-20261216
-git pull --rebase origin phase/14-1-unseen-video-corpus-20261216
+git rebase --autostash origin/phase/14-1-unseen-video-corpus-20261216
 git rev-parse HEAD
 git status --short
 ```
@@ -126,6 +126,17 @@ This is the bulk workflow; do **not** copy the blank template over the generated
 
 The automation excludes all frozen benchmark/smoke IDs and both Phase 14.0 overview videos. It rejects live/invalid videos, missing caption tracks, wrong language/type, mismatched caption timelines, mismatched content-domain clues and channels that exceed the limit. It does not fall back to the backend transcript API for an exact-track bulk request. It retains candidate rejection reasons in a timestamped intake report. It stores no transcript text in the manifest or report.
 
+For a targeted slot probe, repeat `--case-id` to select the slot and use `--exclude-video-id` for known rejected candidates. For U14-03, the previous panel probe established that `E4KANa7aIHI` exposed no visible transcript action, so skip it on the next run:
+
+```powershell
+.\\.venv\\Scripts\\python.exe scripts/phase14_1_automated_intake.py \\
+    --case-id U14-03 \\
+    --exclude-video-id E4KANa7aIHI \\
+    --max-capture-attempts-per-slot 5
+```
+
+The exclusion flag may be repeated. The runner also remembers non-retryable `NO_TRANSCRIPT_CONTROL` / `NO_TRANSCRIPT_PANEL` failures in prior intake reports and skips those video IDs for the same acquisition route, language and generated/manual variant across later slots. Transient timeouts, a clicked control that did not open a panel, and incomplete panel loads remain retryable. A limit of `1` is for a single-candidate diagnostic only; omit the limit for bulk intake or choose a higher limit when candidate rotation is intended.
+
 The browser window may show YouTube search results and candidate videos while the script works. Keep it open until the script exits. Public videos are the target; if YouTube requires a consent or sign-in action, complete that browser prompt once and let the run continue. A run can stop with fewer than 30 accepted cases if YouTube blocks discovery/capture or the required mix of both browser acquisition routes is unavailable. It preserves completed slots; rerun the same command to resume.
 
 The domain is inferred from multilingual player title/description clues. Speaking style is a metadata heuristic with a domain fallback, not an audio adjudication; accent/variety remains `not_assessed`. Review those fields before final acceptance.
@@ -181,9 +192,13 @@ A passing corpus means **30 selected, caption-accessible videos passed this inde
 After Phase 14.1 passes, the Phase 14.2 work already described in the roadmap should exercise browser caption/indexing lifecycle reliability across this corpus.
 
 
-### Transcript-panel route follow-up (2026-12-19)
+### Transcript-panel route follow-up (2026-12-20; r11 supersedes r10)
 
-The first live attempts at the second English acquisition route returned `NO_TRANSCRIPT_PANEL` for multiple candidates, even though their exact generated English caption tracks were present in player metadata. Code review found that current YouTube variants can omit `target-id` from the expanded engagement-panel element. The previous implementation only selected expanded panels with transcript rows or a transcript-like `target-id`, so it could misclassify an open but still-loading panel as absent. The follow-up selects caption-bearing panels first, then transcript-related accessible labels/target IDs, and finally a sole expanded panel as a candidate. It preserves strict timestamp-row, exact-track and 95% timeline checks and attaches bounded non-transcript DOM diagnostics to a discovery failure. Extension version 1.5.2; background build `phase14-1-transcript-panel-unlabeled-20261219-r10`; timed-text interceptor remains r8.
+The r10 fallback that accepted a sole expanded engagement panel was unsafe: YouTube can expand unrelated ads, comments, chapters or structured-description panels independently of the transcript. The r11 detector now accepts an expanded panel only when it contains transcript rows or explicit transcript-specific identity; it never infers identity from the number of expanded panels. The Show transcript action is searched only inside a visible transcript-description section, with ancestor-aware visibility checks, and generic Transcript tabs or Close transcript controls are not click targets.
+
+The standalone DOM probe for `E4KANa7aIHI` found both transcript panels hidden, no visible Show transcript control and zero modern/legacy transcript rows after expanding the description. The extension now reports this state as `NO_TRANSCRIPT_CONTROL`, separately from a clicked control that does not open a panel (`TRANSCRIPT_PANEL_NOT_OPENED`) and an identified panel that renders no rows (`TRANSCRIPT_PANEL_INCOMPLETE`). The 95% timeline coverage gate and exact-track validation remain unchanged. Extension version 1.5.3; background build `phase14-1-transcript-panel-strict-discovery-20261220-r11`; timed-text interceptor remains r8.
+
+The intake driver supports explicit `--exclude-video-id` flags and remembers non-retryable UI failures in timestamped reports. Automatic exclusions are scoped to the video, acquisition route, language and generated/manual variant, so transient failures and other capture routes remain eligible.
 
 
 ### Transcript-panel staging timeout alignment (2026-12-19)
