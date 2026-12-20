@@ -443,13 +443,15 @@ def required_capture_method(
 def load_prior_candidate_exclusions(
     report_directory: Path,
     *,
-    case_id: str,
+    language_code: str,
+    expected_generated: bool,
     acquisition_method: str | None,
 ) -> set[str]:
-    """Return same-slot, same-route candidates with a prior permanent UI failure.
+    """Return previously rejected candidates for the same track and browser route.
 
-    Only explicit "no transcript UI" failures are persisted. Timeouts and
-    incomplete panel loads remain retryable because they may be transient.
+    Failures are shared across slots only when language, generated/manual variant,
+    and acquisition route all match. Timeouts and incomplete panel loads remain
+    retryable because they may be transient.
     """
     if not acquisition_method or not report_directory.is_dir():
         return set()
@@ -468,10 +470,20 @@ def load_prior_candidate_exclusions(
         for attempt in attempts:
             if not isinstance(attempt, dict):
                 continue
+            diagnostic = attempt.get("diagnostic")
+            attempt_language = attempt.get("language_code")
+            attempt_generated = attempt.get("expected_generated")
+            if isinstance(diagnostic, dict):
+                attempt_language = attempt_language or diagnostic.get("capture_language")
+                if attempt_generated is None:
+                    raw_generated = diagnostic.get("capture_generated")
+                    if isinstance(raw_generated, str):
+                        attempt_generated = raw_generated.lower() == "true"
             if (
-                attempt.get("case_id") != case_id
-                or attempt.get("stage") != "browser_stage"
+                attempt.get("stage") != "browser_stage"
                 or attempt.get("acquisition_method") != acquisition_method
+                or attempt_language != language_code
+                or attempt_generated is not expected_generated
             ):
                 continue
             failure_code = attempt.get("failure_code")
@@ -1250,7 +1262,8 @@ def run_automated_intake(
                 slot_capture_method = required_capture_method(language, route_counts)
                 prior_excluded_ids = load_prior_candidate_exclusions(
                     REPORT_DIRECTORY,
-                    case_id=str(slot["case_id"]),
+                    language_code=language,
+                    expected_generated=slot["expected_generated"],
                     acquisition_method=slot_capture_method,
                 )
                 prior_exclusions_by_case[str(slot["case_id"])] = prior_excluded_ids
@@ -1299,7 +1312,7 @@ def run_automated_intake(
                                 "acquisition_method": slot_capture_method,
                                 "reason": (
                                     "Explicit exclusion or a prior non-retryable "
-                                    "same-slot, same-route transcript UI failure."
+                                    "same-track, same-route transcript UI failure."
                                 ),
                             }
                         )
@@ -1472,6 +1485,8 @@ def run_automated_intake(
                                 "video_id": video_id,
                                 "stage": "browser_stage",
                                 "acquisition_method": requested_method,
+                                "language_code": language,
+                                "expected_generated": slot["expected_generated"],
                                 "failure_code": failure_code,
                                 "retryable": (
                                     failure_code not in NON_RETRYABLE_CAPTURE_FAILURE_CODES

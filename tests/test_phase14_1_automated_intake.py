@@ -201,7 +201,7 @@ def test_wait_for_staged_capture_stops_on_explicit_extension_failure(monkeypatch
 
 
 
-def test_prior_candidate_exclusions_are_scoped_to_slot_route_and_permanent_failures(tmp_path):
+def test_prior_candidate_exclusions_are_scoped_to_track_route_and_permanent_failures(tmp_path):
     report = {
         "attempt_log": [
             {
@@ -209,6 +209,8 @@ def test_prior_candidate_exclusions_are_scoped_to_slot_route_and_permanent_failu
                 "video_id": "E4KANa7aIHI",
                 "stage": "browser_stage",
                 "acquisition_method": "youtube_transcript_panel",
+                "language_code": "en",
+                "expected_generated": True,
                 "failure_code": "NO_TRANSCRIPT_CONTROL",
             },
             {
@@ -216,6 +218,8 @@ def test_prior_candidate_exclusions_are_scoped_to_slot_route_and_permanent_failu
                 "video_id": "abcdefghijk",
                 "stage": "browser_stage",
                 "acquisition_method": "youtube_transcript_panel",
+                "language_code": "en",
+                "expected_generated": True,
                 "failure_code": "TRANSCRIPT_PANEL_INCOMPLETE",
             },
             {
@@ -223,6 +227,8 @@ def test_prior_candidate_exclusions_are_scoped_to_slot_route_and_permanent_failu
                 "video_id": "lmnopqrstuv",
                 "stage": "browser_stage",
                 "acquisition_method": "youtube_transcript_panel",
+                "language_code": "hi",
+                "expected_generated": True,
                 "failure_code": "NO_TRANSCRIPT_CONTROL",
             },
             {
@@ -230,6 +236,8 @@ def test_prior_candidate_exclusions_are_scoped_to_slot_route_and_permanent_failu
                 "video_id": "wxyzABCDEFG",
                 "stage": "browser_stage",
                 "acquisition_method": "youtube_player_timedtext",
+                "language_code": "en",
+                "expected_generated": True,
                 "failure_code": "NO_TRANSCRIPT_CONTROL",
             },
         ]
@@ -241,7 +249,8 @@ def test_prior_candidate_exclusions_are_scoped_to_slot_route_and_permanent_failu
 
     excluded = intake.load_prior_candidate_exclusions(
         tmp_path,
-        case_id="U14-03",
+        language_code="en",
+        expected_generated=True,
         acquisition_method="youtube_transcript_panel",
     )
 
@@ -260,6 +269,8 @@ def test_prior_candidate_exclusions_ignore_malformed_reports_and_retryable_failu
                 "video_id": "E4KANa7aIHI",
                 "stage": "browser_stage",
                 "acquisition_method": "youtube_transcript_panel",
+                "language_code": "en",
+                "expected_generated": True,
                 "failure_code": "TRANSCRIPT_PANEL_NOT_OPENED",
             }]
         }),
@@ -268,7 +279,8 @@ def test_prior_candidate_exclusions_ignore_malformed_reports_and_retryable_failu
 
     assert intake.load_prior_candidate_exclusions(
         tmp_path,
-        case_id="U14-03",
+        language_code="en",
+        expected_generated=True,
         acquisition_method="youtube_transcript_panel",
     ) == set()
 
