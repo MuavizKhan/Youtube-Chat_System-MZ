@@ -200,6 +200,88 @@ def test_wait_for_staged_capture_stops_on_explicit_extension_failure(monkeypatch
     assert "did not expose" in failure
 
 
+
+def test_prior_candidate_exclusions_are_scoped_to_slot_route_and_permanent_failures(tmp_path):
+    report = {
+        "attempt_log": [
+            {
+                "case_id": "U14-03",
+                "video_id": "E4KANa7aIHI",
+                "stage": "browser_stage",
+                "acquisition_method": "youtube_transcript_panel",
+                "failure_code": "NO_TRANSCRIPT_CONTROL",
+            },
+            {
+                "case_id": "U14-03",
+                "video_id": "abcdefghijk",
+                "stage": "browser_stage",
+                "acquisition_method": "youtube_transcript_panel",
+                "failure_code": "TRANSCRIPT_PANEL_INCOMPLETE",
+            },
+            {
+                "case_id": "U14-04",
+                "video_id": "lmnopqrstuv",
+                "stage": "browser_stage",
+                "acquisition_method": "youtube_transcript_panel",
+                "failure_code": "NO_TRANSCRIPT_CONTROL",
+            },
+            {
+                "case_id": "U14-03",
+                "video_id": "wxyzABCDEFG",
+                "stage": "browser_stage",
+                "acquisition_method": "youtube_player_timedtext",
+                "failure_code": "NO_TRANSCRIPT_CONTROL",
+            },
+        ]
+    }
+    (tmp_path / "phase14_1_automated_intake_previous.json").write_text(
+        json.dumps(report),
+        encoding="utf-8",
+    )
+
+    excluded = intake.load_prior_candidate_exclusions(
+        tmp_path,
+        case_id="U14-03",
+        acquisition_method="youtube_transcript_panel",
+    )
+
+    assert excluded == {"E4KANa7aIHI"}
+
+
+def test_prior_candidate_exclusions_ignore_malformed_reports_and_retryable_failures(tmp_path):
+    (tmp_path / "phase14_1_automated_intake_corrupt.json").write_text(
+        "{not-json",
+        encoding="utf-8",
+    )
+    (tmp_path / "phase14_1_automated_intake_transient.json").write_text(
+        json.dumps({
+            "attempt_log": [{
+                "case_id": "U14-03",
+                "video_id": "E4KANa7aIHI",
+                "stage": "browser_stage",
+                "acquisition_method": "youtube_transcript_panel",
+                "failure_code": "TRANSCRIPT_PANEL_NOT_OPENED",
+            }]
+        }),
+        encoding="utf-8",
+    )
+
+    assert intake.load_prior_candidate_exclusions(
+        tmp_path,
+        case_id="U14-03",
+        acquisition_method="youtube_transcript_panel",
+    ) == set()
+
+
+def test_browser_capture_failure_code_uses_extension_diagnostic_first():
+    diagnostic = {"preparation": {"error_code": "NO_TRANSCRIPT_CONTROL"}}
+    assert intake.browser_capture_failure_code(
+        "Extension capture preparation failed (OTHER_CODE): message",
+        diagnostic,
+    ) == "NO_TRANSCRIPT_CONTROL"
+
+
+
 def test_required_capture_method_targets_each_unmet_route_then_stops():
     counts = Counter()
     assert intake.required_capture_method("en", counts) == "youtube_player_timedtext"
@@ -334,6 +416,7 @@ def test_automated_intake_cli_help_does_not_require_playwright_installation():
     assert "--index-timeout-seconds" in result.stdout
     assert "--case-id" in result.stdout
     assert "--max-capture-attempts-per-slot" in result.stdout
+    assert "--exclude-video-id" in result.stdout
 
 
 

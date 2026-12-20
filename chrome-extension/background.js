@@ -19,7 +19,7 @@ importScripts("config.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-transcript-panel-unlabeled-20261219-r10";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-transcript-panel-strict-discovery-20261220-r11";
 const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
@@ -1530,39 +1530,99 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
             const captureTranscriptFromPanel = async () => {
                 const segmentSelector =
                     "transcript-segment-view-model, ytd-transcript-segment-renderer";
+                const transcriptSectionSelector = [
+                    "ytd-video-description-transcript-section-renderer",
+                    "yt-video-description-transcript-section-view-model"
+                ].join(", ");
+                const isShowTranscriptLabel = (label) =>
+                    /(?:show|view|open)\s+(?:the\s+)?transcript|(?:show|view|open)\s+(?:the\s+)?transcription|(?:عرض|إظهار)\s+النص|字幕を表示|文字起こしを表示|자막\s*(?:보기|표시)|प्रतिलेख\s*(?:देखें|दिखाएं)/i.test(
+                        String(label || "").replace(/\s+/g, " ").trim()
+                    );
+                const elementIsVisible = (element) => {
+                    if (!element || typeof element.getBoundingClientRect !== "function") {
+                        return false;
+                    }
+                    for (let ancestor = element; ancestor && ancestor.nodeType === 1;
+                        ancestor = ancestor.parentElement) {
+                        if (
+                            ancestor.hasAttribute("hidden") ||
+                            ancestor.getAttribute("aria-hidden") === "true"
+                        ) {
+                            return false;
+                        }
+                        const style = getComputedStyle(ancestor);
+                        if (style.display === "none" || style.visibility === "hidden") {
+                            return false;
+                        }
+                        if (
+                            ancestor.matches("ytd-engagement-panel-section-list-renderer") &&
+                            ancestor.getAttribute("visibility") ===
+                                "ENGAGEMENT_PANEL_VISIBILITY_HIDDEN"
+                        ) {
+                            return false;
+                        }
+                    }
+                    const rect = element.getBoundingClientRect();
+                    return rect.width > 0 && rect.height > 0 &&
+                        element.getClientRects().length > 0;
+                };
+                const transcriptControlElements = (section) =>
+                    Array.from(section.querySelectorAll(
+                        "button, [role='button'], tp-yt-paper-button, " +
+                        "yt-button-shape, ytd-button-renderer, a"
+                    ));
+                const visibleShowTranscriptButtons = () =>
+                    Array.from(document.querySelectorAll(transcriptSectionSelector))
+                        .filter(elementIsVisible)
+                        .flatMap((section) => transcriptControlElements(section))
+                        .filter((element) =>
+                            isShowTranscriptLabel(
+                                (element.getAttribute("aria-label") || "") + " " +
+                                (element.getAttribute("title") || "") + " " +
+                                (element.textContent || "")
+                            ) && elementIsVisible(element)
+                        );
                 const expandedPanel = () => {
                     const expandedPanels = Array.from(
                         document.querySelectorAll("ytd-engagement-panel-section-list-renderer")
                     ).filter((candidate) =>
                         candidate.getAttribute("visibility") === "ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"
                     );
-                    const hasTranscriptIdentity = (candidate) => {
-                        const nestedTarget = candidate.querySelector(
-                            "[data-target-id], yt-section-list-renderer[target-id]"
+                    const hasTranscriptSegments = (candidate) =>
+                        Boolean(candidate.querySelector(segmentSelector));
+                    const isKnownNonTranscriptPanel = (candidate) => {
+                        const panelIds = [
+                            candidate.getAttribute("target-id"),
+                            candidate.getAttribute("data-target-id")
+                        ].filter(Boolean).join(" ");
+                        return /(?:^|[\s_-])(?:ads?|comments?|structured-description|macro-markers?|auto-chapters?)(?:$|[\s_-])|search[_-]preview/i.test(
+                            panelIds
                         );
-                        const labels = Array.from(
-                            candidate.querySelectorAll("[aria-label]")
-                        ).slice(0, 20).map((element) =>
-                            element.getAttribute("aria-label") || ""
+                    };
+                    const hasTranscriptIdentity = (candidate) => {
+                        if (isKnownNonTranscriptPanel(candidate)) return false;
+                        const nestedTargets = Array.from(candidate.querySelectorAll(
+                            "[data-target-id], yt-section-list-renderer[target-id]"
+                        )).slice(0, 8);
+                        const header = candidate.querySelector(
+                            "ytd-engagement-panel-title-header-renderer"
                         );
                         const identity = [
                             candidate.getAttribute("target-id"),
                             candidate.getAttribute("data-target-id"),
-                            nestedTarget?.getAttribute("data-target-id"),
-                            nestedTarget?.getAttribute("target-id"),
                             candidate.getAttribute("aria-label"),
-                            ...labels
+                            ...nestedTargets.flatMap((element) => [
+                                element.getAttribute("data-target-id"),
+                                element.getAttribute("target-id")
+                            ]),
+                            header?.textContent || ""
                         ].filter(Boolean).join(" ");
-                        return /transcript|transcription|PAmodern/i.test(identity);
+                        return /transcript|transcription|PAmodern_transcript_view/i.test(identity);
                     };
-                    // Prefer actual caption rows, then explicit transcript identity.
-                    // Recent YouTube builds can omit target-id from the expanded
-                    // engagement panel; when it is the only expanded panel, use it
-                    // as a candidate and let the strict segment/track checks decide.
-                    return expandedPanels.find((candidate) =>
-                        candidate.querySelector(segmentSelector)
-                    ) || expandedPanels.find(hasTranscriptIdentity) ||
-                        (expandedPanels.length === 1 ? expandedPanels[0] : null);
+                    // Never infer transcript identity from "the only expanded panel".
+                    // Description, ads, comments and chapters can be expanded independently.
+                    return expandedPanels.find(hasTranscriptSegments) ||
+                        expandedPanels.find(hasTranscriptIdentity) || null;
                 };
                 const panelDiscoveryDiagnostic = () => {
                     const allPanels = Array.from(document.querySelectorAll(
@@ -1571,41 +1631,64 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     const expandedPanels = allPanels.filter((candidate) =>
                         candidate.getAttribute("visibility") === "ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"
                     );
-                    const transcriptControls = Array.from(document.querySelectorAll(
+                    const allTranscriptControls = Array.from(document.querySelectorAll(
                         "button, [role='button'], tp-yt-paper-button, yt-button-shape, ytd-button-renderer"
-                    )).map((element) => ({
-                        tag: element.tagName.toLowerCase(),
-                        label: (
-                            element.getAttribute("aria-label") || ""
-                        ) + " " + (
-                            element.getAttribute("title") || ""
-                        ) + " " + (
-                            element.textContent || ""
-                        )
-                    })).filter((item) =>
-                        /transcript|transcription/i.test(item.label)
-                    ).slice(0, 12);
+                    )).map((element) => {
+                        const label = (
+                            (element.getAttribute("aria-label") || "") + " " +
+                            (element.getAttribute("title") || "") + " " +
+                            (element.textContent || "")
+                        ).replace(/\s+/g, " ").trim();
+                        return {
+                            tag: element.tagName.toLowerCase(),
+                            label: label.slice(0, 160),
+                            visible: elementIsVisible(element)
+                        };
+                    }).filter((item) => /transcript|transcription/i.test(item.label))
+                      .slice(0, 16);
+                    const transcriptSections = Array.from(
+                        document.querySelectorAll(transcriptSectionSelector)
+                    ).slice(0, 6).map((section) => {
+                        const controls = transcriptControlElements(section);
+                        return {
+                            tag: section.tagName.toLowerCase(),
+                            visible: elementIsVisible(section),
+                            control_count: controls.length,
+                            visible_show_transcript_control_count: controls.filter((element) =>
+                                isShowTranscriptLabel(
+                                    (element.getAttribute("aria-label") || "") + " " +
+                                    (element.getAttribute("title") || "") + " " +
+                                    (element.textContent || "")
+                                ) && elementIsVisible(element)
+                            ).length,
+                            parent_panel_target_id: section.closest(
+                                "ytd-engagement-panel-section-list-renderer"
+                            )?.getAttribute("target-id") || null
+                        };
+                    });
                     return {
                         engagement_panel_count: allPanels.length,
                         expanded_panel_count: expandedPanels.length,
-                        expanded_panels: expandedPanels.slice(0, 5).map((candidate) => ({
+                        expanded_panels: expandedPanels.slice(0, 8).map((candidate) => ({
                             target_id: candidate.getAttribute("target-id"),
                             data_target_id: candidate.getAttribute("data-target-id"),
                             aria_label: candidate.getAttribute("aria-label"),
-                            segment_count: candidate.querySelectorAll(segmentSelector).length,
-                            transcript_accessible_labels: Array.from(
-                                candidate.querySelectorAll("[aria-label]")
-                            ).map((element) =>
-                                element.getAttribute("aria-label") || ""
-                            ).filter((label) =>
-                                /transcript|transcription/i.test(label)
-                            ).slice(0, 8)
+                            segment_count: candidate.querySelectorAll(segmentSelector).length
                         })),
-                        transcript_section_count: document.querySelectorAll(
-                            "ytd-video-description-transcript-section-renderer, " +
-                            "yt-video-description-transcript-section-view-model"
+                        global_segment_count: document.querySelectorAll(segmentSelector).length,
+                        modern_segment_count: document.querySelectorAll(
+                            "transcript-segment-view-model"
                         ).length,
-                        transcript_controls: transcriptControls
+                        legacy_segment_count: document.querySelectorAll(
+                            "ytd-transcript-segment-renderer"
+                        ).length,
+                        transcript_section_count: document.querySelectorAll(
+                            transcriptSectionSelector
+                        ).length,
+                        visible_show_transcript_control_count:
+                            visibleShowTranscriptButtons().length,
+                        transcript_sections: transcriptSections,
+                        transcript_controls: allTranscriptControls
                     };
                 };
                 const panelHasSegments = (candidate) =>
@@ -1661,39 +1744,8 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         start: parseTimestampSeconds(timestampText)
                     };
                 };
-                const findShowTranscriptButton = () => {
-                    const sectionSelector = [
-                        "ytd-video-description-transcript-section-renderer",
-                        "yt-video-description-transcript-section-view-model"
-                    ].join(", ");
-                    const scopedButtons = Array.from(document.querySelectorAll(
-                        sectionSelector + " button, " +
-                        sectionSelector + " [role='button'], " +
-                        sectionSelector + " tp-yt-paper-button, " +
-                        sectionSelector + " a"
-                    ));
-                    const labelPattern =
-                        /show\s+transcript|transcript|transcription|字幕|文字起こし|자막|النص|प्रतिलेख/i;
-                    const isVisible = (element) => {
-                        const rect = element.getBoundingClientRect();
-                        return rect.width > 0 && rect.height > 0 &&
-                            getComputedStyle(element).visibility !== "hidden";
-                    };
-                    const labelFor = (element) => (
-                        (element.getAttribute("aria-label") || "") + " " +
-                        (element.getAttribute("title") || "") + " " +
-                        (element.textContent || "")
-                    );
-                    const direct = scopedButtons.find((element) =>
-                        labelPattern.test(labelFor(element)) && isVisible(element)
-                    );
-                    if (direct) return direct;
-                    return Array.from(document.querySelectorAll(
-                        "button, [role='button'], tp-yt-paper-button, yt-button-shape, ytd-button-renderer"
-                    )).find((element) =>
-                        labelPattern.test(labelFor(element)) && isVisible(element)
-                    ) || null;
-                };
+                const findShowTranscriptButton = () =>
+                    visibleShowTranscriptButtons()[0] || null;
                 const findPanelScroller = (candidate) => {
                     if (!candidate) return null;
                     const scrollable = [
@@ -1712,6 +1764,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
 
                 let panel = expandedPanel();
                 let openedPanel = false;
+                let clickedShowTranscript = false;
                 let playerSelectedTrack = null;
                 if (requestedLanguage && orderedTracks.length) {
                     try {
@@ -1756,7 +1809,8 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     if (showButton) {
                         try {
                             showButton.click();
-                            openedPanel = !panel;
+                            openedPanel = true;
+                            clickedShowTranscript = true;
                         } catch (_error) {
                             // Panel detection below reports whether the click took effect.
                         }
@@ -1778,13 +1832,21 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     if (panel) sawPanel = true;
                 }
                 if (!panelHasSegments(panel)) {
+                    const diagnostic = panelDiscoveryDiagnostic();
+                    const failureCode = sawPanel
+                        ? "TRANSCRIPT_PANEL_INCOMPLETE"
+                        : clickedShowTranscript
+                            ? "TRANSCRIPT_PANEL_NOT_OPENED"
+                            : "NO_TRANSCRIPT_CONTROL";
                     return {
                         ok: false,
-                        code: sawPanel ? "TRANSCRIPT_PANEL_INCOMPLETE" : "NO_TRANSCRIPT_PANEL",
-                        message: sawPanel
-                            ? "YouTube opened a transcript panel but did not render timestamped caption rows."
-                            : "YouTube did not expose its built-in transcript panel for this video.",
-                        browser_diagnostic: panelDiscoveryDiagnostic()
+                        code: failureCode,
+                        message: failureCode === "NO_TRANSCRIPT_CONTROL"
+                            ? "No visible Show transcript control or expanded transcript panel was exposed by YouTube."
+                            : failureCode === "TRANSCRIPT_PANEL_NOT_OPENED"
+                                ? "The visible Show transcript control was clicked, but YouTube did not open a transcript panel."
+                                : "YouTube exposed a transcript panel but did not render timestamped caption rows.",
+                        browser_diagnostic: diagnostic
                     };
                 }
 

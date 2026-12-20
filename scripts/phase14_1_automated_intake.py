@@ -75,6 +75,10 @@ ACQUISITION_METHODS = (
     "youtube_transcript_panel",
 )
 TIMELINE_LIMITS = {"short_max": 600, "long_min": 1800}
+NON_RETRYABLE_CAPTURE_FAILURE_CODES = frozenset({
+    "NO_TRANSCRIPT_CONTROL",
+    "NO_TRANSCRIPT_PANEL",
+})
 
 # Search queries deliberately describe both the language and subject format.
 # The active player, not the search result, remains authoritative for captions.
@@ -433,6 +437,79 @@ def required_capture_method(
         if route_counts[f"{language}:{method}"] < 2:
             return method
     return None
+
+
+
+def load_prior_candidate_exclusions(
+    report_directory: Path,
+    *,
+    case_id: str,
+    acquisition_method: str | None,
+) -> set[str]:
+    """Return same-slot, same-route candidates with a prior permanent UI failure.
+
+    Only explicit "no transcript UI" failures are persisted. Timeouts and
+    incomplete panel loads remain retryable because they may be transient.
+    """
+    if not acquisition_method or not report_directory.is_dir():
+        return set()
+
+    excluded: set[str] = set()
+    for report_path in sorted(
+        report_directory.glob("phase14_1_automated_intake_*.json")
+    ):
+        try:
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        attempts = report.get("attempt_log", []) if isinstance(report, dict) else []
+        if not isinstance(attempts, list):
+            continue
+        for attempt in attempts:
+            if not isinstance(attempt, dict):
+                continue
+            if (
+                attempt.get("case_id") != case_id
+                or attempt.get("stage") != "browser_stage"
+                or attempt.get("acquisition_method") != acquisition_method
+            ):
+                continue
+            failure_code = attempt.get("failure_code")
+            if not failure_code:
+                diagnostic = attempt.get("diagnostic")
+                preparation = (
+                    diagnostic.get("preparation")
+                    if isinstance(diagnostic, dict) else None
+                )
+                if isinstance(preparation, dict):
+                    failure_code = preparation.get("error_code")
+            if not failure_code:
+                match = re.search(
+                    r"\(([A-Z][A-Z0-9_]+)\)",
+                    str(attempt.get("error") or ""),
+                )
+                failure_code = match.group(1) if match else None
+            video_id = attempt.get("video_id")
+            if (
+                failure_code in NON_RETRYABLE_CAPTURE_FAILURE_CODES
+                and isinstance(video_id, str)
+                and VIDEO_ID_PATTERN.fullmatch(video_id)
+            ):
+                excluded.add(video_id)
+    return excluded
+
+
+def browser_capture_failure_code(
+    failure: str | None,
+    diagnostic: dict[str, Any],
+) -> str | None:
+    """Extract the extension's stable error code without storing transcript data."""
+    preparation = diagnostic.get("preparation")
+    if isinstance(preparation, dict) and preparation.get("error_code"):
+        return str(preparation["error_code"])
+    match = re.search(r"\(([A-Z][A-Z0-9_]+)\)", str(failure or ""))
+    return match.group(1) if match else None
+
 
 
 def infer_content_domain(title: str, description: str) -> str | None:
@@ -1030,6 +1107,7 @@ def run_automated_intake(
     capture_start_timeout_seconds: float,
     case_ids: set[str] | None = None,
     max_capture_attempts_per_slot: int | None = None,
+    exclude_video_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     from Backend.rag_system.config import (
         EMBEDDING_MODEL,
@@ -1067,6 +1145,15 @@ def run_automated_intake(
         case.get("case_id") for case in cases if isinstance(case, dict)
     }
     selected_case_ids = set(case_ids) if case_ids else known_case_ids
+    explicit_excluded_video_ids = set(exclude_video_ids or set())
+    invalid_excluded_ids = sorted(
+        video_id for video_id in explicit_excluded_video_ids
+        if not isinstance(video_id, str) or not VIDEO_ID_PATTERN.fullmatch(video_id)
+    )
+    if invalid_excluded_ids:
+        raise RuntimeError(
+            "Invalid --exclude-video-id value(s): " + ", ".join(map(str, invalid_excluded_ids))
+        )
     unknown_case_ids = selected_case_ids - known_case_ids
     if unknown_case_ids:
         raise RuntimeError(
@@ -1098,6 +1185,7 @@ def run_automated_intake(
     info_cache: dict[str, dict[str, Any]] = {}
     attempt_log: list[dict[str, Any]] = []
     slot_failures: list[str] = []
+    prior_exclusions_by_case: dict[str, set[str]] = {}
 
     try:
         from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -1159,6 +1247,14 @@ def run_automated_intake(
                 domain = slot["content_domain"]
                 timeline_class = str(slot["expected_timeline_class"])
                 query_key = (language, domain, timeline_class)
+                slot_capture_method = required_capture_method(language, route_counts)
+                prior_excluded_ids = load_prior_candidate_exclusions(
+                    REPORT_DIRECTORY,
+                    case_id=str(slot["case_id"]),
+                    acquisition_method=slot_capture_method,
+                )
+                prior_exclusions_by_case[str(slot["case_id"])] = prior_excluded_ids
+                slot_excluded_ids = explicit_excluded_video_ids | prior_excluded_ids
                 if query_key not in candidate_cache:
                     try:
                         query = build_candidate_search_query(
@@ -1193,6 +1289,20 @@ def run_automated_intake(
                 for candidate in candidate_cache[query_key]:
                     video_id = candidate["video_id"]
                     if video_id in protected_ids or video_id in used_video_ids:
+                        continue
+                    if video_id in slot_excluded_ids:
+                        attempt_log.append(
+                            {
+                                "case_id": slot["case_id"],
+                                "video_id": video_id,
+                                "stage": "candidate_excluded",
+                                "acquisition_method": slot_capture_method,
+                                "reason": (
+                                    "Explicit exclusion or a prior non-retryable "
+                                    "same-slot, same-route transcript UI failure."
+                                ),
+                            }
+                        )
                         continue
 
                     if video_id not in info_cache:
@@ -1355,11 +1465,17 @@ def run_automated_intake(
                     )
                     if failure or staged is None:
                         diagnostic = read_page_capture_diagnostic(page)
+                        failure_code = browser_capture_failure_code(failure, diagnostic)
                         attempt_log.append(
                             {
                                 "case_id": slot["case_id"],
                                 "video_id": video_id,
                                 "stage": "browser_stage",
+                                "acquisition_method": requested_method,
+                                "failure_code": failure_code,
+                                "retryable": (
+                                    failure_code not in NON_RETRYABLE_CAPTURE_FAILURE_CODES
+                                ),
                                 "error": failure or "No valid staged browser caption capture.",
                                 "diagnostic": diagnostic,
                             }
@@ -1554,6 +1670,11 @@ def run_automated_intake(
                 "manifest_path": str(manifest_path),
                 "manifest_status": manifest["manifest_status"],
                 "processed_case_ids": sorted(selected_case_ids),
+                "explicit_excluded_video_ids": sorted(explicit_excluded_video_ids),
+                "prior_non_retryable_exclusions_by_case": {
+                    case_id: sorted(video_ids)
+                    for case_id, video_ids in sorted(prior_exclusions_by_case.items())
+                },
                 "accepted_case_count": len(accepted_cases),
                 "target_case_count": 30,
                 "unique_channel_count": len(
@@ -1623,6 +1744,13 @@ def main() -> int:
         default=None,
         help="Stop each selected slot after this many exact browser capture attempts.",
     )
+    parser.add_argument(
+        "--exclude-video-id",
+        action="append",
+        dest="exclude_video_ids",
+        default=[],
+        help="Skip this candidate video ID; repeat the flag to exclude multiple known failures.",
+    )
     args = parser.parse_args()
 
     if args.max_results_per_search < 1:
@@ -1642,6 +1770,7 @@ def main() -> int:
             capture_start_timeout_seconds=args.capture_start_timeout_seconds,
             case_ids=set(args.case_ids) if args.case_ids else None,
             max_capture_attempts_per_slot=args.max_capture_attempts_per_slot,
+            exclude_video_ids=set(args.exclude_video_ids),
         )
     except Exception as error:
         print(f"Automated intake failed: {error}", file=sys.stderr)

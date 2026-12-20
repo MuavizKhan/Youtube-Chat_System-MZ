@@ -98,11 +98,13 @@ A MAIN-world function injected with `chrome.scripting.executeScript` is serializ
 
 - Support the modern transcript-segment view model and legacy searchable transcript rows.
 - Find the transcript action in the description section using current button/custom-button shapes and wait for lazily rendered controls after expanding the description.
-- Identify expanded transcript panels from rendered caption rows, transcript-related accessible labels, and both `target-id`/`data-target-id` attributes. Recent YouTube UI variants can omit the panel `target-id`; when exactly one engagement panel is expanded, retain it as a candidate rather than incorrectly reporting `NO_TRANSCRIPT_PANEL`.
-- Include bounded panel-discovery diagnostics (expanded panel count, target IDs, accessible labels, segment counts and transcript control labels) when panel discovery fails; do not log transcript text.
+- Identify expanded transcript panels from rendered caption rows or explicit transcript-specific panel identity in `target-id`, `data-target-id`, the panel own accessible label, or its title header. Never infer transcript identity from a sole expanded engagement panel: ads, comments, chapters and structured-description panels can be expanded independently. Known non-transcript panel IDs are explicitly excluded.
+- Include bounded panel-discovery diagnostics (expanded panel count, target IDs, segment counts, transcript-section visibility, visible Show transcript control counts, and page-wide modern/legacy segment counts) when discovery fails; do not log transcript text.
+- Search only within a visible transcript-description section for an actionable Show transcript control. Visibility checks include hidden ancestors and the engagement-panel visibility state; generic Transcript tabs and Close transcript controls are not click targets.
+- Distinguish a missing visible control (`NO_TRANSCRIPT_CONTROL`) from a clicked control that does not open a panel (`TRANSCRIPT_PANEL_NOT_OPENED`) and from an identified panel that renders no rows (`TRANSCRIPT_PANEL_INCOMPLETE`).
 - Accept both legacy and modern timestamp/text row selectors.
 - Scroll the panel incrementally and de-duplicate timestamp/text pairs so virtualized rows are harvested instead of returning only the initial viewport.
 - Require timestamp coverage through at least 95% of the player-reported duration before accepting this route. Partial transcript-panel captures fail closed.
-- Extension version 1.5.2; background build ID `phase14-1-transcript-panel-unlabeled-20261219-r10`. The timed-text interceptor remains build r8 because its implementation did not change.
+- Extension version 1.5.3; background build ID `phase14-1-transcript-panel-strict-discovery-20261220-r11`. The timed-text interceptor remains build r8 because its implementation did not change.
 
-- An expanded but empty panel wrapper does not suppress transcript-button discovery; an already-open panel is not closed by the capture flow unless the flow itself opened it.
+- An expanded but empty, explicitly identified transcript panel does not suppress transcript-button discovery; unrelated expanded panels are ignored. The capture flow closes a panel only when it clicked the visible Show transcript control itself.

@@ -17,7 +17,7 @@ def test_extension_can_read_caption_tracks_in_the_youtube_page_world():
     assert "scripting" in manifest["permissions"]
     assert "https://www.youtube.com/*" in manifest["host_permissions"]
     assert "https://itunes.apple.com/*" in manifest["host_permissions"]
-    assert manifest["version"] == "1.5.2"
+    assert manifest["version"] == "1.5.3"
     assert "chrome.scripting.executeScript" in background
     assert 'world: "MAIN"' in background
     assert "playerCaptionsTracklistRenderer" in background
@@ -77,7 +77,8 @@ def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks(
     assert 'baseCaptionUrl.searchParams.get("exp") === "xpe"' in background
     assert "captureTranscriptFromPanel" in background
     assert "if (!panelHasSegments(panel))" in background
-    assert "openedPanel = !panel" in background
+    assert "openedPanel = true" in background
+    assert "clickedShowTranscript = true" in background
     assert "expandedPanels.find((candidate) =>" in background
     assert "candidate.querySelector(segmentSelector)" in background
     assert "transcript-segment-view-model" in background
@@ -86,7 +87,14 @@ def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks(
     assert '/transcript|transcription|PAmodern/i.test(identity)' in background
     assert 'candidate.getAttribute("data-target-id")' in background
     assert 'candidate.querySelectorAll("[aria-label]")' in background
-    assert "expandedPanels.length === 1 ? expandedPanels[0] : null" in background
+    assert "expandedPanels.find(hasTranscriptSegments)" in background
+    assert "expandedPanels.find(hasTranscriptIdentity) || null" in background
+    assert "isKnownNonTranscriptPanel" in background
+    assert "visibleShowTranscriptButtons" in background
+    assert "visible_show_transcript_control_count" in background
+    assert "NO_TRANSCRIPT_CONTROL" in background
+    assert "TRANSCRIPT_PANEL_NOT_OPENED" in background
+    assert "expandedPanels.length === 1 ? expandedPanels[0] : null" not in background
     assert "browser_diagnostic: panelDiscoveryDiagnostic()" in background
     assert "Panel discovery diagnostic: " in background
     assert "tp-yt-paper-button#expand" in background
@@ -325,7 +333,7 @@ def test_capture_diagnostic_records_background_worker_build_identity():
     background = BACKGROUND.read_text(encoding="utf-8")
     content = (ROOT / "chrome-extension" / "content.js").read_text(encoding="utf-8")
 
-    assert 'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-transcript-panel-unlabeled-20261219-r10"' in background
+    assert 'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-transcript-panel-strict-discovery-20261220-r11"' in background
     assert "globalThis.__YTAI_BACKGROUND_BUILD_ID = EXTENSION_BACKGROUND_BUILD_ID" in background
     assert "background_build_id: EXTENSION_BACKGROUND_BUILD_ID" in background
     assert "background_build_id: response?.background_build_id || null" in content
