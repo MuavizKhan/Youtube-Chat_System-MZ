@@ -271,8 +271,8 @@ match. This could mislabel stale English rows as Arabic.
 
 The r13 correction requires the rendered transcript panel's own language
 indicator to match the requested caption language and generated/manual
-variant. The extension waits up to five seconds for the panel label to catch
-up with the player selection, then fails closed with
+variant before reading any transcript rows. The extension waits up to five
+seconds for the panel label to catch up with the player selection, then fails closed with
 `TRANSCRIPT_PANEL_TRACK_MISMATCH` if the label is absent or does not match.
 The failure diagnostic reports the panel label and non-text track identity
 only. Extension version `1.5.5`; background build

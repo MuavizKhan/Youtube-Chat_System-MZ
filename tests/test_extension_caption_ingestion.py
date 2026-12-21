@@ -111,6 +111,11 @@ def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks(
     assert "const panelTrackConfirmationDeadline = Date.now() + 5000;" in background
     assert "const selectedTrack = requestedLanguage" in background
     assert "panel_language: panelLanguage || null" in background
+    panel_capture_start = background.index("const captureTranscriptFromPanel = async () =>")
+    panel_track_check = background.index("const panelTrackConfirmationDeadline", panel_capture_start)
+    panel_rows_collection = background.index("const collected = new Map();", panel_capture_start)
+    assert panel_track_check < panel_rows_collection
+    assert 'replace(/\\s+/g, " ").trim();' in background
     assert 'source: "youtube_transcript_panel"' in background
     assert 'source: "youtube_player_timedtext"' in background
     assert 'acquisition_method: capture.source || "youtube_player_timedtext"' in background

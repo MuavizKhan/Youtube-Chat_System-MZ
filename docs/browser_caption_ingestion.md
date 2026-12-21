@@ -214,7 +214,8 @@ which risked indexing stale rows under the requested language.
 The r13 correction now reads the transcript panel's language indicator from
 its footer or an accessible language label. For exact-track requests, it waits
 up to five seconds for that indicator to match an available track of the
-requested language and generated/manual variant. A missing or conflicting
+requested language and generated/manual variant **before reading any transcript
+rows**. A missing or conflicting
 panel language fails closed with `TRANSCRIPT_PANEL_TRACK_MISMATCH` and a
 bounded diagnostic containing only the panel language label and track-match
 metadata—not transcript text. The player's selected track is no longer used

@@ -1888,6 +1888,81 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     };
                 }
 
+                let panelLanguage = readPanelLanguage(panel);
+                let panelSelectedTrack = findPanelTrack(panelLanguage);
+                const panelConfirmsRequestedTrack = () => Boolean(
+                    panelLanguage &&
+                    panelSelectedTrack &&
+                    languageBase(panelSelectedTrack) === requestedLanguage &&
+                    (
+                        requestedGenerated === null ||
+                        (panelSelectedTrack.kind === "asr") === requestedGenerated
+                    )
+                );
+
+                // The panel may still be rendering the previous transcript
+                // after the player caption option changes. Allow its own
+                // language indicator time to catch up, but never substitute
+                // the player's selected-track state for panel confirmation.
+                const panelTrackConfirmationDeadline = Date.now() + 5000;
+                while (
+                    requestedLanguage &&
+                    !panelConfirmsRequestedTrack() &&
+                    Date.now() < panelTrackConfirmationDeadline
+                ) {
+                    await delay(250);
+                    panel = expandedPanel() || panel;
+                    panelLanguage = readPanelLanguage(panel);
+                    panelSelectedTrack = findPanelTrack(panelLanguage);
+                }
+
+                const playerSelectedMatch = playerSelectedTrack &&
+                    orderedTracks.find((track) =>
+                        playerSelectedTrack.languageCode === track.languageCode &&
+                        (
+                            !playerSelectedTrack.kind ||
+                            (playerSelectedTrack.kind || "") === (track.kind || "")
+                        ) &&
+                        (
+                            !playerSelectedTrack.vssId ||
+                            playerSelectedTrack.vssId === track.vssId
+                        )
+                    );
+                const selectedTrack = requestedLanguage
+                    ? panelSelectedTrack
+                    : panelSelectedTrack || playerSelectedMatch || orderedTracks[0] || null;
+
+                if (
+                    requestedLanguage &&
+                    (
+                        !panelConfirmsRequestedTrack() ||
+                        !selectedTrack ||
+                        languageBase(selectedTrack) !== requestedLanguage ||
+                        (
+                            requestedGenerated !== null &&
+                            (selectedTrack.kind === "asr") !== requestedGenerated
+                        )
+                    )
+                ) {
+                    return {
+                        ok: false,
+                        code: "TRANSCRIPT_PANEL_TRACK_MISMATCH",
+                        message: panelLanguage
+                            ? "The transcript panel reported '" + panelLanguage +
+                                "' and did not confirm the requested caption language and variant."
+                            : "The transcript panel did not expose a language label to confirm the requested caption language and variant.",
+                        browser_diagnostic: {
+                            panel_language: panelLanguage || null,
+                            requested_language: requestedLanguage,
+                            requested_generated: requestedGenerated,
+                            panel_track_label_match: Boolean(panelSelectedTrack),
+                            player_selected_language_code:
+                                playerSelectedMatch?.languageCode || null,
+                            player_selected_kind: playerSelectedMatch?.kind || null
+                        }
+                    };
+                }
+
                 const collected = new Map();
                 let scroller = findPanelScroller(panel);
                 const savedScrollTop = scroller ? scroller.scrollTop : 0;
@@ -2000,80 +2075,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         ? Math.max(0, segments[index + 1].start - segment.start)
                         : 0
                 }));
-                let panelLanguage = readPanelLanguage(panel);
-                let panelSelectedTrack = findPanelTrack(panelLanguage);
-                const panelConfirmsRequestedTrack = () => Boolean(
-                    panelLanguage &&
-                    panelSelectedTrack &&
-                    languageBase(panelSelectedTrack) === requestedLanguage &&
-                    (
-                        requestedGenerated === null ||
-                        (panelSelectedTrack.kind === "asr") === requestedGenerated
-                    )
-                );
 
-                // The panel may still be rendering the previous transcript
-                // after the player caption option changes. Allow its own
-                // language indicator time to catch up, but never substitute
-                // the player's selected-track state for panel confirmation.
-                const panelTrackConfirmationDeadline = Date.now() + 5000;
-                while (
-                    requestedLanguage &&
-                    !panelConfirmsRequestedTrack() &&
-                    Date.now() < panelTrackConfirmationDeadline
-                ) {
-                    await delay(250);
-                    panel = expandedPanel() || panel;
-                    panelLanguage = readPanelLanguage(panel);
-                    panelSelectedTrack = findPanelTrack(panelLanguage);
-                }
-
-                const playerSelectedMatch = playerSelectedTrack &&
-                    orderedTracks.find((track) =>
-                        playerSelectedTrack.languageCode === track.languageCode &&
-                        (
-                            !playerSelectedTrack.kind ||
-                            (playerSelectedTrack.kind || "") === (track.kind || "")
-                        ) &&
-                        (
-                            !playerSelectedTrack.vssId ||
-                            playerSelectedTrack.vssId === track.vssId
-                        )
-                    );
-                const selectedTrack = requestedLanguage
-                    ? panelSelectedTrack
-                    : panelSelectedTrack || playerSelectedMatch || orderedTracks[0] || null;
-
-                if (
-                    requestedLanguage &&
-                    (
-                        !panelConfirmsRequestedTrack() ||
-                        !selectedTrack ||
-                        languageBase(selectedTrack) !== requestedLanguage ||
-                        (
-                            requestedGenerated !== null &&
-                            (selectedTrack.kind === "asr") !== requestedGenerated
-                        )
-                    )
-                ) {
-                    return {
-                        ok: false,
-                        code: "TRANSCRIPT_PANEL_TRACK_MISMATCH",
-                        message: panelLanguage
-                            ? "The transcript panel reported '" + panelLanguage +
-                                "' and did not confirm the requested caption language and variant."
-                            : "The transcript panel did not expose a language label to confirm the requested caption language and variant.",
-                        browser_diagnostic: {
-                            panel_language: panelLanguage || null,
-                            requested_language: requestedLanguage,
-                            requested_generated: requestedGenerated,
-                            panel_track_label_match: Boolean(panelSelectedTrack),
-                            player_selected_language_code:
-                                playerSelectedMatch?.languageCode || null,
-                            player_selected_kind: playerSelectedMatch?.kind || null
-                        }
-                    };
-                }
 
                 return {
                     ok: true,
