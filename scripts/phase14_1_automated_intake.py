@@ -296,6 +296,32 @@ def read_extension_build_identity(extension_path: Path) -> dict[str, str]:
     }
 
 
+def automation_profile_path(
+    extension_path: Path,
+    profile_root: Path | None = None,
+) -> Path:
+    """Use an isolated persistent Chromium profile for each immutable extension build.
+
+    Reusing one profile across unpacked-extension upgrades can leave Chromium
+    running a cached service worker from an older build. A build-scoped profile
+    makes extension upgrades self-healing without deleting previous profiles.
+    """
+    identity = read_extension_build_identity(extension_path)
+    safe_version = re.sub(r"[^A-Za-z0-9._-]+", "-", identity["extension_version"])
+    safe_build_id = re.sub(
+        r"[^A-Za-z0-9._-]+",
+        "-",
+        identity["background_build_id"],
+    ).strip(".-_")
+    if not safe_build_id:
+        raise RuntimeError("The extension background build ID cannot form a profile name.")
+
+    root = profile_root if profile_root is not None else Path(tempfile.gettempdir())
+    return root / (
+        f"youtube-chat-phase14-1-automation-profile-{safe_version}-{safe_build_id}"
+    )
+
+
 def verify_extension_service_worker_build(
     context: Any,
     extension_path: Path,
@@ -1211,11 +1237,9 @@ def run_automated_intake(
         ) from error
 
     extension_path = PROJECT_ROOT / "chrome-extension"
-    profile_path = (
-        Path(tempfile.gettempdir())
-        / "youtube-chat-phase14-1-automation-profile"
-    )
+    profile_path = automation_profile_path(extension_path)
     profile_path.mkdir(parents=True, exist_ok=True)
+    print(f"[chromium-profile] using build-isolated profile: {profile_path}")
 
     with sync_playwright() as playwright:
         context = playwright.chromium.launch_persistent_context(
