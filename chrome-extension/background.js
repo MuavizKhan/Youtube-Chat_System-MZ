@@ -19,7 +19,7 @@ importScripts("config.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-player-timedtext-ios-fallback-20261221-r14";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-player-timedtext-ios-no-response-fallback-20261221-r15";
 const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
@@ -1326,13 +1326,29 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     require_po_token: requirePoToken
                 };
                 const interceptor = window.__YTAI_TIMEDTEXT_CAPTURE_V1__;
+                const withIOSFallback = async (result) => {
+                    if (!requirePoToken) return result;
+
+                    // The interceptor intentionally ignores token-less xpe requests.
+                    // Therefore, no matching response can arrive without an empty
+                    // response being recorded. A gated track still gets the exact-track
+                    // IOS fallback after its bounded player-capture attempt.
+                    const fallback = await fetchInnertubeTimedTextFallback(track);
+                    const enriched = {
+                        ...result,
+                        fallbackDiagnostic: fallback.diagnostic
+                    };
+                    if (fallback.response) enriched.response = fallback.response;
+                    if (fallback.error) enriched.error = fallback.error;
+                    return enriched;
+                };
                 if (
                     !interceptor ||
                     interceptor.version !== 1 ||
                     interceptor.build_id !== expectedInterceptorBuildId ||
                     typeof interceptor.takeLatest !== "function"
                 ) {
-                    return {
+                    const unavailable = {
                         response: null,
                         matchedResponses: 0,
                         emptyResponses: 0,
@@ -1340,6 +1356,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         lastContentType: "",
                         interceptorAvailable: false
                     };
+                    return await withIOSFallback(unavailable);
                 }
 
                 let matchedResponses = 0;
@@ -1480,40 +1497,17 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     await new Promise((resolve) => setTimeout(resolve, 180));
                 }
 
-                if (requirePoToken && emptyResponses > 0) {
-                    const fallback = await fetchInnertubeTimedTextFallback(track);
-                    if (fallback.error) {
-                        return {
-                            response: null,
-                            matchedResponses,
-                            emptyResponses,
-                            lastStatus,
-                            lastContentType,
-                            interceptorAvailable: true,
-                            error: fallback.error,
-                            fallbackDiagnostic: fallback.diagnostic
-                        };
-                    }
-                    if (fallback.response) {
-                        return {
-                            response: fallback.response,
-                            matchedResponses,
-                            emptyResponses,
-                            lastStatus,
-                            lastContentType,
-                            interceptorAvailable: true,
-                            fallbackDiagnostic: fallback.diagnostic
-                        };
-                    }
-                    return {
+                if (requirePoToken) {
+                    // Try the alternate exact-track client after any unsuccessful
+                    // gated capture, including zero matching tokenized responses.
+                    return await withIOSFallback({
                         response: null,
                         matchedResponses,
                         emptyResponses,
                         lastStatus,
                         lastContentType,
-                        interceptorAvailable: true,
-                        fallbackDiagnostic: fallback.diagnostic
-                    };
+                        interceptorAvailable: true
+                    });
                 }
 
                 return {
