@@ -456,8 +456,8 @@ def test_exact_track_request_is_snapshotted_before_youtube_rewrites_the_watch_ur
         assert parameter in bootstrap
 
     assert "new URL(window.location.href)" in bootstrap
-    assert '"status": "captured"' in bootstrap
-    assert '"status": "no_capture_parameters"' in bootstrap
+    assert 'status: "captured"' in bootstrap
+    assert 'status: "no_capture_parameters"' in bootstrap
     assert "data-youtube-ai-chat-early-capture-request" in bootstrap
     assert "MutationObserver" in bootstrap
     assert "document_start_bootstrap" in content
@@ -489,5 +489,6 @@ def test_early_exact_track_preferences_are_retained_for_same_video_retries_only(
     assert "let retainedAutomatedCaptureRequest = null" in content
     assert "retainedAutomatedCaptureRequest.video_id !== currentVideoId" in content
     assert "retainedAutomatedCaptureRequest.video_id === currentVideoId" in content
-    assert 'captureRequestSource = "document_start_bootstrap_reused"' in content
-    assert 'captureRequestSource = "current_url_reused"' in content
+    assert 'retainedAutomatedCaptureRequest.source === "document_start_bootstrap"' in content
+    assert '"document_start_bootstrap_reused"' in content
+    assert '"current_url_reused"' in content
