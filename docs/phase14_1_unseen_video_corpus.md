@@ -248,3 +248,15 @@ investigated further.
 
 This handoff patch does not relax the 30-video corpus, per-language route
 quotas, transcript completeness, exact-track or indexing acceptance gates.
+
+
+### Same-video retry retention
+
+The document-start payload is consumed and its DOM attribute removed once.
+The exact preferences then remain in the isolated content script's memory
+for that same video, so a failed transcript-panel attempt can be retried
+without relying on the normalized address bar. They are cleared when the
+active video ID changes. Retry diagnostics use
+`document_start_bootstrap_reused` or `current_url_reused`; a retry must
+still pass the normal background validation and live transcript/index
+acceptance checks.

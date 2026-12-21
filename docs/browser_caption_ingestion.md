@@ -188,3 +188,16 @@ The capture diagnostic now includes `capture_request_source`:
 This fix changes only the request handoff and diagnostics. It does not modify
 transcript-panel discovery, timeline coverage, language/variant validation,
 indexing, embeddings, chunking or answer generation.
+
+
+### Same-video retry behavior
+
+The early DOM handoff is consumed and removed once, but the preferences are
+retained in the isolated content script's in-memory state for the current
+video. If the first exact-track capture fails and the operator retries from
+the same YouTube tab, the extension resends the same language, track variant
+and acquisition method even though the visible URL no longer has the query
+parameters. The retained preferences are discarded when the active video ID
+changes. The diagnostic source is reported as
+`document_start_bootstrap_reused` or `current_url_reused` on such retries.
+This prevents a retry from silently becoming a generic ready-index check.

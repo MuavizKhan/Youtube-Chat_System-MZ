@@ -477,3 +477,17 @@ def test_capture_request_diagnostic_distinguishes_early_snapshot_from_live_url()
     assert 'captureRequestSource = "document_start_no_capture_parameters"' in content
     assert 'captureRequestSource = "document_start_bootstrap_missing"' in content
     assert "capture_request_source: captureRequestSourceForRequest" in content
+
+
+
+@pytest.mark.unit
+def test_early_exact_track_preferences_are_retained_for_same_video_retries_only():
+    content = (
+        ROOT / "chrome-extension" / "content.js"
+    ).read_text(encoding="utf-8")
+
+    assert "let retainedAutomatedCaptureRequest = null" in content
+    assert "retainedAutomatedCaptureRequest.video_id !== currentVideoId" in content
+    assert "retainedAutomatedCaptureRequest.video_id === currentVideoId" in content
+    assert 'captureRequestSource = "document_start_bootstrap_reused"' in content
+    assert 'captureRequestSource = "current_url_reused"' in content

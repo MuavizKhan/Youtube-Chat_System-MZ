@@ -64,6 +64,7 @@ const MAX_CONVERSATION_HISTORY = 6;
 const EARLY_CAPTURE_REQUEST_ATTRIBUTE =
     "data-youtube-ai-chat-early-capture-request";
 let captureRequestSource = "not_checked";
+let retainedAutomatedCaptureRequest = null;
 
 let conversationHistory = [];
 
@@ -1164,6 +1165,7 @@ function pollIndexStatus(
 function getAutomatedCapturePreferences() {
     captureRequestSource = "document_start_bootstrap_missing";
     try {
+        const currentVideoId = getVideoId();
         const pageUrl = new URL(window.location.href);
         const parameterNames = [
             "ytai_capture_language",
@@ -1190,17 +1192,24 @@ function getAutomatedCapturePreferences() {
             }
         }
 
-        // Prefer live URL parameters for later YouTube SPA navigations. The
-        // early snapshot is the fallback for the initial document only.
+        if (
+            retainedAutomatedCaptureRequest &&
+            retainedAutomatedCaptureRequest.video_id !== currentVideoId
+        ) {
+            retainedAutomatedCaptureRequest = null;
+        }
+
+        // Prefer live URL parameters for later YouTube SPA navigations. Keep
+        // the request in isolated content-script memory so a failed capture
+        // can be retried for this same video after the URL is normalized.
         if (hasCurrentUrlParameters) {
-            captureRequestSource = "current_url";
             const generatedValue = pageUrl.searchParams.get(
                 "ytai_capture_generated"
             );
             const acquisitionMethod = String(
                 pageUrl.searchParams.get("ytai_capture_method") || ""
             ).trim();
-            return {
+            const preferences = {
                 language: String(
                     pageUrl.searchParams.get("ytai_capture_language") || ""
                 ).trim().toLowerCase(),
@@ -1213,29 +1222,52 @@ function getAutomatedCapturePreferences() {
                     ? { acquisition_method: acquisitionMethod }
                     : {})
             };
+            retainedAutomatedCaptureRequest = {
+                video_id: currentVideoId,
+                preferences,
+                source: "current_url"
+            };
+            captureRequestSource = "current_url";
+            return preferences;
         }
 
         if (
             earlyRequest &&
-            earlyRequest.video_id === getVideoId() &&
+            earlyRequest.video_id === currentVideoId &&
             earlyRequest.status === "captured" &&
             earlyRequest.preferences &&
             typeof earlyRequest.preferences === "object"
         ) {
+            retainedAutomatedCaptureRequest = {
+                video_id: currentVideoId,
+                preferences: earlyRequest.preferences,
+                source: "document_start_bootstrap"
+            };
             captureRequestSource = "document_start_bootstrap";
             return earlyRequest.preferences;
         }
 
         if (
+            retainedAutomatedCaptureRequest &&
+            retainedAutomatedCaptureRequest.video_id === currentVideoId
+        ) {
+            captureRequestSource =
+                retainedAutomatedCaptureRequest.source === "document_start_bootstrap"
+                    ? "document_start_bootstrap_reused"
+                    : "current_url_reused";
+            return retainedAutomatedCaptureRequest.preferences;
+        }
+
+        if (
             earlyRequest &&
-            earlyRequest.video_id === getVideoId() &&
+            earlyRequest.video_id === currentVideoId &&
             earlyRequest.status === "no_capture_parameters"
         ) {
             captureRequestSource = "document_start_no_capture_parameters";
             return null;
         }
 
-        if (earlyRequest && earlyRequest.video_id !== getVideoId()) {
+        if (earlyRequest && earlyRequest.video_id !== currentVideoId) {
             captureRequestSource = "document_start_bootstrap_video_mismatch";
         }
         return null;
@@ -1244,7 +1276,6 @@ function getAutomatedCapturePreferences() {
         return null;
     }
 }
-
 
 function hasAutomatedCaptureRequest() {
     return getAutomatedCapturePreferences() !== null;
