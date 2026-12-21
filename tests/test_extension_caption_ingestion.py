@@ -447,9 +447,17 @@ def test_po_token_fallback_runs_when_no_matching_tokenized_response_arrives():
         deadline,
     )
     assert fallback_branch > deadline
-    fallback_gate = main_world_capture.index("if (requirePoToken) {", fallback_branch)
-    assert fallback_gate > fallback_branch
-    assert "return await withIOSFallback({" in main_world_capture[fallback_branch:]
+    fallback_gate = main_world_capture.rfind(
+        "if (requirePoToken) {",
+        deadline,
+        fallback_branch,
+    )
+    assert deadline < fallback_gate < fallback_branch
+    fallback_return = main_world_capture.index(
+        "return await withIOSFallback({",
+        fallback_branch,
+    )
+    assert fallback_return > fallback_branch
     assert "return await withIOSFallback(unavailable);" in main_world_capture
     assert "if (requirePoToken && emptyResponses > 0) {\n                    const fallback" not in main_world_capture
 
