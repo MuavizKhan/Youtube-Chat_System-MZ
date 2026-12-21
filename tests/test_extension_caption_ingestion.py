@@ -450,12 +450,12 @@ def test_po_token_fallback_runs_when_no_matching_tokenized_response_arrives():
     assert "if (requirePoToken) {" in main_world_capture[fallback_branch:fallback_branch + 300]
     assert "return await withIOSFallback({" in main_world_capture[fallback_branch:]
     assert "return await withIOSFallback(unavailable);" in main_world_capture
-    assert "if (requirePoToken && emptyResponses > 0) {\\n                    const fallback" not in main_world_capture
+    assert "if (requirePoToken && emptyResponses > 0) {\n                    const fallback" not in main_world_capture
 
     helper_start = main_world_capture.index(
         "const withIOSFallback = async (result) =>"
     )
-    helper_end = main_world_capture.index("\\n                };", helper_start) + len("\\n                };")
+    helper_end = main_world_capture.index("\n                };", helper_start) + len("\n                };")
     fallback_helper = main_world_capture[helper_start:helper_end]
     node_test = f"""
 const requirePoToken = true;
