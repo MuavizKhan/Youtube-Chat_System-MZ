@@ -635,6 +635,37 @@ def test_read_extension_build_identity_reads_manifest_and_background_build_id(tm
     }
 
 
+def test_automation_profile_path_isolated_by_extension_build(tmp_path):
+    extension_path = tmp_path / "chrome-extension"
+    extension_path.mkdir()
+    (extension_path / "manifest.json").write_text(
+        json.dumps({"version": "1.5.5"}),
+        encoding="utf-8",
+    )
+    background_path = extension_path / "background.js"
+    background_path.write_text(
+        'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-transcript-panel-strict-discovery-20261220-r11";',
+        encoding="utf-8",
+    )
+
+    old_profile = intake.automation_profile_path(
+        extension_path,
+        profile_root=tmp_path / "profiles",
+    )
+    background_path.write_text(
+        'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-transcript-panel-language-confirmation-20261221-r13";',
+        encoding="utf-8",
+    )
+    new_profile = intake.automation_profile_path(
+        extension_path,
+        profile_root=tmp_path / "profiles",
+    )
+
+    assert old_profile != new_profile
+    assert old_profile.name.endswith("phase14-1-transcript-panel-strict-discovery-20261220-r11")
+    assert new_profile.name.endswith("phase14-1-transcript-panel-language-confirmation-20261221-r13")
+
+
 def test_verify_extension_service_worker_build_rejects_a_stale_persistent_profile(tmp_path):
     extension_path = tmp_path / "chrome-extension"
     extension_path.mkdir()
