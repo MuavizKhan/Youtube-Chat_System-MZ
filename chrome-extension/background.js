@@ -1777,7 +1777,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         indicator.getAttribute("aria-label") ||
                         indicator.getAttribute("title") ||
                         ""
-                    ).replace(/\\s+/g, " ").trim();
+                    ).replace(/\s+/g, " ").trim();
                 };
                 const findPanelTrack = (languageLabel) => {
                     const normalizedLabel = String(languageLabel || "").toLowerCase();
