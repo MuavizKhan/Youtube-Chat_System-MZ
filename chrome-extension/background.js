@@ -2218,18 +2218,18 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         } else {
                             raw = await response.text();
                             const normalizedDirectBody = raw
-                                .replace(/^\\uFEFF/, "")
+                                .replace(/^\uFEFF/, "")
                                 .trimStart();
                             const directLooksLikeHtml =
                                 responseContentType.includes("html") ||
-                                /^(?:<!doctype\\s+html\\b|<html\\b)/i.test(
+                                /^(?:<!doctype\s+html\b|<html\b)/i.test(
                                     normalizedDirectBody.slice(0, 1024)
                                 ) ||
-                                /<html(?:\\s|>)/i.test(normalizedDirectBody.slice(0, 1024));
+                                /<html(?:\s|>)/i.test(normalizedDirectBody.slice(0, 1024));
                             const directLooksLikeJson3 =
                                 normalizedDirectBody.startsWith("{");
                             const directLooksLikeTimedTextXml =
-                                /^(?:<\\?xml\\b[\\s\\S]*?\\?>\\s*)?<(?:transcript|timedtext)(?:\\s|>)/i.test(
+                                /^(?:<\?xml\b[\s\S]*?\?>\s*)?<(?:transcript|timedtext)(?:\s|>)/i.test(
                                     normalizedDirectBody
                                 );
                             if (
