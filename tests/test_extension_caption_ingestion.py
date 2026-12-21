@@ -461,7 +461,8 @@ def test_exact_track_request_is_snapshotted_before_youtube_rewrites_the_watch_ur
     assert "data-youtube-ai-chat-early-capture-request" in bootstrap
     assert "MutationObserver" in bootstrap
     assert "document_start_bootstrap" in content
-    assert "earlyRequest.video_id === getVideoId()" in content
+    assert "const currentVideoId = getVideoId();" in content
+    assert "earlyRequest.video_id === currentVideoId" in content
     assert "removeAttribute(EARLY_CAPTURE_REQUEST_ATTRIBUTE)" in content
     assert "capture_request_source: captureRequestSourceForRequest" in content
 
