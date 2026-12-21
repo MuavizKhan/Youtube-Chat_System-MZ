@@ -17,7 +17,7 @@ def test_extension_can_read_caption_tracks_in_the_youtube_page_world():
     assert "scripting" in manifest["permissions"]
     assert "https://www.youtube.com/*" in manifest["host_permissions"]
     assert "https://itunes.apple.com/*" in manifest["host_permissions"]
-    assert manifest["version"] == "1.5.5"
+    assert manifest["version"] == "1.5.6"
     assert "chrome.scripting.executeScript" in background
     assert 'world: "MAIN"' in background
     assert "playerCaptionsTracklistRenderer" in background
@@ -348,7 +348,7 @@ def test_capture_diagnostic_records_background_worker_build_identity():
     background = BACKGROUND.read_text(encoding="utf-8")
     content = (ROOT / "chrome-extension" / "content.js").read_text(encoding="utf-8")
 
-    assert 'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-transcript-panel-language-confirmation-20261221-r13"' in background
+    assert 'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-player-timedtext-ios-fallback-20261221-r14"' in background
     assert "globalThis.__YTAI_BACKGROUND_BUILD_ID = EXTENSION_BACKGROUND_BUILD_ID" in background
     assert "background_build_id: EXTENSION_BACKGROUND_BUILD_ID" in background
     assert "background_build_id: response?.background_build_id || null" in content
@@ -372,6 +372,31 @@ def test_ios_client_version_is_resolved_from_app_store_not_the_watch_page_web_co
     assert "expectedIOSClientVersion" in main_world_capture
     assert 'readConfig("INNERTUBE_CLIENT_VERSION")' not in main_world_capture
     assert 'readConfig("INNERTUBE_API_KEY")' not in main_world_capture
+
+
+@pytest.mark.unit
+def test_non_gated_direct_timedtext_failure_uses_exact_ios_fallback():
+    background = BACKGROUND.read_text(encoding="utf-8")
+
+    capture_start = background.index("async function fetchBrowserTranscriptFromTab(")
+    main_world_start = background.index('world: "MAIN"', capture_start)
+    main_world_end = background.index("    const mainFrameResult =", main_world_start)
+    main_world_capture = background[main_world_start:main_world_end]
+
+    direct_fallback = main_world_capture.index(
+        'responseSource = "youtube_timedtext_direct_fallback";'
+    )
+    ios_fallback = main_world_capture.index(
+        "const iosFallback = await fetchInnertubeTimedTextFallback(track);",
+        direct_fallback,
+    )
+    assert ios_fallback > direct_fallback
+    assert "directLooksLikeHtml" in main_world_capture
+    assert "directLooksLikeJson3" in main_world_capture
+    assert "directLooksLikeTimedTextXml" in main_world_capture
+    assert "youtube_innertube_ios_timedtext_fallback" in main_world_capture
+    assert "languageBase(candidate) !== targetLanguage" in main_world_capture
+    assert "(candidate?.kind === \"asr\") !== targetGenerated" in main_world_capture
 
 
 @pytest.mark.unit
@@ -411,7 +436,7 @@ def test_timedtext_interceptor_build_identity_is_passed_into_the_injected_main_w
         ROOT / "chrome-extension" / "timedtext_interceptor.js"
     ).read_text(encoding="utf-8")
 
-    expected_background_build = "phase14-1-transcript-panel-language-confirmation-20261221-r13"
+    expected_background_build = "phase14-1-player-timedtext-ios-fallback-20261221-r14"
     expected_interceptor_build = "phase14-1-innertube-ios-timedtext-20261219-r8"
     capture_start = background.index("async function fetchBrowserTranscriptFromTab(")
     main_world_start = background.index("    const results = await chrome.scripting.executeScript({", capture_start)
