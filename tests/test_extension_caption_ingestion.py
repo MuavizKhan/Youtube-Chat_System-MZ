@@ -1,4 +1,5 @@
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -17,7 +18,7 @@ def test_extension_can_read_caption_tracks_in_the_youtube_page_world():
     assert "scripting" in manifest["permissions"]
     assert "https://www.youtube.com/*" in manifest["host_permissions"]
     assert "https://itunes.apple.com/*" in manifest["host_permissions"]
-    assert manifest["version"] == "1.5.6"
+    assert manifest["version"] == "1.5.7"
     assert "chrome.scripting.executeScript" in background
     assert 'world: "MAIN"' in background
     assert "playerCaptionsTracklistRenderer" in background
@@ -348,7 +349,7 @@ def test_capture_diagnostic_records_background_worker_build_identity():
     background = BACKGROUND.read_text(encoding="utf-8")
     content = (ROOT / "chrome-extension" / "content.js").read_text(encoding="utf-8")
 
-    assert 'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-player-timedtext-ios-fallback-20261221-r14"' in background
+    assert 'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-player-timedtext-ios-no-response-fallback-20261221-r15"' in background
     assert "globalThis.__YTAI_BACKGROUND_BUILD_ID = EXTENSION_BACKGROUND_BUILD_ID" in background
     assert "background_build_id: EXTENSION_BACKGROUND_BUILD_ID" in background
     assert "background_build_id: response?.background_build_id || null" in content
@@ -422,10 +423,92 @@ def test_po_token_gated_web_track_falls_back_to_exact_ios_innertube_timedtext_tr
     assert 'timedTextUrl.searchParams.set("fmt", "json3")' in main_world_capture
     assert 'candidateUrl.searchParams.get("tlang")' in main_world_capture
     assert '(candidate?.kind === "asr") !== targetGenerated' in main_world_capture
-    assert "requirePoToken && emptyResponses > 0" in main_world_capture
+    assert "const withIOSFallback = async (result) =>" in main_world_capture
+    assert "Try the alternate exact-track client after any unsuccessful" in main_world_capture
+    assert "if (requirePoToken) {" in main_world_capture
     assert "fallbackDiagnostic" in main_world_capture
     assert "params:" not in main_world_capture
     assert 'source: "youtube_player_timedtext"' in main_world_capture
+
+
+@pytest.mark.unit
+def test_po_token_fallback_runs_when_no_matching_tokenized_response_arrives():
+    background = BACKGROUND.read_text(encoding="utf-8")
+    capture_start = background.index("async function fetchBrowserTranscriptFromTab(")
+    main_world_start = background.index('world: "MAIN"', capture_start)
+    main_world_end = background.index("    const mainFrameResult =", main_world_start)
+    main_world_capture = background[main_world_start:main_world_end]
+
+    deadline = main_world_capture.index(
+        "const deadline = Date.now() + (requirePoToken ? 9500 : 4000);"
+    )
+    fallback_branch = main_world_capture.index(
+        "// Try the alternate exact-track client after any unsuccessful",
+        deadline,
+    )
+    assert fallback_branch > deadline
+    assert "if (requirePoToken) {" in main_world_capture[fallback_branch:fallback_branch + 300]
+    assert "return await withIOSFallback({" in main_world_capture[fallback_branch:]
+    assert "return await withIOSFallback(unavailable);" in main_world_capture
+    assert "if (requirePoToken && emptyResponses > 0) {\\n                    const fallback" not in main_world_capture
+
+    helper_start = main_world_capture.index(
+        "const withIOSFallback = async (result) =>"
+    )
+    helper_end = main_world_capture.index("\\n                };", helper_start) + len("\\n                };")
+    fallback_helper = main_world_capture[helper_start:helper_end]
+    node_test = f"""
+const requirePoToken = true;
+const track = {{ languageCode: "ar", kind: "asr" }};
+let fallbackCalls = 0;
+const fetchInnertubeTimedTextFallback = async () => {{
+    fallbackCalls += 1;
+    return {{
+        response: {{ body: "json3-caption-body", status: 200 }},
+        diagnostic: "IOS InnerTube timed-text fallback succeeded."
+    }};
+}};
+{fallback_helper}
+(async () => {{
+    const noTokenizedResponse = await withIOSFallback({{
+        response: null,
+        matchedResponses: 0,
+        emptyResponses: 0,
+        interceptorAvailable: true
+    }});
+    if (fallbackCalls !== 1 || noTokenizedResponse.response?.body !== "json3-caption-body") {{
+        throw new Error("No-response PO-token path did not invoke or adopt the IOS fallback.");
+    }}
+
+    const successfulPlayerResponse = await withIOSFallback({{
+        response: {{ body: "player-caption-body" }},
+        matchedResponses: 1,
+        emptyResponses: 0
+    }});
+    if (fallbackCalls !== 1 || successfulPlayerResponse.response.body !== "player-caption-body") {{
+        throw new Error("A successful player response should not invoke the IOS fallback.");
+    }}
+
+    const terminalCaptureError = await withIOSFallback({{
+        response: null,
+        error: {{ code: "CAPTION_RESPONSE_TOO_LARGE" }}
+    }});
+    if (fallbackCalls !== 1 || terminalCaptureError.error?.code !== "CAPTION_RESPONSE_TOO_LARGE") {{
+        throw new Error("A terminal capture error should not invoke the IOS fallback.");
+    }}
+}})().catch((error) => {{
+    console.error(error);
+    process.exitCode = 1;
+}});
+"""
+    completed = subprocess.run(
+        ["node", "-e", node_test],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert completed.returncode == 0, completed.stderr or completed.stdout
 
 
 
@@ -436,7 +519,7 @@ def test_timedtext_interceptor_build_identity_is_passed_into_the_injected_main_w
         ROOT / "chrome-extension" / "timedtext_interceptor.js"
     ).read_text(encoding="utf-8")
 
-    expected_background_build = "phase14-1-player-timedtext-ios-fallback-20261221-r14"
+    expected_background_build = "phase14-1-player-timedtext-ios-no-response-fallback-20261221-r15"
     expected_interceptor_build = "phase14-1-innertube-ios-timedtext-20261219-r8"
     capture_start = background.index("async function fetchBrowserTranscriptFromTab(")
     main_world_start = background.index("    const results = await chrome.scripting.executeScript({", capture_start)
