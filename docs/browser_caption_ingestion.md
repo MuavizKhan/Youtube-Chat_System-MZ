@@ -201,3 +201,34 @@ parameters. The retained preferences are discarded when the active video ID
 changes. The diagnostic source is reported as
 `document_start_bootstrap_reused` or `current_url_reused` on such retries.
 This prevents a retry from silently becoming a generic ready-index check.
+
+## Exact transcript-panel language confirmation (2026-12-21; extension 1.5.5 / r13)
+
+A live Arabic publisher-uploaded capture attempt showed that YouTube could
+leave English transcript rows visible while the request asked for Arabic.
+The player caption selection alone is not sufficient proof that the rendered
+transcript panel has switched tracks. The previous implementation could use
+the player's selected track when the panel's own language label did not match,
+which risked indexing stale rows under the requested language.
+
+The r13 correction now reads the transcript panel's language indicator from
+its footer or an accessible language label. For exact-track requests, it waits
+up to five seconds for that indicator to match an available track of the
+requested language and generated/manual variant. A missing or conflicting
+panel language fails closed with `TRANSCRIPT_PANEL_TRACK_MISMATCH` and a
+bounded diagnostic containing only the panel language label and track-match
+metadata—not transcript text. The player's selected track is no longer used
+as a substitute for confirmation of the rows actually rendered in the panel.
+Non-exact interactive capture retains its existing player-selection behavior.
+
+- Extension version: `1.5.5`.
+- Background build: `phase14-1-transcript-panel-language-confirmation-20261221-r13`.
+- Timed-text interceptor remains unchanged at r8.
+- No transcript coverage threshold, corpus quota, embedding/chunking setting,
+  or backend indexing acceptance rule was relaxed.
+
+The previously observed `accepted / queued` attempt is not sufficient evidence
+that its visible English rows were Arabic. Treat that attempt as unverified;
+do not register the video as an accepted Arabic corpus candidate unless the
+staged and indexed files independently confirm the Arabic track, panel route,
+and matching fingerprint.

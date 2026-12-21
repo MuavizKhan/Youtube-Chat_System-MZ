@@ -19,7 +19,7 @@ importScripts("config.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-capture-request-bootstrap-20261221-r12";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-transcript-panel-language-confirmation-20261221-r13";
 const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
@@ -1762,6 +1762,33 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     return scrollable[0] || null;
                 };
 
+                // The player selection alone does not prove that the visible
+                // transcript rows have switched to that track. Read the
+                // transcript panel's own language indicator before accepting
+                // an exact-track capture.
+                const readPanelLanguage = (candidate) => {
+                    const indicator = candidate?.querySelector(
+                        "ytd-transcript-footer-renderer #label-text, " +
+                        "[aria-label*='transcript language' i]"
+                    );
+                    if (!indicator) return "";
+                    return String(
+                        indicator.textContent ||
+                        indicator.getAttribute("aria-label") ||
+                        indicator.getAttribute("title") ||
+                        ""
+                    ).replace(/\\s+/g, " ").trim();
+                };
+                const findPanelTrack = (languageLabel) => {
+                    const normalizedLabel = String(languageLabel || "").toLowerCase();
+                    if (!normalizedLabel) return null;
+                    return orderedTracks.find((track) => {
+                        const trackLabel = captionText(track).toLowerCase();
+                        return normalizedLabel.includes(trackLabel) ||
+                            trackLabel.includes(normalizedLabel);
+                    }) || null;
+                };
+
                 let panel = expandedPanel();
                 let openedPanel = false;
                 let clickedShowTranscript = false;
@@ -1973,16 +2000,34 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         ? Math.max(0, segments[index + 1].start - segment.start)
                         : 0
                 }));
-                const panelLanguage = panel.querySelector(
-                    "ytd-transcript-footer-renderer #label-text, " +
-                    "[aria-label*='transcript language' i]"
-                )?.textContent?.trim() || "";
-                const panelSelectedTrack = orderedTracks.find((track) => {
-                    const label = captionText(track).toLowerCase();
-                    const panelLabel = panelLanguage.toLowerCase();
-                    return panelLabel &&
-                        (panelLabel.includes(label) || label.includes(panelLabel));
-                });
+                let panelLanguage = readPanelLanguage(panel);
+                let panelSelectedTrack = findPanelTrack(panelLanguage);
+                const panelConfirmsRequestedTrack = () => Boolean(
+                    panelLanguage &&
+                    panelSelectedTrack &&
+                    languageBase(panelSelectedTrack) === requestedLanguage &&
+                    (
+                        requestedGenerated === null ||
+                        (panelSelectedTrack.kind === "asr") === requestedGenerated
+                    )
+                );
+
+                // The panel may still be rendering the previous transcript
+                // after the player caption option changes. Allow its own
+                // language indicator time to catch up, but never substitute
+                // the player's selected-track state for panel confirmation.
+                const panelTrackConfirmationDeadline = Date.now() + 5000;
+                while (
+                    requestedLanguage &&
+                    !panelConfirmsRequestedTrack() &&
+                    Date.now() < panelTrackConfirmationDeadline
+                ) {
+                    await delay(250);
+                    panel = expandedPanel() || panel;
+                    panelLanguage = readPanelLanguage(panel);
+                    panelSelectedTrack = findPanelTrack(panelLanguage);
+                }
+
                 const playerSelectedMatch = playerSelectedTrack &&
                     orderedTracks.find((track) =>
                         playerSelectedTrack.languageCode === track.languageCode &&
@@ -1995,13 +2040,14 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             playerSelectedTrack.vssId === track.vssId
                         )
                     );
-                const selectedTrack = panelSelectedTrack ||
-                    playerSelectedMatch ||
-                    (requestedLanguage ? null : orderedTracks[0] || null);
+                const selectedTrack = requestedLanguage
+                    ? panelSelectedTrack
+                    : panelSelectedTrack || playerSelectedMatch || orderedTracks[0] || null;
 
                 if (
                     requestedLanguage &&
                     (
+                        !panelConfirmsRequestedTrack() ||
                         !selectedTrack ||
                         languageBase(selectedTrack) !== requestedLanguage ||
                         (
@@ -2013,7 +2059,19 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     return {
                         ok: false,
                         code: "TRANSCRIPT_PANEL_TRACK_MISMATCH",
-                        message: "The rendered transcript panel did not confirm the requested caption language and variant."
+                        message: panelLanguage
+                            ? "The transcript panel reported '" + panelLanguage +
+                                "' and did not confirm the requested caption language and variant."
+                            : "The transcript panel did not expose a language label to confirm the requested caption language and variant.",
+                        browser_diagnostic: {
+                            panel_language: panelLanguage || null,
+                            requested_language: requestedLanguage,
+                            requested_generated: requestedGenerated,
+                            panel_track_label_match: Boolean(panelSelectedTrack),
+                            player_selected_language_code:
+                                playerSelectedMatch?.languageCode || null,
+                            player_selected_kind: playerSelectedMatch?.kind || null
+                        }
                     };
                 }
 

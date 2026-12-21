@@ -260,3 +260,25 @@ active video ID changes. Retry diagnostics use
 `document_start_bootstrap_reused` or `current_url_reused`; a retry must
 still pass the normal background validation and live transcript/index
 acceptance checks.
+
+### Exact transcript-panel language confirmation (2026-12-21; extension 1.5.5 / r13)
+
+A live attempt for an Arabic publisher-uploaded track showed English transcript
+rows in YouTube's rendered panel even though the extension had selected the
+requested Arabic player track. Review found that the panel capture accepted
+the player's selected track when the panel's own language indicator did not
+match. This could mislabel stale English rows as Arabic.
+
+The r13 correction requires the rendered transcript panel's own language
+indicator to match the requested caption language and generated/manual
+variant. The extension waits up to five seconds for the panel label to catch
+up with the player selection, then fails closed with
+`TRANSCRIPT_PANEL_TRACK_MISMATCH` if the label is absent or does not match.
+The failure diagnostic reports the panel label and non-text track identity
+only. Extension version `1.5.5`; background build
+`phase14-1-transcript-panel-language-confirmation-20261221-r13`; timed-text interceptor remains r8.
+
+The earlier `accepted / queued` response is not proof that the captured rows
+were Arabic. Re-check the staged transcript and index metadata after reloading
+the updated extension. Do not count an English transcript as an Arabic corpus
+candidate or modify the frozen corpus gates.
