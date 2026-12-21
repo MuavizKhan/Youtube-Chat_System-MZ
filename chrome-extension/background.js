@@ -19,7 +19,7 @@ importScripts("config.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-transcript-panel-language-confirmation-20261221-r13";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-player-timedtext-ios-fallback-20261221-r14";
 const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
@@ -2173,16 +2173,88 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             clearTimeout(timeoutId);
                         }
 
-                        if (!response.ok) {
-                            failures.push("HTTP " + response.status);
-                            continue;
-                        }
-                        raw = await response.text();
                         responseContentType = String(
                             response.headers.get("content-type") || ""
                         ).split(";", 1)[0].trim().toLowerCase().slice(0, 80);
                         responseStatus = response.status;
                         responseSource = "youtube_timedtext_direct_fallback";
+
+                        const adoptIOSFallback = async (directFailure) => {
+                            const iosFallback = await fetchInnertubeTimedTextFallback(track);
+                            if (iosFallback.error) {
+                                return { ok: false, error: iosFallback.error };
+                            }
+                            if (!iosFallback.response) {
+                                failures.push(directFailure);
+                                failures.push(
+                                    iosFallback.diagnostic ||
+                                    "The exact-track IOS timed-text fallback was unavailable."
+                                );
+                                return { ok: false };
+                            }
+                            raw = iosFallback.response.body;
+                            responseContentType = iosFallback.response.contentType;
+                            responseStatus = iosFallback.response.status;
+                            responseSource = "youtube_innertube_ios_timedtext_fallback";
+                            return { ok: true };
+                        };
+
+                        if (!response.ok) {
+                            const adopted = await adoptIOSFallback(
+                                "The direct WEB timed-text request returned HTTP " +
+                                response.status + " (" +
+                                (responseContentType || "unknown content type") + ")."
+                            );
+                            if (adopted.error) {
+                                return {
+                                    ok: false,
+                                    code: adopted.error.code,
+                                    message: adopted.error.message
+                                };
+                            }
+                            if (!adopted.ok) {
+                                continue;
+                            }
+                        } else {
+                            raw = await response.text();
+                            const normalizedDirectBody = raw
+                                .replace(/^\\uFEFF/, "")
+                                .trimStart();
+                            const directLooksLikeHtml =
+                                responseContentType.includes("html") ||
+                                /^(?:<!doctype\\s+html\\b|<html\\b)/i.test(
+                                    normalizedDirectBody.slice(0, 1024)
+                                ) ||
+                                /<html(?:\\s|>)/i.test(normalizedDirectBody.slice(0, 1024));
+                            const directLooksLikeJson3 =
+                                normalizedDirectBody.startsWith("{");
+                            const directLooksLikeTimedTextXml =
+                                /^(?:<\\?xml\\b[\\s\\S]*?\\?>\\s*)?<(?:transcript|timedtext)(?:\\s|>)/i.test(
+                                    normalizedDirectBody
+                                );
+                            if (
+                                !normalizedDirectBody ||
+                                directLooksLikeHtml ||
+                                (!directLooksLikeJson3 && !directLooksLikeTimedTextXml)
+                            ) {
+                                const adopted = await adoptIOSFallback(
+                                    "The direct WEB timed-text response was unusable " +
+                                    "(content type: " +
+                                    (responseContentType || "unknown") +
+                                    "; empty, HTML, or unrecognized body)."
+                                );
+                                if (adopted.error) {
+                                    return {
+                                        ok: false,
+                                        code: adopted.error.code,
+                                        message: adopted.error.message
+                                    };
+                                }
+                                if (!adopted.ok) {
+                                    continue;
+                                }
+                            }
+                        }
                     }
 
                     if (responseStatus < 200 || responseStatus >= 300) {
