@@ -1038,10 +1038,10 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                 return snippets;
             };
 
-            // YouTube's WEB player can return empty HTTP 200 responses for exp=xpe
-            // captions even when it emits token-bearing requests. In that case, ask the
-            // page's own InnerTube endpoint for the same player track using its current
-            // IOS client context, then fetch the matching clean timed-text URL.
+            // YouTube may not deliver a usable exp=xpe response to the browser
+            // interceptor, including when no token-bearing request is observed. Ask
+            // the page's own InnerTube endpoint for the same player track using its
+            // current IOS client context, then fetch the matching clean timed-text URL.
             const fetchInnertubeTimedTextFallback = async (track) => {
                 const readConfig = (key) => {
                     try {
