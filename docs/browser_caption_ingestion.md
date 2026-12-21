@@ -108,3 +108,83 @@ A MAIN-world function injected with `chrome.scripting.executeScript` is serializ
 - Extension version 1.5.3; background build ID `phase14-1-transcript-panel-strict-discovery-20261220-r11`. The timed-text interceptor remains build r8 because its implementation did not change.
 
 - An expanded but empty, explicitly identified transcript panel does not suppress transcript-button discovery; unrelated expanded panels are ignored. The capture flow closes a panel only when it clicked the visible Show transcript control itself.
+
+
+## Early exact-track request handoff (2026-12-21)
+
+### Why this exists
+
+Phase 14.1 sends exact-track capture preferences in the YouTube watch URL:
+`ytai_capture_language`, `ytai_capture_generated`, and
+`ytai_capture_method`. The original content script read these values only
+when its normal UI script ran at `document_idle`. In a live manual retry,
+the address bar no longer contained those parameters by the time the content
+script diagnostic was inspected. The request therefore appeared as
+`requested_capture: null`. Because the video already had a ready index, the
+service worker correctly took its existing-index shortcut and returned
+`ready` without attempting a new transcript acquisition.
+
+The post-load URL alone does not establish whether the parameters were removed
+by an HTTP redirect or by YouTube's client-side URL normalization. The fix
+therefore captures the initial URL at the earliest extension injection point,
+rather than depending on which normalization mechanism is responsible.
+
+### How the handoff works
+
+- `capture_request_bootstrap.js` runs in the extension's isolated world at
+  `document_start`, before YouTube's page scripts. It snapshots only the
+  current video ID and the three allowlisted capture preferences.
+- The bootstrap publishes a small JSON payload in a dedicated DOM data
+  attribute. It does not store the complete URL, cookies, caption text or
+  authentication material.
+- The existing `content.js` remains at `document_idle`. It first honours
+  capture parameters still present in the live URL (for later SPA
+  navigations); otherwise it consumes and removes the early snapshot.
+- The snapshot is accepted only when its video ID matches the active video.
+  The preferences are passed through the existing `prepare_index` message.
+- The service worker remains responsible for validating the language,
+  generated/manual flag and supported acquisition method. Exact-track
+  requests continue to fail closed. The ready-index shortcut is not relaxed.
+
+The capture diagnostic now includes `capture_request_source`:
+- `current_url`: parameters remained in the URL until the content script ran.
+- `document_start_bootstrap`: parameters were captured before page scripts
+  rewrote the URL.
+- `document_start_no_capture_parameters`: no exact-track parameters were
+  present at the earliest extension injection point.
+- `document_start_bootstrap_missing` or
+  `document_start_bootstrap_video_mismatch`: the expected early payload was
+  unavailable or belonged to another video; do not treat the request as
+  accepted.
+
+### Manual verification
+
+1. Reload the unpacked extension from this branch. The expected package is
+   version `1.5.4`, background build
+   `phase14-1-capture-request-bootstrap-20261221-r12`.
+2. Open a fresh tab with an exact-track URL, for example:
+
+   ```text
+   https://www.youtube.com/watch?v=h4Uu5eyN6VU&ytai_capture_language=ar&ytai_capture_generated=false&ytai_capture_method=youtube_transcript_panel
+   ```
+
+3. Even when YouTube later removes the custom parameters from the address
+   bar, inspect the page's
+   `data-youtube-ai-chat-capture-preparation` diagnostic. It must show
+   `requested_capture.language = "ar"`,
+   `requested_capture.generated = false`,
+   `requested_capture.acquisition_method = "youtube_transcript_panel"`,
+   and `capture_request_source = "document_start_bootstrap"`.
+4. Confirm the backend receives
+   `POST /index/browser-transcript`. A successful panel capture must produce
+   both staged transcript and index metadata with
+   `acquisition_method = "youtube_transcript_panel"` and matching
+   fingerprints.
+5. A UI `Ready` label by itself is not route evidence. If the diagnostic says
+   `document_start_no_capture_parameters`, the request was already absent
+   when the extension first ran; the panel route has not been tested, and the
+   browser redirect/navigation path must be investigated separately.
+
+This fix changes only the request handoff and diagnostics. It does not modify
+transcript-panel discovery, timeline coverage, language/variant validation,
+indexing, embeddings, chunking or answer generation.

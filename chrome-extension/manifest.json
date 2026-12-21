@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "YouTube AI Chat",
-  "version": "1.5.3",
+  "version": "1.5.4",
   "description": "Chat with YouTube videos using a local RAG-powered AI backend.",
   "action": {
     "default_title": "Toggle YouTube AI Chat"
@@ -27,6 +27,16 @@
       ],
       "run_at": "document_start",
       "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://www.youtube.com/*"
+      ],
+      "js": [
+        "capture_request_bootstrap.js"
+      ],
+      "run_at": "document_start",
+      "world": "ISOLATED"
     },
     {
       "matches": [

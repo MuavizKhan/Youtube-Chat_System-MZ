@@ -204,3 +204,47 @@ The intake driver supports explicit `--exclude-video-id` flags and remembers non
 ### Transcript-panel staging timeout alignment (2026-12-19)
 
 The automated intake now scales the staging wait to the extension's duration-based transcript-panel scroll budget (up to four minutes) plus a 30-second margin. Player timed-text captures retain the configured timeout. The runner also stops waiting as soon as the content script reports an explicit extension-side preparation failure, preserving the returned error code/message in the attempt log rather than spending the full timeout on candidates with no transcript panel.
+
+
+### Early exact-track request handoff (2026-12-21; extension 1.5.4 / r12)
+
+A live manual retry exposed a request-handoff gap: after the YouTube page
+finished loading, the address bar no longer contained the internal
+`ytai_capture_language`, `ytai_capture_generated` and
+`ytai_capture_method` query values. The `document_idle` content script
+therefore recorded `requested_capture: null`. Because the video's index was
+already ready, the service worker correctly returned the existing index
+without executing the requested transcript-panel acquisition. The visible
+`Ready` UI state was accurate for index availability, but it did not prove
+that the requested acquisition route had run.
+
+The exact mechanism that removed the parameters (HTTP redirect versus
+client-side URL normalization) was not established from the post-load address
+bar alone. Extension version 1.5.4 adds an isolated-world
+`capture_request_bootstrap.js` content script at `document_start`. It
+snapshots the initial video ID and the three allowlisted request preferences
+before page scripts execute, then publishes a small DOM data attribute for
+the later `document_idle` UI script. The UI script consumes and removes that
+payload only when its video ID matches the active video. Current-URL
+parameters remain preferred for later YouTube SPA navigations.
+
+The payload contains no complete URL, cookies, transcript text or
+authentication material. The existing service-worker preference validator,
+exact-track checks, fail-closed behavior and ready-index semantics are
+unchanged. The capture diagnostic adds `capture_request_source` so a future
+operator can distinguish an early snapshot from parameters that remained in
+the URL or were already absent at document start.
+
+**Required verification before treating this blocker as resolved:** reload
+the unpacked 1.5.4 extension, retry one exact Arabic publisher-uploaded panel
+request, confirm the diagnostic contains the exact requested preferences and
+`capture_request_source = "document_start_bootstrap"`, then verify a new
+`POST /index/browser-transcript`, panel-route values in both staged and
+indexed metadata, and fingerprint equality. A `Ready` label or an existing
+`youtube_player_timedtext` index is not sufficient. If the diagnostic reports
+`document_start_no_capture_parameters`, the parameters were absent before
+the extension's earliest injection point and the request transport must be
+investigated further.
+
+This handoff patch does not relax the 30-video corpus, per-language route
+quotas, transcript completeness, exact-track or indexing acceptance gates.

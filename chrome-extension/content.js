@@ -61,6 +61,9 @@ let isRequestInProgress = false;
 let activeRequestId = 0;
 
 const MAX_CONVERSATION_HISTORY = 6;
+const EARLY_CAPTURE_REQUEST_ATTRIBUTE =
+    "data-youtube-ai-chat-early-capture-request";
+let captureRequestSource = "not_checked";
 
 let conversationHistory = [];
 
@@ -1159,6 +1162,7 @@ function pollIndexStatus(
 
 
 function getAutomatedCapturePreferences() {
+    captureRequestSource = "document_start_bootstrap_missing";
     try {
         const pageUrl = new URL(window.location.href);
         const parameterNames = [
@@ -1166,26 +1170,77 @@ function getAutomatedCapturePreferences() {
             "ytai_capture_generated",
             "ytai_capture_method"
         ];
-        if (!parameterNames.some((name) => pageUrl.searchParams.has(name))) {
+        const hasCurrentUrlParameters = parameterNames.some(
+            (name) => pageUrl.searchParams.has(name)
+        );
+
+        // Consume the document_start snapshot once. The payload is scoped to
+        // the video ID seen before YouTube can rewrite the visible watch URL.
+        let earlyRequest = null;
+        const earlyRequestRoot = document.documentElement;
+        const earlyRequestRaw = earlyRequestRoot?.getAttribute(
+            EARLY_CAPTURE_REQUEST_ATTRIBUTE
+        );
+        if (earlyRequestRaw) {
+            earlyRequestRoot.removeAttribute(EARLY_CAPTURE_REQUEST_ATTRIBUTE);
+            try {
+                earlyRequest = JSON.parse(earlyRequestRaw);
+            } catch (_error) {
+                earlyRequest = null;
+            }
+        }
+
+        // Prefer live URL parameters for later YouTube SPA navigations. The
+        // early snapshot is the fallback for the initial document only.
+        if (hasCurrentUrlParameters) {
+            captureRequestSource = "current_url";
+            const generatedValue = pageUrl.searchParams.get(
+                "ytai_capture_generated"
+            );
+            const acquisitionMethod = String(
+                pageUrl.searchParams.get("ytai_capture_method") || ""
+            ).trim();
+            return {
+                language: String(
+                    pageUrl.searchParams.get("ytai_capture_language") || ""
+                ).trim().toLowerCase(),
+                generated: generatedValue === "true"
+                    ? true
+                    : generatedValue === "false"
+                        ? false
+                        : null,
+                ...(acquisitionMethod
+                    ? { acquisition_method: acquisitionMethod }
+                    : {})
+            };
+        }
+
+        if (
+            earlyRequest &&
+            earlyRequest.video_id === getVideoId() &&
+            earlyRequest.status === "captured" &&
+            earlyRequest.preferences &&
+            typeof earlyRequest.preferences === "object"
+        ) {
+            captureRequestSource = "document_start_bootstrap";
+            return earlyRequest.preferences;
+        }
+
+        if (
+            earlyRequest &&
+            earlyRequest.video_id === getVideoId() &&
+            earlyRequest.status === "no_capture_parameters"
+        ) {
+            captureRequestSource = "document_start_no_capture_parameters";
             return null;
         }
 
-        const generatedValue = pageUrl.searchParams.get("ytai_capture_generated");
-        const acquisitionMethod = String(
-            pageUrl.searchParams.get("ytai_capture_method") || ""
-        ).trim();
-        return {
-            language: String(
-                pageUrl.searchParams.get("ytai_capture_language") || ""
-            ).trim().toLowerCase(),
-            generated: generatedValue === "true"
-                ? true
-                : generatedValue === "false"
-                    ? false
-                    : null,
-            ...(acquisitionMethod ? { acquisition_method: acquisitionMethod } : {})
-        };
+        if (earlyRequest && earlyRequest.video_id !== getVideoId()) {
+            captureRequestSource = "document_start_bootstrap_video_mismatch";
+        }
+        return null;
     } catch (_error) {
+        captureRequestSource = "capture_request_read_failed";
         return null;
     }
 }
@@ -1214,6 +1269,7 @@ function requestIndexPreparation(videoId) {
     }
 
     const capturePreferences = getAutomatedCapturePreferences();
+    const captureRequestSourceForRequest = captureRequestSource;
     const automatedCaptureRequested = capturePreferences !== null;
     const preparationKey = videoId + ":" + JSON.stringify(capturePreferences || {});
     if (
@@ -1235,6 +1291,7 @@ function requestIndexPreparation(videoId) {
     writeCapturePreparationDiagnostic({
         video_id: videoId,
         requested_capture: capturePreferences,
+        capture_request_source: captureRequestSourceForRequest,
         status: "request_sent"
     });
     updateIndexStatus(videoId, "preparing");
@@ -1253,6 +1310,7 @@ function requestIndexPreparation(videoId) {
             writeCapturePreparationDiagnostic({
                 video_id: videoId,
                 requested_capture: capturePreferences,
+                capture_request_source: captureRequestSourceForRequest,
                 status: runtimeError
                     ? "runtime_error"
                     : response?.success === true

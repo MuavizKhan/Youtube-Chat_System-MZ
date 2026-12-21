@@ -17,7 +17,7 @@ def test_extension_can_read_caption_tracks_in_the_youtube_page_world():
     assert "scripting" in manifest["permissions"]
     assert "https://www.youtube.com/*" in manifest["host_permissions"]
     assert "https://itunes.apple.com/*" in manifest["host_permissions"]
-    assert manifest["version"] == "1.5.3"
+    assert manifest["version"] == "1.5.4"
     assert "chrome.scripting.executeScript" in background
     assert 'world: "MAIN"' in background
     assert "playerCaptionsTracklistRenderer" in background
@@ -337,7 +337,7 @@ def test_capture_diagnostic_records_background_worker_build_identity():
     background = BACKGROUND.read_text(encoding="utf-8")
     content = (ROOT / "chrome-extension" / "content.js").read_text(encoding="utf-8")
 
-    assert 'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-transcript-panel-strict-discovery-20261220-r11"' in background
+    assert 'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-capture-request-bootstrap-20261221-r12"' in background
     assert "globalThis.__YTAI_BACKGROUND_BUILD_ID = EXTENSION_BACKGROUND_BUILD_ID" in background
     assert "background_build_id: EXTENSION_BACKGROUND_BUILD_ID" in background
     assert "background_build_id: response?.background_build_id || null" in content
@@ -400,7 +400,7 @@ def test_timedtext_interceptor_build_identity_is_passed_into_the_injected_main_w
         ROOT / "chrome-extension" / "timedtext_interceptor.js"
     ).read_text(encoding="utf-8")
 
-    expected_background_build = "phase14-1-transcript-panel-strict-discovery-20261220-r11"
+    expected_background_build = "phase14-1-capture-request-bootstrap-20261221-r12"
     expected_interceptor_build = "phase14-1-innertube-ios-timedtext-20261219-r8"
     capture_start = background.index("async function fetchBrowserTranscriptFromTab(")
     main_world_start = background.index("    const results = await chrome.scripting.executeScript({", capture_start)
@@ -420,3 +420,59 @@ def test_timedtext_interceptor_build_identity_is_passed_into_the_injected_main_w
     assert "interceptor.build_id !== expectedInterceptorBuildId" in injected_capture
     assert "interceptor.build_id !== TIMEDTEXT_INTERCEPTOR_BUILD_ID" not in injected_capture
 
+
+
+
+@pytest.mark.unit
+def test_exact_track_request_is_snapshotted_before_youtube_rewrites_the_watch_url():
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    bootstrap = (
+        ROOT / "chrome-extension" / "capture_request_bootstrap.js"
+    ).read_text(encoding="utf-8")
+    content = (
+        ROOT / "chrome-extension" / "content.js"
+    ).read_text(encoding="utf-8")
+
+    bootstrap_entry = next(
+        entry for entry in manifest["content_scripts"]
+        if "capture_request_bootstrap.js" in entry.get("js", [])
+    )
+    content_entry = next(
+        entry for entry in manifest["content_scripts"]
+        if "content.js" in entry.get("js", [])
+    )
+
+    assert bootstrap_entry["matches"] == ["https://www.youtube.com/*"]
+    assert bootstrap_entry["run_at"] == "document_start"
+    assert bootstrap_entry["world"] == "ISOLATED"
+    assert content_entry.get("run_at", "document_idle") == "document_idle"
+
+    for parameter in (
+        "ytai_capture_language",
+        "ytai_capture_generated",
+        "ytai_capture_method",
+    ):
+        assert parameter in bootstrap
+
+    assert "new URL(window.location.href)" in bootstrap
+    assert '"status": "captured"' in bootstrap
+    assert '"status": "no_capture_parameters"' in bootstrap
+    assert "data-youtube-ai-chat-early-capture-request" in bootstrap
+    assert "MutationObserver" in bootstrap
+    assert "document_start_bootstrap" in content
+    assert "earlyRequest.video_id === getVideoId()" in content
+    assert "removeAttribute(EARLY_CAPTURE_REQUEST_ATTRIBUTE)" in content
+    assert "capture_request_source: captureRequestSourceForRequest" in content
+
+
+@pytest.mark.unit
+def test_capture_request_diagnostic_distinguishes_early_snapshot_from_live_url():
+    content = (
+        ROOT / "chrome-extension" / "content.js"
+    ).read_text(encoding="utf-8")
+
+    assert 'captureRequestSource = "current_url"' in content
+    assert 'captureRequestSource = "document_start_bootstrap"' in content
+    assert 'captureRequestSource = "document_start_no_capture_parameters"' in content
+    assert 'captureRequestSource = "document_start_bootstrap_missing"' in content
+    assert "capture_request_source: captureRequestSourceForRequest" in content
