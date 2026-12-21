@@ -233,3 +233,35 @@ that its visible English rows were Arabic. Treat that attempt as unverified;
 do not register the video as an accepted Arabic corpus candidate unless the
 staged and indexed files independently confirm the Arabic track, panel route,
 and matching fingerprint.
+
+
+### PO-token no-response fallback (2026-12-21; extension 1.5.7 / r15)
+
+A live Phase 14.1 intake failure showed that an `exp=xpe` track can produce
+no matching token-bearing interceptor response at all. The interceptor
+intentionally ignores token-less requests, so this state can have both
+`matchedResponses = 0` and `emptyResponses = 0`. The r14 fallback condition
+only ran when `emptyResponses > 0`, leaving this no-response state without an
+alternate-client attempt.
+
+The r15 correction invokes the existing exact-track iOS InnerTube fallback
+after the bounded player-capture wait whenever a gated track still has no
+usable response, including the zero-matching-response case. If the interceptor
+is unavailable or its build identity does not match, the extension attempts
+the same fallback immediately rather than returning without an alternate
+client attempt. A successful player response is retained as-is, and terminal
+capture errors such as an oversized body remain fail-closed.
+
+The iOS fallback continues to verify the returned video identity, requested
+language, generated/manual variant, translation language, and same-origin
+timed-text URL before accepting JSON3 captions. The recorded acquisition
+route remains `youtube_player_timedtext`; the transcript-panel route remains
+separate. The interceptor's token filtering, capture queue, source
+provenance, corpus requirements, transcript validation, indexing, and
+fingerprint acceptance rules are unchanged.
+
+- Extension version: `1.5.7`.
+- Background build ID:
+  `phase14-1-player-timedtext-ios-no-response-fallback-20261221-r15`.
+- Timed-text interceptor remains build
+  `phase14-1-innertube-ios-timedtext-20261219-r8`.
