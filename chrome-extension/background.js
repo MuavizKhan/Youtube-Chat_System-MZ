@@ -1327,7 +1327,14 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                 };
                 const interceptor = window.__YTAI_TIMEDTEXT_CAPTURE_V1__;
                 const withIOSFallback = async (result) => {
-                    if (!requirePoToken) return result;
+                    if (
+                        !requirePoToken ||
+                        result.response ||
+                        result.error ||
+                        result.videoChanged
+                    ) {
+                        return result;
+                    }
 
                     // The interceptor intentionally ignores token-less xpe requests.
                     // Therefore, no matching response can arrive without an empty
