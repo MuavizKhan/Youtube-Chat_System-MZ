@@ -230,9 +230,12 @@ def test_player_duration_prefilter_does_not_replace_caption_span_acceptance():
         "transcript_acquisition_method": "youtube_transcript_panel",
         "transcript_timeline_span_seconds": 1799.9,
     }
-    passed, _detail, method = intake.validate_observed_index(metadata, slot)
+    passed, detail, method = intake.validate_observed_index(metadata, slot)
     assert passed is False
-    assert method is None
+    assert "not 'long'" in detail
+    # The validator intentionally preserves the observed acquisition method
+    # for timeline failures; only the overall acceptance result must be false.
+    assert method == "youtube_transcript_panel"
 
 
 @pytest.mark.parametrize(
