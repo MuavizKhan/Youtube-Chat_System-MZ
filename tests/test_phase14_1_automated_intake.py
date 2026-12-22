@@ -48,6 +48,32 @@ def test_candidate_search_query_rejects_unknown_timeline_class():
         )
 
 
+def test_arabic_long_news_query_uses_news_specific_terms_not_lesson_terms():
+    query = intake.build_candidate_search_query(
+        "ar",
+        "news_explainers",
+        "long",
+    )
+
+    assert query == (
+        "نشرة إخبارية كاملة باللغة العربية تحليل إخباري "
+        "تغطية إخبارية برنامج إخباري كامل"
+    )
+    assert "درس" not in query
+    assert "محاضرة" not in query
+
+
+def test_youtube_search_url_applies_long_duration_filter_only_when_requested():
+    from urllib.parse import parse_qs, urlparse
+
+    long_url = intake.build_youtube_search_url("Arabic full news", long_only=True)
+    short_url = intake.build_youtube_search_url("Arabic news", long_only=False)
+
+    assert parse_qs(urlparse(long_url).query)["sp"] == ["EgIYAg=="]
+    assert "sp" not in parse_qs(urlparse(short_url).query)
+    assert parse_qs(urlparse(long_url).query)["search_query"] == ["Arabic full news"]
+
+
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
@@ -294,7 +320,12 @@ def test_wait_for_staged_capture_stops_on_explicit_extension_failure(monkeypatch
 
 
 def test_prior_candidate_exclusions_are_scoped_to_track_route_and_permanent_failures(tmp_path):
+    current_extension_identity = {
+        "extension_version": "1.5.7",
+        "background_build_id": "phase14-1-player-timedtext-ios-no-response-fallback-20261221-r15",
+    }
     report = {
+        "extension_identity": current_extension_identity,
         "attempt_log": [
             {
                 "case_id": "U14-03",
@@ -357,16 +388,57 @@ def test_prior_candidate_exclusions_are_scoped_to_track_route_and_permanent_fail
         encoding="utf-8",
     )
 
+    # Same track/route failure from an older extension build must be retried.
+    older_build_report = {
+        "extension_identity": {
+            "extension_version": "1.5.7",
+            "background_build_id": "phase14-1-transcript-panel-strict-discovery-20261220-r11",
+        },
+        "attempt_log": [{
+            "case_id": "U14-03",
+            "video_id": "ZYXWVUTSRQP",
+            "stage": "browser_stage",
+            "acquisition_method": "youtube_transcript_panel",
+            "language_code": "en",
+            "expected_generated": True,
+            "failure_code": "NO_TRANSCRIPT_CONTROL",
+        }],
+    }
+    (tmp_path / "phase14_1_automated_intake_older_build.json").write_text(
+        json.dumps(older_build_report),
+        encoding="utf-8",
+    )
+
+    # Legacy reports with no build identity are ambiguous and must not suppress.
+    legacy_report = {
+        "attempt_log": [{
+            "case_id": "U14-03",
+            "video_id": "ABCDEFGHIJK",
+            "stage": "browser_stage",
+            "acquisition_method": "youtube_transcript_panel",
+            "language_code": "en",
+            "expected_generated": True,
+            "failure_code": "NO_TRANSCRIPT_CONTROL",
+        }],
+    }
+    (tmp_path / "phase14_1_automated_intake_legacy.json").write_text(
+        json.dumps(legacy_report),
+        encoding="utf-8",
+    )
+
     excluded = intake.load_prior_candidate_exclusions(
         tmp_path,
         language_code="en",
         expected_generated=True,
         acquisition_method="youtube_transcript_panel",
+        extension_identity=current_extension_identity,
     )
 
     assert excluded == {"E4KANa7aIHI"}
     assert "pqrstuvwxyz" not in excluded  # publisher-uploaded is a different track variant
     assert "BCDEFGHIJKL" not in excluded  # legacy r10 panel classification is not trusted
+    assert "ZYXWVUTSRQP" not in excluded  # an older extension build is retryable
+    assert "ABCDEFGHIJK" not in excluded  # an unversioned legacy report is ambiguous
 
 
 def test_prior_candidate_exclusions_ignore_malformed_reports_and_retryable_failures(tmp_path):
@@ -403,6 +475,10 @@ def test_prior_candidate_exclusions_ignore_malformed_reports_and_retryable_failu
         language_code="en",
         expected_generated=True,
         acquisition_method="youtube_transcript_panel",
+        extension_identity={
+            "extension_version": "1.5.7",
+            "background_build_id": "phase14-1-player-timedtext-ios-no-response-fallback-20261221-r15",
+        },
     ) == set()
 
 

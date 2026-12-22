@@ -78,6 +78,9 @@ TIMELINE_LIMITS = {"short_max": 600, "long_min": 1800}
 # Player duration is a coarse impossibility bound only. The small tail allowance
 # avoids rejecting boundary cases where the last caption extends past runtime.
 DURATION_FILTER_TAIL_TOLERANCE_SECONDS = 10
+# YouTube's internal duration token is used only to improve discovery. It is
+# not an acceptance rule and may change without notice.
+YOUTUBE_LONG_DURATION_FILTER = "EgIYAg=="
 # Only the new r11 code is a stable "no UI" result. The r10
 # NO_TRANSCRIPT_PANEL classification was ambiguous because its sole-expanded-
 # panel fallback could mistake unrelated panels for the transcript.
@@ -106,6 +109,16 @@ SEARCH_QUERIES: dict[tuple[str, str], str] = {
     ("ar", "business_workplace"): "الأعمال الاقتصاد الوظائف مقابلة نقاش عربي",
     ("ar", "news_explainers"): "شرح إخباري تحليل أخبار باللغة العربية",
     ("ar", "culture_history_arts"): "تاريخ ثقافة فنون وثائقي عربي",
+}
+
+# Domain/timeline-specific overrides avoid misleading generic hints. In
+# particular, "lesson/lecture" terms were a poor fit for long Arabic news.
+TIMELINE_SEARCH_QUERY_OVERRIDES: dict[tuple[str, str, str], str] = {
+    (
+        "ar",
+        "news_explainers",
+        "long",
+    ): "نشرة إخبارية كاملة باللغة العربية تحليل إخباري تغطية إخبارية برنامج إخباري كامل",
 }
 
 TIMELINE_SEARCH_HINTS: dict[str, dict[str, str]] = {
@@ -148,7 +161,23 @@ def build_candidate_search_query(
         raise ValueError(
             f"No {language!r} search hint for timeline class {timeline_class!r}."
         )
-    return f"{base_query} {hint}"
+    override = TIMELINE_SEARCH_QUERY_OVERRIDES.get(
+        (language, domain, timeline_class)
+    )
+    return override if override else f"{base_query} {hint}"
+
+
+def build_youtube_search_url(query: str, *, long_only: bool = False) -> str:
+    """Build a YouTube search URL, optionally using its over-20-minute filter.
+
+    The filter improves candidate discovery only. YouTube does not document this
+    token as a stable API, so the active player duration and observed caption
+    timeline remain authoritative.
+    """
+    parameters = {"search_query": query, "hl": "en"}
+    if long_only:
+        parameters["sp"] = YOUTUBE_LONG_DURATION_FILTER
+    return "https://www.youtube.com/results?" + urlencode(parameters)
 
 
 DOMAIN_STYLE_DEFAULTS = {
@@ -560,15 +589,28 @@ def load_prior_candidate_exclusions(
     language_code: str,
     expected_generated: bool,
     acquisition_method: str | None,
+    extension_identity: dict[str, str],
 ) -> set[str]:
-    """Return previously rejected candidates for the same track and browser route.
+    """Return permanent failures from the exact same track, route and extension build.
 
-    Failures are shared across slots only when language, generated/manual variant,
-    and acquisition route all match. Timeouts and incomplete panel loads remain
-    retryable because they may be transient.
+    Historical reports without extension identity are deliberately ignored:
+    their failure cannot be attributed safely to the current capture code.
+    Timeouts and incomplete panel loads remain retryable because they may be transient.
     """
     if not acquisition_method or not report_directory.is_dir():
         return set()
+
+    current_extension_identity = {
+        "extension_version": extension_identity.get("extension_version"),
+        "background_build_id": extension_identity.get("background_build_id"),
+    }
+    if any(
+        not isinstance(value, str) or not value.strip()
+        for value in current_extension_identity.values()
+    ):
+        raise ValueError(
+            "Prior candidate exclusions require a valid extension version and background build ID."
+        )
 
     excluded: set[str] = set()
     for report_path in sorted(
@@ -578,7 +620,19 @@ def load_prior_candidate_exclusions(
             report = json.loads(report_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
-        attempts = report.get("attempt_log", []) if isinstance(report, dict) else []
+        if not isinstance(report, dict):
+            continue
+        report_extension_identity = report.get("extension_identity")
+        if (
+            not isinstance(report_extension_identity, dict)
+            or report_extension_identity.get("extension_version")
+                != current_extension_identity["extension_version"]
+            or report_extension_identity.get("background_build_id")
+                != current_extension_identity["background_build_id"]
+        ):
+            # Missing/older-build reports do not suppress this build's candidates.
+            continue
+        attempts = report.get("attempt_log", [])
         if not isinstance(attempts, list):
             continue
         for attempt in attempts:
@@ -698,10 +752,14 @@ def _search_page_diagnostic(page: Any) -> dict[str, Any]:
         return {"diagnostic_error": str(error)[:300]}
 
 
-def discover_candidates(page: Any, query: str, limit: int) -> list[dict[str, str]]:
-    search_url = "https://www.youtube.com/results?" + urlencode(
-        {"search_query": query, "hl": "en"}
-    )
+def discover_candidates(
+    page: Any,
+    query: str,
+    limit: int,
+    *,
+    long_only: bool = False,
+) -> list[dict[str, str]]:
+    search_url = build_youtube_search_url(query, long_only=long_only)
     page.goto(search_url, wait_until="domcontentloaded", timeout=45000)
     _dismiss_consent(page)
     try:
@@ -1378,6 +1436,7 @@ def run_automated_intake(
                     language_code=language,
                     expected_generated=slot["expected_generated"],
                     acquisition_method=slot_capture_method,
+                    extension_identity=extension_identity,
                 )
                 prior_exclusions_by_case[str(slot["case_id"])] = prior_excluded_ids
                 slot_excluded_ids = explicit_excluded_video_ids | prior_excluded_ids
@@ -1398,6 +1457,7 @@ def run_automated_intake(
                             page,
                             query,
                             max_results_per_search,
+                            long_only=(timeline_class == "long"),
                         )
                     except Exception as error:
                         candidate_cache[query_key] = []
@@ -1406,6 +1466,11 @@ def run_automated_intake(
                                 "case_id": slot["case_id"],
                                 "stage": "discovery",
                                 "query": query,
+                                "long_duration_filter_applied": timeline_class == "long",
+                                "search_url": build_youtube_search_url(
+                                    query,
+                                    long_only=(timeline_class == "long"),
+                                ),
                                 "error": str(error)[:1000],
                             }
                         )
@@ -1819,6 +1884,7 @@ def run_automated_intake(
                 "generated_at": datetime.now(timezone.utc).isoformat(),
                 "manifest_path": str(manifest_path),
                 "manifest_status": manifest["manifest_status"],
+                "extension_identity": extension_identity,
                 "processed_case_ids": sorted(selected_case_ids),
                 "explicit_excluded_video_ids": sorted(explicit_excluded_video_ids),
                 "prior_non_retryable_exclusions_by_case": {
