@@ -155,6 +155,95 @@ def test_classify_timeline_uses_caption_span_boundaries(span, expected):
         ("youtube_player_timedtext", 7200, 60, 60),
     ],
 )
+@pytest.mark.parametrize(
+    ("duration", "timeline_class", "expected_rejection"),
+    [
+        (26, "long", True),
+        (585, "medium", True),
+        (590, "medium", True),
+        (591, "medium", False),
+        (600, "medium", False),
+        (1789, "long", True),
+        (1790, "long", False),
+        (600, "short", False),
+        (0, "short", True),
+        (float("nan"), "long", True),
+    ],
+)
+def test_candidate_duration_filter_rejects_only_impossible_timeline_slots(
+    duration,
+    timeline_class,
+    expected_rejection,
+):
+    reason = intake.candidate_duration_filter_reason(duration, timeline_class)
+    assert (reason is not None) is expected_rejection
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://www.youtube.com/shorts/abcdefghijk", True),
+        ("https://m.youtube.com/shorts/abcdefghijk", True),
+        ("https://www.youtube.com/watch?v=abcdefghijk", False),
+        ("https://youtu.be/abcdefghijk", False),
+        ("https://youtube.com.evil.example/shorts/abcdefghijk", False),
+    ],
+)
+def test_is_youtube_shorts_url_requires_a_real_youtube_shorts_path(url, expected):
+    assert intake.is_youtube_shorts_url(url) is expected
+
+
+def test_candidate_prefilter_skips_shorts_only_for_transcript_panel_route():
+    info = {
+        "length_seconds": 2400,
+        "page_url": "https://www.youtube.com/shorts/abcdefghijk",
+    }
+
+    panel_result = intake.candidate_capture_prefilter(
+        info,
+        "long",
+        "youtube_transcript_panel",
+    )
+    timedtext_result = intake.candidate_capture_prefilter(
+        info,
+        "long",
+        "youtube_player_timedtext",
+    )
+
+    assert panel_result is not None
+    assert panel_result[0] == "route_filter"
+    assert timedtext_result is None
+
+
+def test_player_duration_prefilter_does_not_replace_caption_span_acceptance():
+    info = {
+        "length_seconds": 3600,
+        "page_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    }
+    assert intake.candidate_capture_prefilter(
+        info,
+        "long",
+        "youtube_transcript_panel",
+    ) is None
+
+    slot = {
+        "expected_language_code": "en",
+        "expected_generated": True,
+        "expected_timeline_class": "long",
+    }
+    metadata = {
+        "transcript_language_code": "en",
+        "transcript_generated": True,
+        "transcript_source": "youtube_browser_captions",
+        "transcript_fingerprint": "d" * 64,
+        "transcript_acquisition_method": "youtube_transcript_panel",
+        "transcript_timeline_span_seconds": 1799.9,
+    }
+    passed, _detail, method = intake.validate_observed_index(metadata, slot)
+    assert passed is False
+    assert method is None
+
+
 def test_capture_start_timeout_covers_panel_collection_budget(
     method,
     duration_seconds,
