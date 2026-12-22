@@ -232,7 +232,7 @@ def test_player_duration_prefilter_does_not_replace_caption_span_acceptance():
     }
     passed, detail, method = intake.validate_observed_index(metadata, slot)
     assert passed is False
-    assert "not 'long'" in detail
+    assert detail == "Caption timeline was medium (1799.9s), not long."
     # The validator intentionally preserves the observed acquisition method
     # for timeline failures; only the overall acceptance result must be false.
     assert method == "youtube_transcript_panel"
