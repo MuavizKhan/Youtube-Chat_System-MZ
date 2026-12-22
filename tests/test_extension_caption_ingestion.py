@@ -84,6 +84,14 @@ def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks(
     assert "candidate.querySelector(segmentSelector)" in background
     assert "transcript-segment-view-model" in background
     assert "ytd-transcript-segment-renderer" in background
+    assert '"engagement-panel-searchable-transcript"' in background
+    assert '"PAmodern_transcript_view"' in background
+    assert "const findKnownTranscriptPanel = () =>" in background
+    assert "const activateKnownTranscriptPanel = () =>" in background
+    assert 'candidate.setAttribute(' in background
+    assert '"ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"' in background
+    assert "panel_inventory:" in background
+    assert "known_transcript_panel_count:" in background
     assert "ytd-video-description-transcript-section-renderer" in background
     assert '/transcript|transcription|PAmodern_transcript_view/i.test(identity)' in background
     assert 'candidate.getAttribute("data-target-id")' in background

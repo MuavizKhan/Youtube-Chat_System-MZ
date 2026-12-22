@@ -19,7 +19,7 @@ importScripts("config.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-player-timedtext-ios-no-response-fallback-20261221-r15";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-transcript-panel-target-activation-20261222-r16";
 const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
@@ -1531,6 +1531,13 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
             const captureTranscriptFromPanel = async () => {
                 const segmentSelector =
                     "transcript-segment-view-model, ytd-transcript-segment-renderer";
+                // YouTube changed its transcript engagement-panel target during
+                // 2026. Activate only these known transcript targets; never infer
+                // transcript identity from an arbitrary hidden/expanded panel.
+                const knownTranscriptPanelTargetIds = new Set([
+                    "engagement-panel-searchable-transcript",
+                    "PAmodern_transcript_view"
+                ]);
                 const transcriptSectionSelector = [
                     "ytd-video-description-transcript-section-renderer",
                     "yt-video-description-transcript-section-view-model"
@@ -1583,6 +1590,29 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                                 (element.textContent || "")
                             ) && elementIsVisible(element)
                         );
+                const findKnownTranscriptPanel = () =>
+                    Array.from(document.querySelectorAll(
+                        "ytd-engagement-panel-section-list-renderer"
+                    )).find((candidate) => knownTranscriptPanelTargetIds.has(
+                        candidate.getAttribute("target-id") ||
+                        candidate.getAttribute("data-target-id")
+                    )) || null;
+                const activateKnownTranscriptPanel = () => {
+                    const candidate = findKnownTranscriptPanel();
+                    if (!candidate) return null;
+                    if (
+                        candidate.getAttribute("visibility") !==
+                        "ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"
+                    ) {
+                        // This is the same native visibility state YouTube applies
+                        // when its own transcript-panel launcher is activated.
+                        candidate.setAttribute(
+                            "visibility",
+                            "ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"
+                        );
+                    }
+                    return candidate;
+                };
                 const expandedPanel = () => {
                     const expandedPanels = Array.from(
                         document.querySelectorAll("ytd-engagement-panel-section-list-renderer")
@@ -1676,6 +1706,22 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             aria_label: candidate.getAttribute("aria-label"),
                             segment_count: candidate.querySelectorAll(segmentSelector).length
                         })),
+                        panel_inventory: allPanels.slice(0, 12).map((candidate) => ({
+                            target_id: candidate.getAttribute("target-id"),
+                            data_target_id: candidate.getAttribute("data-target-id"),
+                            visibility: candidate.getAttribute("visibility"),
+                            has_transcript_identity: knownTranscriptPanelTargetIds.has(
+                                candidate.getAttribute("target-id") ||
+                                candidate.getAttribute("data-target-id")
+                            ),
+                            segment_count: candidate.querySelectorAll(segmentSelector).length
+                        })),
+                        known_transcript_panel_count: allPanels.filter((candidate) =>
+                            knownTranscriptPanelTargetIds.has(
+                                candidate.getAttribute("target-id") ||
+                                candidate.getAttribute("data-target-id")
+                            )
+                        ).length,
                         global_segment_count: document.querySelectorAll(segmentSelector).length,
                         modern_segment_count: document.querySelectorAll(
                             "transcript-segment-view-model"
@@ -1841,6 +1887,18 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             clickedShowTranscript = true;
                         } catch (_error) {
                             // Panel detection below reports whether the click took effect.
+                        }
+                    }
+
+                    // The March 2026 YouTube UI can retain the native transcript
+                    // panel in the DOM with visibility=HIDDEN and no visible
+                    // description button. Open only a panel with a known transcript
+                    // target ID, then let the normal row/language/coverage checks run.
+                    if (!panelHasSegments(panel)) {
+                        const knownTranscriptPanel = activateKnownTranscriptPanel();
+                        if (knownTranscriptPanel) {
+                            openedPanel = true;
+                            panel = expandedPanel() || knownTranscriptPanel;
                         }
                     }
                 }

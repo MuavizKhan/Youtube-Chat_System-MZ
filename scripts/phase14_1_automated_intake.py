@@ -118,7 +118,7 @@ TIMELINE_SEARCH_QUERY_OVERRIDES: dict[tuple[str, str, str], str] = {
         "ar",
         "news_explainers",
         "long",
-    ): "نشرة إخبارية كاملة باللغة العربية تحليل إخباري تغطية إخبارية برنامج إخباري كامل",
+    ): "نشرة إخبارية كاملة باللغة العربية تحليل إخباري تغطية إخبارية برنامج إخباري كامل أكثر من 30 دقيقة",
 }
 
 TIMELINE_SEARCH_HINTS: dict[str, dict[str, str]] = {

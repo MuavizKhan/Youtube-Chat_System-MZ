@@ -57,7 +57,7 @@ def test_arabic_long_news_query_uses_news_specific_terms_not_lesson_terms():
 
     assert query == (
         "نشرة إخبارية كاملة باللغة العربية تحليل إخباري "
-        "تغطية إخبارية برنامج إخباري كامل"
+        "تغطية إخبارية برنامج إخباري كامل أكثر من 30 دقيقة"
     )
     assert "درس" not in query
     assert "محاضرة" not in query
@@ -322,7 +322,7 @@ def test_wait_for_staged_capture_stops_on_explicit_extension_failure(monkeypatch
 def test_prior_candidate_exclusions_are_scoped_to_track_route_and_permanent_failures(tmp_path):
     current_extension_identity = {
         "extension_version": "1.5.7",
-        "background_build_id": "phase14-1-player-timedtext-ios-no-response-fallback-20261221-r15",
+        "background_build_id": "phase14-1-transcript-panel-target-activation-20261222-r16",
     }
     report = {
         "extension_identity": current_extension_identity,
@@ -477,7 +477,7 @@ def test_prior_candidate_exclusions_ignore_malformed_reports_and_retryable_failu
         acquisition_method="youtube_transcript_panel",
         extension_identity={
             "extension_version": "1.5.7",
-            "background_build_id": "phase14-1-player-timedtext-ios-no-response-fallback-20261221-r15",
+            "background_build_id": "phase14-1-transcript-panel-target-activation-20261222-r16",
         },
     ) == set()
 
@@ -821,7 +821,7 @@ def test_automation_profile_path_isolated_by_extension_build(tmp_path):
         profile_root=tmp_path / "profiles",
     )
     background_path.write_text(
-        'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-player-timedtext-ios-no-response-fallback-20261221-r15";',
+        'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-transcript-panel-target-activation-20261222-r16";',
         encoding="utf-8",
     )
     new_profile = intake.automation_profile_path(
@@ -831,7 +831,7 @@ def test_automation_profile_path_isolated_by_extension_build(tmp_path):
 
     assert old_profile != new_profile
     assert old_profile.name.endswith("phase14-1-transcript-panel-strict-discovery-20261220-r11")
-    assert new_profile.name.endswith("phase14-1-player-timedtext-ios-no-response-fallback-20261221-r15")
+    assert new_profile.name.endswith("phase14-1-transcript-panel-target-activation-20261222-r16")
 
 
 def test_verify_extension_service_worker_build_rejects_a_stale_persistent_profile(tmp_path):
