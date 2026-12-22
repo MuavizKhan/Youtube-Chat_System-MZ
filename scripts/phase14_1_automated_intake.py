@@ -75,6 +75,9 @@ ACQUISITION_METHODS = (
     "youtube_transcript_panel",
 )
 TIMELINE_LIMITS = {"short_max": 600, "long_min": 1800}
+# Player duration is a coarse impossibility bound only. The small tail allowance
+# avoids rejecting boundary cases where the last caption extends past runtime.
+DURATION_FILTER_TAIL_TOLERANCE_SECONDS = 10
 # Only the new r11 code is a stable "no UI" result. The r10
 # NO_TRANSCRIPT_PANEL classification was ambiguous because its sole-expanded-
 # panel fallback could mistake unrelated panels for the transcript.
@@ -456,6 +459,89 @@ def classify_timeline(span_seconds: float) -> str:
     return "medium"
 
 
+def candidate_duration_filter_reason(
+    length_seconds: Any,
+    timeline_class: str,
+) -> str | None:
+    """Reject only candidates whose player runtime cannot reach a slot's span.
+
+    The transcript timestamp span remains the acceptance authority. Player
+    duration is used only as a conservative pre-capture impossibility bound.
+    """
+    if timeline_class not in {"short", "medium", "long"}:
+        raise ValueError(f"Unknown timeline class: {timeline_class!r}")
+
+    try:
+        duration = float(length_seconds)
+    except (TypeError, ValueError, OverflowError):
+        duration = 0.0
+
+    if not math.isfinite(duration) or duration <= 0:
+        return "The player did not expose a finite positive video duration."
+
+    maximum_caption_end = (
+        duration + DURATION_FILTER_TAIL_TOLERANCE_SECONDS
+    )
+    if (
+        timeline_class == "medium"
+        and maximum_caption_end <= TIMELINE_LIMITS["short_max"]
+    ):
+        return (
+            f"Player duration {duration:.1f}s cannot reach the medium "
+            f"caption-span requirement above {TIMELINE_LIMITS['short_max']}s, "
+            f"even with a {DURATION_FILTER_TAIL_TOLERANCE_SECONDS}s caption-tail allowance."
+        )
+    if (
+        timeline_class == "long"
+        and maximum_caption_end < TIMELINE_LIMITS["long_min"]
+    ):
+        return (
+            f"Player duration {duration:.1f}s cannot reach the long "
+            f"caption-span requirement of {TIMELINE_LIMITS['long_min']}s, "
+            f"even with a {DURATION_FILTER_TAIL_TOLERANCE_SECONDS}s caption-tail allowance."
+        )
+    return None
+
+
+def is_youtube_shorts_url(value: str) -> bool:
+    """Identify a final YouTube Shorts URL without relying on search-card URLs."""
+    try:
+        parsed = urlparse(str(value or ""))
+    except (TypeError, ValueError):
+        return False
+    hostname = (parsed.hostname or "").lower()
+    return (
+        (hostname == "youtube.com" or hostname.endswith(".youtube.com"))
+        and bool(re.match(r"^/shorts(?:/|$)", parsed.path, flags=re.IGNORECASE))
+    )
+
+
+def candidate_capture_prefilter(
+    info: dict[str, Any],
+    timeline_class: str,
+    acquisition_method: str | None,
+) -> tuple[str, str] | None:
+    """Apply safe player-metadata filters before spending a browser capture attempt."""
+    duration_reason = candidate_duration_filter_reason(
+        info.get("length_seconds"),
+        timeline_class,
+    )
+    if duration_reason:
+        return "duration_filter", duration_reason
+
+    page_url = str(info.get("page_url") or "")
+    if (
+        acquisition_method == "youtube_transcript_panel"
+        and is_youtube_shorts_url(page_url)
+    ):
+        return (
+            "route_filter",
+            "YouTube resolved this candidate to a Shorts page, which does not expose "
+            "the standard watch-page transcript panel required by this acquisition route.",
+        )
+    return None
+
+
 def required_capture_method(
     language: str,
     route_counts: Counter[str],
@@ -727,6 +813,7 @@ def read_player_info(page: Any, expected_video_id: str) -> dict[str, Any]:
                 return "";
             };
             return {
+                page_url: location.href,
                 video_id: details.videoId || "",
                 title: details.title || "",
                 channel_name: details.author || "",
@@ -1376,8 +1463,31 @@ def run_automated_intake(
                             continue
 
                     info = info_cache[video_id]
-                    if info.get("is_live") or int(info.get("length_seconds") or 0) <= 0:
+                    if info.get("is_live"):
                         continue
+
+                    requested_method = required_capture_method(language, route_counts)
+                    prefilter = candidate_capture_prefilter(
+                        info,
+                        timeline_class,
+                        requested_method,
+                    )
+                    if prefilter:
+                        filter_stage, filter_reason = prefilter
+                        attempt_log.append(
+                            {
+                                "case_id": slot["case_id"],
+                                "video_id": video_id,
+                                "stage": filter_stage,
+                                "acquisition_method": requested_method,
+                                "expected_timeline_class": timeline_class,
+                                "candidate_duration_seconds": info.get("length_seconds"),
+                                "candidate_url": info.get("page_url") or candidate.get("video_url"),
+                                "reason": filter_reason,
+                            }
+                        )
+                        continue
+
                     if not info.get("title") or not info.get("channel_name") or not info.get("channel_id"):
                         continue
 
@@ -1434,7 +1544,6 @@ def run_automated_intake(
                         )
                         break
                     capture_attempts_for_slot += 1
-                    requested_method = required_capture_method(language, route_counts)
                     candidate_capture_timeout_seconds = required_capture_start_timeout_seconds(
                         capture_start_timeout_seconds,
                         requested_method,
