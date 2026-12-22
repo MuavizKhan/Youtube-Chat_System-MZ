@@ -147,15 +147,6 @@ def test_classify_timeline_uses_caption_span_boundaries(span, expected):
 
 
 @pytest.mark.parametrize(
-    ("method", "duration_seconds", "configured", "expected"),
-    [
-        ("youtube_transcript_panel", 1800, 60, 153),
-        ("youtube_transcript_panel", 3600, 90, 261),
-        ("youtube_transcript_panel", 7200, 90, 270),
-        ("youtube_player_timedtext", 7200, 60, 60),
-    ],
-)
-@pytest.mark.parametrize(
     ("duration", "timeline_class", "expected_rejection"),
     [
         (26, "long", True),
@@ -244,6 +235,15 @@ def test_player_duration_prefilter_does_not_replace_caption_span_acceptance():
     assert method is None
 
 
+@pytest.mark.parametrize(
+    ("method", "duration_seconds", "configured", "expected"),
+    [
+        ("youtube_transcript_panel", 1800, 60, 153),
+        ("youtube_transcript_panel", 3600, 90, 261),
+        ("youtube_transcript_panel", 7200, 90, 270),
+        ("youtube_player_timedtext", 7200, 60, 60),
+    ],
+)
 def test_capture_start_timeout_covers_panel_collection_budget(
     method,
     duration_seconds,
