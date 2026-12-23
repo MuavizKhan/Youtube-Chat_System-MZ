@@ -318,3 +318,46 @@ the requested `youtube_transcript_panel` acquisition method, staged/index
 fingerprint equality, and at least 95% timeline coverage. An expanded panel
 with zero rows remains a failure. No corpus threshold or candidate-domain
 gate was changed.
+
+
+### State-driven transcript-panel activation (2026-12-23; extension 1.5.10 / r18)
+
+The two browser DOM probes corrected the r17 diagnosis. The first probe was
+on a 26-second Shorts page: it exposed no transcript section, and its attempted
+description-expander locator timed out. The corpus intake already excludes
+Shorts for the transcript-panel route; this probe must not be treated as a
+valid long-form panel candidate.
+
+The second probe opened the same video through the standard `/watch?v=` route.
+It showed a visible `more` control inside the primary
+`ytd-watch-metadata ytd-text-inline-expander#description-inline-expander`,
+while the transcript section was still hidden beneath
+`ytd-structured-description-content-renderer#structured-description`.
+A second transcript-section copy was inside a hidden engagement panel.
+The r17 implementation used a broad `#expand` lookup and did not record
+whether the intended description expander had actually been activated.
+Worse, when it could not find a visible transcript launcher, it manually set
+the engagement panel's `visibility` attribute to EXPANDED. That changed a DOM
+attribute without invoking YouTube's own panel activation/data-loading flow,
+which could create a false expanded-panel signal with zero rows.
+
+The r18 correction:
+- Finds the description expander only inside the primary watch-metadata
+  description and filters out hidden controls and engagement-panel duplicates.
+- Clicks that expander first, then waits for the transcript section to become
+  visible before searching for the Show transcript launcher.
+- Clicks the native launcher and waits for YouTube to expose a genuinely
+  visible, expanded transcript panel.
+- Removes the direct `visibility` attribute mutation entirely. A panel is not
+  considered open merely because its DOM attribute says EXPANDED; the panel
+  itself and at least one transcript row must be visible.
+- Adds diagnostics for description-expander candidates, whether an expander
+  was clicked, structured-description hidden/visible state, hidden ancestors
+  of transcript sections, launcher click attempts, and panel visibility.
+
+The exact-language and generated/manual panel confirmation, staged/index
+fingerprint equality, route provenance and 95% timeline coverage requirements
+are unchanged. Extension version is 1.5.10; background build is
+`phase14-1-transcript-panel-state-driven-activation-20261223-r18`.
+The live browser re-test is still required before accepting any panel-route
+candidate or rerunning the 30-slot intake.
