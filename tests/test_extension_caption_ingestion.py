@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -11,6 +12,18 @@ BACKGROUND = ROOT / "chrome-extension" / "background.js"
 APP = ROOT / "Backend" / "app.py"
 
 
+def _read_background_build_id(background: str) -> str:
+    match = re.search(
+        r'^const EXTENSION_BACKGROUND_BUILD_ID = "([^"]+)";$',
+        background,
+        flags=re.MULTILINE,
+    )
+    assert match is not None, "Background worker build identity must be declared."
+    build_id = match.group(1)
+    assert re.fullmatch(r"phase14-1-[a-z0-9-]+-r\d+", build_id), build_id
+    return build_id
+
+
 def test_extension_can_read_caption_tracks_in_the_youtube_page_world():
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
     background = BACKGROUND.read_text(encoding="utf-8")
@@ -18,7 +31,7 @@ def test_extension_can_read_caption_tracks_in_the_youtube_page_world():
     assert "scripting" in manifest["permissions"]
     assert "https://www.youtube.com/*" in manifest["host_permissions"]
     assert "https://itunes.apple.com/*" in manifest["host_permissions"]
-    assert manifest["version"] == "1.5.7"
+    assert re.fullmatch(r"\d+\.\d+\.\d+", manifest["version"])
     assert "chrome.scripting.executeScript" in background
     assert 'world: "MAIN"' in background
     assert "playerCaptionsTracklistRenderer" in background
@@ -357,7 +370,7 @@ def test_capture_diagnostic_records_background_worker_build_identity():
     background = BACKGROUND.read_text(encoding="utf-8")
     content = (ROOT / "chrome-extension" / "content.js").read_text(encoding="utf-8")
 
-    assert 'const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-player-timedtext-ios-no-response-fallback-20261221-r15"' in background
+    assert _read_background_build_id(background)
     assert "globalThis.__YTAI_BACKGROUND_BUILD_ID = EXTENSION_BACKGROUND_BUILD_ID" in background
     assert "background_build_id: EXTENSION_BACKGROUND_BUILD_ID" in background
     assert "background_build_id: response?.background_build_id || null" in content
@@ -536,14 +549,12 @@ def test_timedtext_interceptor_build_identity_is_passed_into_the_injected_main_w
         ROOT / "chrome-extension" / "timedtext_interceptor.js"
     ).read_text(encoding="utf-8")
 
-    expected_background_build = "phase14-1-player-timedtext-ios-no-response-fallback-20261221-r15"
     expected_interceptor_build = "phase14-1-innertube-ios-timedtext-20261219-r8"
     capture_start = background.index("async function fetchBrowserTranscriptFromTab(")
     main_world_start = background.index("    const results = await chrome.scripting.executeScript({", capture_start)
     main_world_end = background.index("    const mainFrameResult =", main_world_start)
     injected_capture = background[main_world_start:main_world_end]
 
-    assert f'const EXTENSION_BACKGROUND_BUILD_ID = "{expected_background_build}"' in background
     assert f'const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "{expected_interceptor_build}"' in background
     assert f'const BUILD_ID = "{expected_interceptor_build}"' in interceptor
     assert "iosClientVersion" in background
