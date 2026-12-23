@@ -90,7 +90,8 @@ def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks(
     assert 'baseCaptionUrl.searchParams.get("exp") === "xpe"' in background
     assert "captureTranscriptFromPanel" in background
     assert "if (!panelHasSegments(panel))" in background
-    assert "openedPanel = !panel" in background
+    assert "openedPanel = true" in background
+    assert "showTranscriptClickAttempted = true" in background
     assert "clickedShowTranscript = true" in background
     assert "expandedPanels.find(hasTranscriptSegments)" in background
     assert "candidate.querySelector(segmentSelector)" in background
@@ -99,9 +100,12 @@ def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks(
     assert '"engagement-panel-searchable-transcript"' in background
     assert '"PAmodern_transcript_view"' in background
     assert "const findKnownTranscriptPanel = () =>" in background
-    assert "const activateKnownTranscriptPanel = () =>" in background
-    assert 'candidate.setAttribute(' in background
-    assert '"ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"' in background
+    assert "const activateKnownTranscriptPanel = () =>" not in background
+    assert 'candidate.setAttribute(' not in background[
+        background.index("const captureTranscriptFromPanel = async () =>"):
+        background.index("const panelCapture = await captureTranscriptFromPanel();")
+    ]
+    assert "ENGAGEMENT_PANEL_VISIBILITY_EXPANDED" in background
     assert "panel_inventory:" in background
     assert "known_transcript_panel_count:" in background
     assert "ytd-video-description-transcript-section-renderer" in background
@@ -118,6 +122,14 @@ def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks(
     assert "const nativeTargets = candidates.filter(isNativeTranscriptClickTarget);" in background
     assert "return nativeTargets.length ? nativeTargets : candidates;" in background
     assert "show_transcript_click_target_tag: clickedShowTranscriptButtonTag" in background
+    assert "description_expand_controls: descriptionExpanders" in background
+    assert "description_expand_click_attempted: descriptionExpandClickAttempted" in background
+    assert "structured_description_hidden: structuredDescription" in background
+    assert "const visibleDescriptionExpandButtons = () =>" in background
+    assert "ytd-watch-metadata ytd-text-inline-expander#description-inline-expander #expand" in background
+    assert "const visibleTranscriptSections = () =>" in background
+    assert "elementIsVisible(candidate)" in background
+    assert ".some(elementIsVisible)" in background
     assert 'style.display === "none"' in background
     assert "getClientRects().length > 0" in background
     assert "isShowTranscriptLabel" in background
