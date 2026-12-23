@@ -154,6 +154,14 @@ def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks(
         launcher_poll:expander_poll
     ]
     assert "description_expand_poll_count: descriptionExpandPollCount" in background
+    panel_activation_start = background.index(
+        "const captureTranscriptFromPanel = async () =>"
+    )
+    panel_activation_end = background.index(
+        "const firstSegmentDeadline", panel_activation_start
+    )
+    panel_activation_block = background[panel_activation_start:panel_activation_end]
+    assert r'replace(/\s+/g, " ")' in panel_activation_block
     assert "elementIsVisible(candidate)" in background
     assert ".some(elementIsVisible)" in background
     assert 'style.display === "none"' in background
