@@ -19,7 +19,7 @@ importScripts("config.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-transcript-panel-state-driven-activation-20261223-r18";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-transcript-panel-description-expander-polling-20261223-r19";
 const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
@@ -1675,6 +1675,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         expandedPanels.find(hasTranscriptIdentity) || null;
                 };
                 let descriptionExpandClickAttempted = false;
+                let descriptionExpandPollCount = 0;
                 let descriptionExpandClickTargetTag = null;
                 let descriptionExpandClickError = null;
                 let showTranscriptClickAttempted = false;
@@ -1802,6 +1803,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         description_expand_controls: descriptionExpanders,
                         visible_description_expand_control_count:
                             visibleDescriptionExpandButtons().length,
+                        description_expand_poll_count: descriptionExpandPollCount,
                         description_expand_click_attempted: descriptionExpandClickAttempted,
                         description_expand_click_target_tag: descriptionExpandClickTargetTag,
                         description_expand_click_error: descriptionExpandClickError,
@@ -1955,23 +1957,10 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     // hidden transcript panel or unrelated description component.
                     let showButton = findShowTranscriptButton();
                     if (!showButton) {
-                        const expandButton = visibleDescriptionExpandButtons()[0] || null;
-                        if (expandButton) {
-                            descriptionExpandClickAttempted = true;
-                            descriptionExpandClickTargetTag =
-                                String(expandButton.tagName || "").toLowerCase() || null;
-                            try {
-                                expandButton.click();
-                            } catch (error) {
-                                descriptionExpandClickError =
-                                    String(error?.message || error).replace(/\s+/g, " ").slice(0, 180);
-                            }
-                        }
-
-                        // Wait for YouTube to reveal the transcript section as a
-                        // consequence of expanding the description. A DOM node that
-                        // exists under a [hidden] ancestor is not an available control.
-                        const launcherDeadline = Date.now() + (expandButton ? 8000 : 3000);
+                        // The primary watch-metadata description expander may appear
+                        // after the initial DOM probe. Poll for it throughout the
+                        // launcher window instead of checking it only once.
+                        const launcherDeadline = Date.now() + 8000;
                         while (!showButton && Date.now() < launcherDeadline) {
                             if (!pageStillMatches()) {
                                 return {
@@ -1980,6 +1969,26 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                                     message: "The YouTube page changed while expanding its description."
                                 };
                             }
+
+                            descriptionExpandPollCount += 1;
+                            if (!descriptionExpandClickAttempted) {
+                                const expandButton =
+                                    visibleDescriptionExpandButtons()[0] || null;
+                                if (expandButton) {
+                                    descriptionExpandClickAttempted = true;
+                                    descriptionExpandClickTargetTag =
+                                        String(expandButton.tagName || "").toLowerCase() || null;
+                                    try {
+                                        expandButton.click();
+                                    } catch (error) {
+                                        descriptionExpandClickError =
+                                            String(error?.message || error)
+                                                .replace(/\\s+/g, " ")
+                                                .slice(0, 180);
+                                    }
+                                }
+                            }
+
                             await delay(200);
                             showButton = findShowTranscriptButton();
                         }
@@ -1998,7 +2007,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             clickedShowTranscript = true;
                         } catch (error) {
                             showTranscriptClickError =
-                                String(error?.message || error).replace(/\s+/g, " ").slice(0, 180);
+                                String(error?.message || error).replace(/\\s+/g, " ").slice(0, 180);
                         }
                     }
                 }
