@@ -89,7 +89,7 @@ def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks(
 
     assert 'baseCaptionUrl.searchParams.get("exp") === "xpe"' in background
     assert "captureTranscriptFromPanel" in background
-    assert "if (!panelHasSegments(panel))" in background
+    assert "if (!panel)" in background
     assert "openedPanel = true" in background
     assert "showTranscriptClickAttempted = true" in background
     assert "clickedShowTranscript = true" in background
@@ -125,6 +125,8 @@ def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks(
     assert "description_expand_controls: descriptionExpanders" in background
     assert "description_expand_click_attempted: descriptionExpandClickAttempted" in background
     assert "structured_description_hidden: structuredDescription" in background
+    assert "visible_transcript_section_count: visibleTranscriptSections().length" in background
+    assert "show_transcript_click_error: showTranscriptClickError" in background
     assert "const visibleDescriptionExpandButtons = () =>" in background
     assert "ytd-watch-metadata ytd-text-inline-expander#description-inline-expander #expand" in background
     assert "const visibleTranscriptSections = () =>" in background
@@ -139,7 +141,7 @@ def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks(
     assert "expandedPanels.length === 1 ? expandedPanels[0] : null" not in background
     assert "browser_diagnostic: diagnostic" in background
     assert "Panel discovery diagnostic: " in background
-    assert "tp-yt-paper-button#expand" in background
+    assert "ytd-watch-metadata ytd-text-inline-expander#description-inline-expander #expand" in background
     assert "findShowTranscriptButton" in background
     assert "findPanelScroller" in background
     assert "timelineCoverage >= 0.95" in background
