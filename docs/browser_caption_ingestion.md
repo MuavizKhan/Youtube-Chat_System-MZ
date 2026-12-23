@@ -265,3 +265,36 @@ fingerprint acceptance rules are unchanged.
   `phase14-1-player-timedtext-ios-no-response-fallback-20261221-r15`.
 - Timed-text interceptor remains build
   `phase14-1-innertube-ios-timedtext-20261219-r8`.
+
+### Modern/legacy panel track-verification diagnostics (2026-12-23; extension 1.5.12 / r20)
+
+The r13 exact-track check is intentional and must not be removed. A live Arabic publisher-uploaded capture had selected the requested Arabic player track while the rendered transcript panel still contained English rows. Using the player's CC selection as a proxy for the panel would have mislabeled those rows and contaminated the corpus. r13 therefore requires panel-owned language/variant evidence before reading the rows.
+
+The r19 code review identified a compatibility gap in that safeguard:
+
+- Panel discovery explicitly supports both `engagement-panel-searchable-transcript` (legacy) and `PAmodern_transcript_view` (modern).
+- `readPanelLanguage()`, however, reads only `ytd-transcript-footer-renderer #label-text` or an element whose `aria-label` contains `transcript language`. This is a legacy-shaped evidence contract.
+- The r19 `TRANSCRIPT_PANEL_TRACK_MISMATCH` report retained the panel language and the matched player selection, but omitted the active panel target ID, its language-control inventory, the available requested-track candidates, and whether `movie_player.setOption/getOption` were available or returned a selected track.
+- Consequently, the code-level mismatch is established, but the r19 live report alone cannot prove whether those two failures were caused by the modern panel lacking a selector, a YouTube DOM change, or player API behavior. r20 closes that diagnostic gap before any selector or acceptance change is attempted.
+
+r20 adds bounded, non-transcript diagnostics to `TRANSCRIPT_PANEL_TRACK_MISMATCH`:
+
+- Active panel `target-id`, `data-target-id`, inferred known panel variant, visibility and modern/legacy row counts.
+- The source and safe attributes of the existing panel language indicator, plus a bounded inventory of language/menu controls inside that panel. Menu labels are capped; transcript segment text is not recorded.
+- The existing panel-discovery snapshot, including expanded-panel identity and transcript controls.
+- Whether the player exposes `setOption/getOption`, whether selection was attempted, any bounded error, the returned selected-track identity, the requested track, and the available language/kind/`vssId` candidates.
+- Existing r13 diagnostic keys are retained for compatibility.
+
+**Acceptance behavior is unchanged:** the rendered panel must still prove the requested language and generated/manual variant before transcript rows are collected. The player setting and new diagnostics are not accepted as substitutes. The 95% timeline-coverage gate, route identity, staging/index fingerprint checks, and corpus quotas are unchanged.
+
+#### r20 live-probe decision gate
+
+After CI passes, reload extension 1.5.12 and run one exact Arabic publisher-uploaded transcript-panel probe. Review these fields before changing the verifier:
+
+1. `panel_target_id` / `panel_dom_variant` — establish whether the active panel is modern or legacy.
+2. `panel_language_evidence` and `panel_language_controls` — determine whether panel-owned language/variant evidence exists and which DOM control exposes it.
+3. `player_set_option_available`, `player_get_option_available`, `player_selected_track`, and `player_available_track_candidates` — separate player API failure from an absent panel selector.
+4. `panel_discovery` and row counts — confirm that the observed panel is the same panel whose rows would be captured.
+
+Only implement a modern-panel selector or metadata parser if the probe shows a stable, panel-owned signal that maps unambiguously to the exact player language and generated/manual kind. If the modern panel offers no such signal, keep it rejected for exact-track corpus intake; do not infer the panel's track from the player's CC state. Record any follow-up implementation as a separate, evidence-led change in PR #200 (or a follow-on PR linked to it).
+
