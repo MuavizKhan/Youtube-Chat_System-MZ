@@ -1678,6 +1678,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                 let descriptionExpandClickTargetTag = null;
                 let descriptionExpandClickError = null;
                 let showTranscriptClickAttempted = false;
+                let showTranscriptClickError = null;
                 let clickedShowTranscriptButtonTag = null;
                 const panelDiscoveryDiagnostic = () => {
                     const allPanels = Array.from(document.querySelectorAll(
@@ -1756,7 +1757,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         id: element.id || null,
                         label: String(
                             element.getAttribute("aria-label") || element.textContent || ""
-                        ).replace(/\\s+/g, " ").trim().slice(0, 100),
+                        ).replace(/\s+/g, " ").trim().slice(0, 100),
                         visible: elementIsVisible(element),
                         disabled: Boolean(element.disabled || element.getAttribute("aria-disabled") === "true")
                     }));
@@ -1804,6 +1805,8 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         description_expand_click_attempted: descriptionExpandClickAttempted,
                         description_expand_click_target_tag: descriptionExpandClickTargetTag,
                         description_expand_click_error: descriptionExpandClickError,
+                        visible_transcript_section_count: visibleTranscriptSections().length,
+                        show_transcript_click_error: showTranscriptClickError,
                         structured_description_hidden: structuredDescription
                             ? structuredDescription.hasAttribute("hidden")
                             : null,
@@ -1961,7 +1964,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                                 expandButton.click();
                             } catch (error) {
                                 descriptionExpandClickError =
-                                    String(error?.message || error).replace(/\\s+/g, " ").slice(0, 180);
+                                    String(error?.message || error).replace(/\s+/g, " ").slice(0, 180);
                             }
                         }
 
@@ -1994,7 +1997,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             openedPanel = true;
                             clickedShowTranscript = true;
                         } catch (error) {
-                            descriptionExpandClickError =
+                            showTranscriptClickError =
                                 String(error?.message || error).replace(/\\s+/g, " ").slice(0, 180);
                         }
                     }
@@ -2018,7 +2021,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     const diagnostic = panelDiscoveryDiagnostic();
                     const failureCode = sawPanel
                         ? "TRANSCRIPT_PANEL_INCOMPLETE"
-                        : clickedShowTranscript
+                        : showTranscriptClickAttempted
                             ? "TRANSCRIPT_PANEL_NOT_OPENED"
                             : "NO_TRANSCRIPT_CONTROL";
                     return {
@@ -2027,7 +2030,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         message: failureCode === "NO_TRANSCRIPT_CONTROL"
                             ? "No visible Show transcript control or already-open transcript panel was available after checking the watch-metadata description expander."
                             : failureCode === "TRANSCRIPT_PANEL_NOT_OPENED"
-                                ? "The visible Show transcript control was clicked, but YouTube did not open a transcript panel."
+                                ? "The visible Show transcript control was activated, but YouTube did not open a transcript panel."
                                 : "YouTube exposed a transcript panel but did not render timestamped caption rows.",
                         browser_diagnostic: diagnostic
                     };
