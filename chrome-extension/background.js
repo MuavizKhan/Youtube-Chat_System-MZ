@@ -19,7 +19,7 @@ importScripts("config.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-transcript-panel-native-button-click-20261223-r17";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-transcript-panel-state-driven-activation-20261223-r18";
 const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
@@ -1583,6 +1583,26 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     "button, [role='button'], tp-yt-paper-button, a";
                 const isNativeTranscriptClickTarget = (element) =>
                     element.matches(nativeTranscriptClickTargetSelector);
+                // The Show transcript section is often rendered inside
+                // #structured-description, which YouTube keeps hidden until the
+                // primary watch-metadata description's own "more" control is used.
+                // Scope this lookup to that primary description; a broad #expand
+                // query can select a hidden duplicate in a structured-description
+                // or engagement-panel subtree.
+                const descriptionExpandSelector = [
+                    "ytd-watch-metadata ytd-text-inline-expander#description-inline-expander #expand",
+                    "ytd-watch-metadata ytd-text-inline-expander#description-inline-expander [id='expand']",
+                    "ytd-watch-metadata #description #expand"
+                ].join(", ");
+                const visibleDescriptionExpandButtons = () =>
+                    Array.from(document.querySelectorAll(descriptionExpandSelector))
+                        .filter(elementIsVisible)
+                        .filter((element) =>
+                            !element.closest("ytd-engagement-panel-section-list-renderer")
+                        );
+                const visibleTranscriptSections = () =>
+                    Array.from(document.querySelectorAll(transcriptSectionSelector))
+                        .filter(elementIsVisible);
                 const visibleShowTranscriptButtons = () => {
                     const candidates = Array.from(
                         document.querySelectorAll(transcriptSectionSelector)
@@ -1611,27 +1631,12 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         candidate.getAttribute("target-id") ||
                         candidate.getAttribute("data-target-id")
                     )) || null;
-                const activateKnownTranscriptPanel = () => {
-                    const candidate = findKnownTranscriptPanel();
-                    if (!candidate) return null;
-                    if (
-                        candidate.getAttribute("visibility") !==
-                        "ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"
-                    ) {
-                        // This is the same native visibility state YouTube applies
-                        // when its own transcript-panel launcher is activated.
-                        candidate.setAttribute(
-                            "visibility",
-                            "ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"
-                        );
-                    }
-                    return candidate;
-                };
                 const expandedPanel = () => {
                     const expandedPanels = Array.from(
                         document.querySelectorAll("ytd-engagement-panel-section-list-renderer")
                     ).filter((candidate) =>
-                        candidate.getAttribute("visibility") === "ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"
+                        candidate.getAttribute("visibility") === "ENGAGEMENT_PANEL_VISIBILITY_EXPANDED" &&
+                        elementIsVisible(candidate)
                     );
                     const hasTranscriptSegments = (candidate) =>
                         Boolean(candidate.querySelector(segmentSelector));
@@ -1669,6 +1674,10 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     return expandedPanels.find(hasTranscriptSegments) ||
                         expandedPanels.find(hasTranscriptIdentity) || null;
                 };
+                let descriptionExpandClickAttempted = false;
+                let descriptionExpandClickTargetTag = null;
+                let descriptionExpandClickError = null;
+                let showTranscriptClickAttempted = false;
                 let clickedShowTranscriptButtonTag = null;
                 const panelDiscoveryDiagnostic = () => {
                     const allPanels = Array.from(document.querySelectorAll(
@@ -1696,9 +1705,34 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         document.querySelectorAll(transcriptSectionSelector)
                     ).slice(0, 6).map((section) => {
                         const controls = transcriptControlElements(section);
+                        let hiddenAncestor = null;
+                        for (
+                            let ancestor = section;
+                            ancestor && ancestor.nodeType === 1;
+                            ancestor = ancestor.parentElement
+                        ) {
+                            const style = getComputedStyle(ancestor);
+                            if (
+                                ancestor.hasAttribute("hidden") ||
+                                ancestor.getAttribute("aria-hidden") === "true" ||
+                                style.display === "none" ||
+                                style.visibility === "hidden"
+                            ) {
+                                hiddenAncestor = {
+                                    tag: ancestor.tagName.toLowerCase(),
+                                    id: ancestor.id || null,
+                                    hidden_attribute: ancestor.hasAttribute("hidden"),
+                                    aria_hidden: ancestor.getAttribute("aria-hidden"),
+                                    display: style.display,
+                                    visibility: style.visibility
+                                };
+                                break;
+                            }
+                        }
                         return {
                             tag: section.tagName.toLowerCase(),
                             visible: elementIsVisible(section),
+                            hidden_ancestor: hiddenAncestor,
                             control_count: controls.length,
                             visible_show_transcript_control_count: controls.filter((element) =>
                                 isShowTranscriptLabel(
@@ -1712,6 +1746,20 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             )?.getAttribute("target-id") || null
                         };
                     });
+                    const structuredDescription = document.querySelector(
+                        "ytd-watch-metadata ytd-structured-description-content-renderer#structured-description"
+                    );
+                    const descriptionExpanders = Array.from(
+                        document.querySelectorAll(descriptionExpandSelector)
+                    ).slice(0, 6).map((element) => ({
+                        tag: element.tagName.toLowerCase(),
+                        id: element.id || null,
+                        label: String(
+                            element.getAttribute("aria-label") || element.textContent || ""
+                        ).replace(/\\s+/g, " ").trim().slice(0, 100),
+                        visible: elementIsVisible(element),
+                        disabled: Boolean(element.disabled || element.getAttribute("aria-disabled") === "true")
+                    }));
                     return {
                         engagement_panel_count: allPanels.length,
                         expanded_panel_count: expandedPanels.length,
@@ -1719,6 +1767,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             target_id: candidate.getAttribute("target-id"),
                             data_target_id: candidate.getAttribute("data-target-id"),
                             aria_label: candidate.getAttribute("aria-label"),
+                            visible: elementIsVisible(candidate),
                             segment_count: candidate.querySelectorAll(segmentSelector).length
                         })),
                         panel_inventory: allPanels.slice(0, 12).map((candidate) => ({
@@ -1749,13 +1798,31 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         ).length,
                         visible_show_transcript_control_count:
                             visibleShowTranscriptButtons().length,
+                        description_expand_controls: descriptionExpanders,
+                        visible_description_expand_control_count:
+                            visibleDescriptionExpandButtons().length,
+                        description_expand_click_attempted: descriptionExpandClickAttempted,
+                        description_expand_click_target_tag: descriptionExpandClickTargetTag,
+                        description_expand_click_error: descriptionExpandClickError,
+                        structured_description_hidden: structuredDescription
+                            ? structuredDescription.hasAttribute("hidden")
+                            : null,
+                        structured_description_visible: structuredDescription
+                            ? elementIsVisible(structuredDescription)
+                            : false,
+                        show_transcript_click_attempted: showTranscriptClickAttempted,
                         show_transcript_click_target_tag: clickedShowTranscriptButtonTag,
                         transcript_sections: transcriptSections,
                         transcript_controls: allTranscriptControls
                     };
                 };
                 const panelHasSegments = (candidate) =>
-                    Boolean(candidate && candidate.querySelector(segmentSelector));
+                    Boolean(
+                        candidate &&
+                        elementIsVisible(candidate) &&
+                        Array.from(candidate.querySelectorAll(segmentSelector))
+                            .some(elementIsVisible)
+                    );
                 const pageStillMatches = () => {
                     if (currentVideoId() !== expectedVideoId) return false;
                     const renderedId = document.querySelector("ytd-watch-flexy")
@@ -1877,46 +1944,58 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     panel = expandedPanel();
                 }
 
-                if (!panelHasSegments(panel)) {
-                    const expandDescription = document.querySelector(
-                        "#description-inline-expander #expand, " +
-                        "ytd-text-inline-expander #expand, " +
-                        "tp-yt-paper-button#expand, " +
-                        "#expand.ytd-text-inline-expander"
-                    );
-                    if (expandDescription) {
-                        try {
-                            expandDescription.click();
-                        } catch (_error) {
-                            // Continue searching; some YouTube layouts are already expanded.
-                        }
-                    }
+                if (!panel) {
+                    // The transcript section is inside YouTube's structured
+                    // description on the current watch layout. That subtree can
+                    // remain hidden until the PRIMARY watch-metadata "more" button
+                    // is activated. Never select a duplicate #expand inside a
+                    // hidden transcript panel or unrelated description component.
                     let showButton = findShowTranscriptButton();
-                    for (let attempt = 0; !showButton && attempt < 20; attempt += 1) {
-                        await delay(250);
-                        showButton = findShowTranscriptButton();
-                    }
-                    if (showButton) {
-                        try {
-                            showButton.click();
-                            clickedShowTranscriptButtonTag =
-                                String(showButton.tagName || "").toLowerCase() || null;
-                            openedPanel = !panel;
-                            clickedShowTranscript = true;
-                        } catch (_error) {
-                            // Panel detection below reports whether the click took effect.
+                    if (!showButton) {
+                        const expandButton = visibleDescriptionExpandButtons()[0] || null;
+                        if (expandButton) {
+                            descriptionExpandClickAttempted = true;
+                            descriptionExpandClickTargetTag =
+                                String(expandButton.tagName || "").toLowerCase() || null;
+                            try {
+                                expandButton.click();
+                            } catch (error) {
+                                descriptionExpandClickError =
+                                    String(error?.message || error).replace(/\\s+/g, " ").slice(0, 180);
+                            }
+                        }
+
+                        // Wait for YouTube to reveal the transcript section as a
+                        // consequence of expanding the description. A DOM node that
+                        // exists under a [hidden] ancestor is not an available control.
+                        const launcherDeadline = Date.now() + (expandButton ? 8000 : 3000);
+                        while (!showButton && Date.now() < launcherDeadline) {
+                            if (!pageStillMatches()) {
+                                return {
+                                    ok: false,
+                                    code: "VIDEO_CHANGED",
+                                    message: "The YouTube page changed while expanding its description."
+                                };
+                            }
+                            await delay(200);
+                            showButton = findShowTranscriptButton();
                         }
                     }
 
-                    // The March 2026 YouTube UI can retain the native transcript
-                    // panel in the DOM with visibility=HIDDEN and no visible
-                    // description button. Open only a panel with a known transcript
-                    // target ID, then let the normal row/language/coverage checks run.
-                    if (!panelHasSegments(panel)) {
-                        const knownTranscriptPanel = activateKnownTranscriptPanel();
-                        if (knownTranscriptPanel) {
+                    // If the page already had a visible transcript launcher, use it
+                    // directly. Clicking a launcher is the only supported way to
+                    // change YouTube's own engagement-panel state.
+                    if (showButton) {
+                        showTranscriptClickAttempted = true;
+                        clickedShowTranscriptButtonTag =
+                            String(showButton.tagName || "").toLowerCase() || null;
+                        try {
+                            showButton.click();
                             openedPanel = true;
-                            panel = expandedPanel() || knownTranscriptPanel;
+                            clickedShowTranscript = true;
+                        } catch (error) {
+                            descriptionExpandClickError =
+                                String(error?.message || error).replace(/\\s+/g, " ").slice(0, 180);
                         }
                     }
                 }
@@ -1946,7 +2025,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         ok: false,
                         code: failureCode,
                         message: failureCode === "NO_TRANSCRIPT_CONTROL"
-                            ? "No visible Show transcript control or expanded transcript panel was exposed by YouTube."
+                            ? "No visible Show transcript control or already-open transcript panel was available after checking the watch-metadata description expander."
                             : failureCode === "TRANSCRIPT_PANEL_NOT_OPENED"
                                 ? "The visible Show transcript control was clicked, but YouTube did not open a transcript panel."
                                 : "YouTube exposed a transcript panel but did not render timestamped caption rows.",
