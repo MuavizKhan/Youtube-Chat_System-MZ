@@ -19,7 +19,7 @@ importScripts("config.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-transcript-panel-target-activation-20261222-r16";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-transcript-panel-native-button-click-20261223-r17";
 const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
@@ -1579,8 +1579,14 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         "button, [role='button'], tp-yt-paper-button, " +
                         "yt-button-shape, ytd-button-renderer, a"
                     ));
-                const visibleShowTranscriptButtons = () =>
-                    Array.from(document.querySelectorAll(transcriptSectionSelector))
+                const nativeTranscriptClickTargetSelector =
+                    "button, [role='button'], tp-yt-paper-button, a";
+                const isNativeTranscriptClickTarget = (element) =>
+                    element.matches(nativeTranscriptClickTargetSelector);
+                const visibleShowTranscriptButtons = () => {
+                    const candidates = Array.from(
+                        document.querySelectorAll(transcriptSectionSelector)
+                    )
                         .filter(elementIsVisible)
                         .flatMap((section) => transcriptControlElements(section))
                         .filter((element) =>
@@ -1590,6 +1596,14 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                                 (element.textContent || "")
                             ) && elementIsVisible(element)
                         );
+
+                    // YouTube nests the actionable <button> inside yt-button-shape
+                    // and ytd-button-renderer wrappers. Calling click() on the outer
+                    // custom-element wrapper dispatches at the wrong node, so prefer
+                    // actual native/role-based controls when they are available.
+                    const nativeTargets = candidates.filter(isNativeTranscriptClickTarget);
+                    return nativeTargets.length ? nativeTargets : candidates;
+                };
                 const findKnownTranscriptPanel = () =>
                     Array.from(document.querySelectorAll(
                         "ytd-engagement-panel-section-list-renderer"
@@ -1655,6 +1669,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     return expandedPanels.find(hasTranscriptSegments) ||
                         expandedPanels.find(hasTranscriptIdentity) || null;
                 };
+                let clickedShowTranscriptButtonTag = null;
                 const panelDiscoveryDiagnostic = () => {
                     const allPanels = Array.from(document.querySelectorAll(
                         "ytd-engagement-panel-section-list-renderer"
@@ -1734,6 +1749,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         ).length,
                         visible_show_transcript_control_count:
                             visibleShowTranscriptButtons().length,
+                        show_transcript_click_target_tag: clickedShowTranscriptButtonTag,
                         transcript_sections: transcriptSections,
                         transcript_controls: allTranscriptControls
                     };
@@ -1883,6 +1899,8 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     if (showButton) {
                         try {
                             showButton.click();
+                            clickedShowTranscriptButtonTag =
+                                String(showButton.tagName || "").toLowerCase() || null;
                             openedPanel = !panel;
                             clickedShowTranscript = true;
                         } catch (_error) {
