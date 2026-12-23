@@ -361,3 +361,49 @@ are unchanged. Extension version is 1.5.10; background build is
 `phase14-1-transcript-panel-state-driven-activation-20261223-r18`.
 The live browser re-test is still required before accepting any panel-route
 candidate or rerunning the 30-slot intake.
+
+### r19 live finding and r20 diagnostic-first follow-up (2026-12-23)
+
+The r19 U14-30 attempt used extension 1.5.11 / background build
+`phase14-1-transcript-panel-description-expander-polling-20261223-r19`.
+The report
+`evaluation_reports/phase14_1_automated_intake_20261223-161644-381843-206223d8.json`
+records 6 accepted cases out of 30, six unique channels, and no transcript-panel
+acceptances. Each language still had two `youtube_player_timedtext` examples
+and zero `youtube_transcript_panel` examples.
+
+Two Arabic publisher-uploaded candidates, `p-OXIH5JG68` and `--2KvPiR3Q4`,
+reached `TRANSCRIPT_PANEL_TRACK_MISMATCH`. Both diagnostics showed
+`panel_language = null`, `panel_track_label_match = false`, and null player
+selected language/kind. The candidate had advanced past the earlier missing
+transcript-control failure; this is now the track-evidence stage, not a
+description-expander timeout. The report did not include the active panel
+target ID or language-control inventory, so it does not by itself establish
+which panel implementation was active at the moment of rejection.
+
+The exact-track gate is retained for the reason recorded in the r13 history:
+the player once selected Arabic while the rendered transcript rows remained
+English. The current code allows both modern and legacy panel targets, but its
+language reader checks only the legacy footer label and a transcript-language
+ARIA label. Thus the code has an evidence-contract mismatch: discovery supports
+two panel implementations while verification has only the legacy-shaped
+language evidence. The missing live DOM evidence is whether the modern panel
+has another stable, panel-owned signal. Do not remove the r13 gate or count
+either candidate as accepted.
+
+Extension 1.5.12 / background build
+`phase14-1-transcript-panel-track-diagnostics-20261223-r20` adds the active
+panel identity, panel language/menu-control inventory, row counts, existing
+panel-discovery snapshot, and bounded player track-selection/track-list
+diagnostics to the mismatch response. It preserves the legacy reader,
+all original failure conditions, and every acceptance threshold. The
+diagnostic does not record transcript row text.
+
+**Next action after current-head CI passes:** reload the 1.5.12 unpacked
+extension and run one exact Arabic publisher-uploaded panel probe. Do not
+repeat the r19 candidates unchanged before inspecting r20. Use the diagnostics
+to decide whether a modern panel-owned identity signal exists. A selector or
+metadata parser may be added only when it can prove both language and
+generated/manual kind for the displayed rows. If no trustworthy panel-owned
+signal exists, the modern panel remains ineligible for exact-track intake.
+
