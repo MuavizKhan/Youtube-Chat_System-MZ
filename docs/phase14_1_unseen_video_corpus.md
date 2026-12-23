@@ -407,3 +407,22 @@ metadata parser may be added only when it can prove both language and
 generated/manual kind for the displayed rows. If no trustworthy panel-owned
 signal exists, the modern panel remains ineligible for exact-track intake.
 
+### Exact manual/generated verification audit (2026-12-23; source review during r20)
+
+The panel verifier also needs to be audited for independent track-variant evidence.
+For exact requests, `eligibleTracks` is already filtered by the requested language
+and generated/manual flag; `orderedTracks` is built from that filtered list.
+The current `findPanelTrack()` searches `orderedTracks`, then the
+`panelConfirmsRequestedTrack()` check reads the `kind` from that same selected
+object. A generic panel label such as a language name alone may therefore map
+back to the requested variant without proving that the visible panel itself
+selected it.
+
+r20 exposes both `player_available_track_candidates` (the complete bounded
+player track list) and `player_eligible_requested_track_candidates` (the
+request-filtered subset). Review those against the panel's own label/control
+evidence. If two variants cannot be distinguished by a panel-owned value,
+the route must remain unverified. A future change must not infer the panel
+variant from the request filter or player CC selection; it must identify the
+rendered panel's selected track independently or fail closed.
+
