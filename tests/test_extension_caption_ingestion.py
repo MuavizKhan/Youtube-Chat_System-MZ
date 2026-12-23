@@ -130,6 +130,30 @@ def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks(
     assert "const visibleDescriptionExpandButtons = () =>" in background
     assert "ytd-watch-metadata ytd-text-inline-expander#description-inline-expander #expand" in background
     assert "const visibleTranscriptSections = () =>" in background
+    panel_capture_start_for_description_poll = background.index(
+        "const captureTranscriptFromPanel = async () =>"
+    )
+    launcher_deadline = background.index(
+        "const launcherDeadline = Date.now() + 8000;",
+        panel_capture_start_for_description_poll,
+    )
+    launcher_poll = background.index(
+        "while (!showButton && Date.now() < launcherDeadline)",
+        launcher_deadline,
+    )
+    expander_poll = background.index(
+        "visibleDescriptionExpandButtons()[0] || null;",
+        launcher_poll,
+    )
+    launcher_recheck = background.index(
+        "showButton = findShowTranscriptButton();",
+        expander_poll,
+    )
+    assert launcher_deadline < launcher_poll < expander_poll < launcher_recheck
+    assert "if (!descriptionExpandClickAttempted)" in background[
+        launcher_poll:expander_poll
+    ]
+    assert "description_expand_poll_count: descriptionExpandPollCount" in background
     assert "elementIsVisible(candidate)" in background
     assert ".some(elementIsVisible)" in background
     assert 'style.display === "none"' in background
