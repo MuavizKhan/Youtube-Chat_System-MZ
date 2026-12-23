@@ -298,3 +298,16 @@ After CI passes, reload extension 1.5.12 and run one exact Arabic publisher-uplo
 
 Only implement a modern-panel selector or metadata parser if the probe shows a stable, panel-owned signal that maps unambiguously to the exact player language and generated/manual kind. If the modern panel offers no such signal, keep it rejected for exact-track corpus intake; do not infer the panel's track from the player's CC state. Record any follow-up implementation as a separate, evidence-led change in PR #200 (or a follow-on PR linked to it).
 
+### Exact-variant evidence audit (2026-12-23; r20 source review)
+
+The r20 source review found a second verification issue beyond the legacy-only language selector. The current exact-request flow constructs `eligibleTracks` by filtering the player's `captionTracks` to the requested language and generated/manual kind. It then assigns that filtered list to `tracksForCapture` / `orderedTracks`. However, `findPanelTrack(panelLanguage)` searches `orderedTracks`, and `panelConfirmsRequestedTrack()` checks the kind on the returned object.
+
+This means the generated/manual check is not fully independent when the panel label contains only a language name. The verifier can map a generic panel label back to the already-request-filtered candidate; it has not necessarily proved that YouTube's panel selected that exact variant. The r13 change was added to prevent a demonstrated wrong-language capture, but source review shows the variant half of the contract needs an independent panel-owned identifier too.
+
+r20 therefore separates two diagnostic inventories:
+
+- `player_available_track_candidates`: up to 24 entries from the full player `captionTracks` list.
+- `player_eligible_requested_track_candidates`: up to 24 entries from `orderedTracks`, after the request's language and generated/manual filters.
+
+Compare their labels, `language_code`, `kind` and `vss_id` with `panel_language_evidence` and the actual panel control labels. If the panel exposes only a generic language label and cannot distinguish two player variants, that is ambiguous evidence and must not pass exact-variant acceptance. A follow-up parser must either read a panel-owned value that identifies the selected caption track/variant or fail closed. The r20 patch records evidence only; it does not yet change the verifier's acceptance semantics.
+
