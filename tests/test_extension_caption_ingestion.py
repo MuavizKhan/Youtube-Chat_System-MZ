@@ -186,7 +186,7 @@ def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks(
     assert "const readPanelLanguageEvidence = (candidate) =>" in background
     assert "legacy_transcript_footer_label" in background
     assert "const summarizePanelTrackControls = (candidate) =>" in background
-    assert "panel_target_id: panel?.getAttribute(\\"target-id\\") || null" in background
+    assert 'panel_target_id: panel?.getAttribute("target-id") || null' in background
     assert "panel_dom_variant:" in background
     assert "panel_language_evidence: readPanelLanguageEvidence(panel)" in background
     assert "panel_language_controls: summarizePanelTrackControls(panel)" in background
@@ -195,6 +195,7 @@ def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks(
     assert "player_get_option_available: playerTrackGetterAvailable" in background
     assert "player_selection_error: playerTrackSelectionError" in background
     assert "player_available_track_candidates: orderedTracks.slice(0, 24).map(" in background
+    assert r'replace(/\s+/g, " ").trim();' in background
     panel_capture_start = background.index("const captureTranscriptFromPanel = async () =>")
     panel_track_check = background.index("const panelTrackConfirmationDeadline", panel_capture_start)
     panel_rows_collection = background.index("const collected = new Map();", panel_capture_start)
