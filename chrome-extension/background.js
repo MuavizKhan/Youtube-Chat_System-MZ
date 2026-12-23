@@ -1998,7 +1998,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             clickedShowTranscript = true;
                         } catch (error) {
                             showTranscriptClickError =
-                                String(error?.message || error).replace(/\\s+/g, " ").slice(0, 180);
+                                String(error?.message || error).replace(/\s+/g, " ").slice(0, 180);
                         }
                     }
                 }
