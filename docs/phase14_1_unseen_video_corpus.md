@@ -282,3 +282,39 @@ The earlier `accepted / queued` response is not proof that the captured rows
 were Arabic. Re-check the staged transcript and index metadata after reloading
 the updated extension. Do not count an English transcript as an Arabic corpus
 candidate or modify the frozen corpus gates.
+
+
+### Native transcript launcher click-target correction (2026-12-23; extension 1.5.9 / r17)
+
+The 2026-12-23 intake report showed a useful distinction between candidate
+filtering and panel acquisition. The isolated U14-23 attempt did not reach
+browser capture: its only candidate was rejected because the player metadata
+classified it as `interviews_podcasts`, not the slot's required
+`news_explainers` domain. That run therefore says nothing about panel
+activation.
+
+The broader 30-slot run processed every slot but accepted only 6/30. Each
+language had two accepted `youtube_player_timedtext` cases and zero
+`youtube_transcript_panel` cases. One Arabic publisher-uploaded candidate
+(`p-OXIH5JG68`) passed the player/domain filters and exposed three visible
+nested representations of the Show transcript control
+(`ytd-button-renderer`, `yt-button-shape`, and an inner `button`). The
+capture code previously selected the first DOM match, which could be the
+outer custom-element wrapper, then called `.click()` on that wrapper. The
+diagnostic still showed an expanded `PAmodern_transcript_view` panel but
+zero timestamped rows.
+
+The r17 correction prefers native actionable controls
+(`button`, `[role=button]`, `tp-yt-paper-button`, or `a`) over custom
+wrappers and records `show_transcript_click_target_tag` in the panel
+diagnostic. Extension version is `1.5.9`; background build is
+`phase14-1-transcript-panel-native-button-click-20261223-r17`; the
+timed-text interceptor remains r8.
+
+**Live verification is still pending.** After CI passes, reload extension
+1.5.9 and repeat a targeted panel-route attempt. A passing result requires
+actual timestamped rows, exact panel language and generated/manual identity,
+the requested `youtube_transcript_panel` acquisition method, staged/index
+fingerprint equality, and at least 95% timeline coverage. An expanded panel
+with zero rows remains a failure. No corpus threshold or candidate-domain
+gate was changed.
