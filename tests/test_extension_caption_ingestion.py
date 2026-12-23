@@ -113,6 +113,11 @@ def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks(
     assert "isKnownNonTranscriptPanel" in background
     assert "visibleShowTranscriptButtons" in background
     assert "visibleShowTranscriptButtons()[0] || null" in background
+    assert 'nativeTranscriptClickTargetSelector' in background
+    assert r"button, [role='button'], tp-yt-paper-button, a" in background
+    assert "const nativeTargets = candidates.filter(isNativeTranscriptClickTarget);" in background
+    assert "return nativeTargets.length ? nativeTargets : candidates;" in background
+    assert "show_transcript_click_target_tag: clickedShowTranscriptButtonTag" in background
     assert 'style.display === "none"' in background
     assert "getClientRects().length > 0" in background
     assert "isShowTranscriptLabel" in background
