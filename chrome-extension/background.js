@@ -2251,7 +2251,15 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                                 vss_id: orderedTracks[0].vssId || null,
                                 label: captionText(orderedTracks[0]).slice(0, 120)
                             } : null,
-                            player_available_track_candidates: orderedTracks.slice(0, 24).map(
+                            player_available_track_candidates: captionTracks.slice(0, 24).map(
+                                (track) => ({
+                                    language_code: track.languageCode || null,
+                                    kind: track.kind || null,
+                                    vss_id: track.vssId || null,
+                                    label: captionText(track).slice(0, 120)
+                                })
+                            ),
+                            player_eligible_requested_track_candidates: orderedTracks.slice(0, 24).map(
                                 (track) => ({
                                     language_code: track.languageCode || null,
                                     kind: track.kind || null,
