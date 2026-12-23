@@ -1924,7 +1924,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             indicator.getAttribute("aria-label") ||
                             indicator.getAttribute("title") ||
                             ""
-                        ).replace(/\\s+/g, " ").trim();
+                        ).replace(/\s+/g, " ").trim();
                         if (!label) continue;
                         return {
                             label,
@@ -1970,7 +1970,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                                 visible: elementIsVisible(element),
                                 menu_label: isMenuControl
                                     ? String(element.textContent || "")
-                                        .replace(/\\s+/g, " ").trim().slice(0, 120)
+                                        .replace(/\s+/g, " ").trim().slice(0, 120)
                                     : null
                             };
                         });
@@ -2017,7 +2017,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         }
                     } catch (error) {
                         playerTrackSelectionError = String(error?.message || error)
-                            .replace(/\\s+/g, " ").slice(0, 180);
+                            .replace(/\s+/g, " ").slice(0, 180);
                         // The rendered panel remains authoritative. Capture the
                         // player API state for diagnostics; never relax the gate.
                     }
