@@ -183,6 +183,18 @@ def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks(
     assert "const panelTrackConfirmationDeadline = Date.now() + 5000;" in background
     assert "const selectedTrack = requestedLanguage" in background
     assert "panel_language: panelLanguage || null" in background
+    assert "const readPanelLanguageEvidence = (candidate) =>" in background
+    assert "legacy_transcript_footer_label" in background
+    assert "const summarizePanelTrackControls = (candidate) =>" in background
+    assert "panel_target_id: panel?.getAttribute(\\"target-id\\") || null" in background
+    assert "panel_dom_variant:" in background
+    assert "panel_language_evidence: readPanelLanguageEvidence(panel)" in background
+    assert "panel_language_controls: summarizePanelTrackControls(panel)" in background
+    assert "panel_discovery: panelDiscoveryDiagnostic()" in background
+    assert "player_set_option_available: playerTrackSetterAvailable" in background
+    assert "player_get_option_available: playerTrackGetterAvailable" in background
+    assert "player_selection_error: playerTrackSelectionError" in background
+    assert "player_available_track_candidates: orderedTracks.slice(0, 24).map(" in background
     panel_capture_start = background.index("const captureTranscriptFromPanel = async () =>")
     panel_track_check = background.index("const panelTrackConfirmationDeadline", panel_capture_start)
     panel_rows_collection = background.index("const collected = new Map();", panel_capture_start)
@@ -659,3 +671,37 @@ def test_early_exact_track_preferences_are_retained_for_same_video_retries_only(
     assert 'retainedAutomatedCaptureRequest.source === "document_start_bootstrap"' in content
     assert '"document_start_bootstrap_reused"' in content
     assert '"current_url_reused"' in content
+
+@pytest.mark.unit
+def test_transcript_panel_track_mismatch_reports_panel_and_player_evidence_without_relaxing_gate():
+    background = BACKGROUND.read_text(encoding="utf-8")
+    panel_capture_start = background.index("const captureTranscriptFromPanel = async () =>")
+    mismatch_start = background.index('code: "TRANSCRIPT_PANEL_TRACK_MISMATCH"', panel_capture_start)
+    rows_collection_start = background.index("const collected = new Map();", panel_capture_start)
+    mismatch_block = background[mismatch_start:rows_collection_start]
+
+    assert "panel_target_id:" in mismatch_block
+    assert "panel_data_target_id:" in mismatch_block
+    assert "panel_dom_variant:" in mismatch_block
+    assert "panel_language_evidence:" in mismatch_block
+    assert "panel_language_controls:" in mismatch_block
+    assert "panel_discovery:" in mismatch_block
+    assert "player_set_option_available:" in mismatch_block
+    assert "player_get_option_available:" in mismatch_block
+    assert "player_selection_error:" in mismatch_block
+    assert "player_selected_track:" in mismatch_block
+    assert "requested_track:" in mismatch_block
+    assert "player_available_track_candidates:" in mismatch_block
+
+    # A player's CC selection is diagnostic evidence only. The requested-panel
+    # check must continue to run before any transcript rows are collected.
+    track_check_start = background.index(
+        "const panelTrackConfirmationDeadline", panel_capture_start
+    )
+    track_gate_start = background.index(
+        "if (\n                    requestedLanguage &&", track_check_start
+    )
+    assert track_gate_start < rows_collection_start
+    assert "panelConfirmsRequestedTrack()" in background[track_check_start:rows_collection_start]
+    assert "const selectedTrack = requestedLanguage" in background[panel_capture_start:rows_collection_start]
+
