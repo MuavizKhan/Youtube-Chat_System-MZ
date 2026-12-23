@@ -194,7 +194,8 @@ def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks(
     assert "player_set_option_available: playerTrackSetterAvailable" in background
     assert "player_get_option_available: playerTrackGetterAvailable" in background
     assert "player_selection_error: playerTrackSelectionError" in background
-    assert "player_available_track_candidates: orderedTracks.slice(0, 24).map(" in background
+    assert "player_available_track_candidates: captionTracks.slice(0, 24).map(" in background
+    assert "player_eligible_requested_track_candidates: orderedTracks.slice(0, 24).map(" in background
     assert r'replace(/\s+/g, " ").trim();' in background
     panel_capture_start = background.index("const captureTranscriptFromPanel = async () =>")
     panel_track_check = background.index("const panelTrackConfirmationDeadline", panel_capture_start)
@@ -693,6 +694,7 @@ def test_transcript_panel_track_mismatch_reports_panel_and_player_evidence_witho
     assert "player_selected_track:" in mismatch_block
     assert "requested_track:" in mismatch_block
     assert "player_available_track_candidates:" in mismatch_block
+    assert "player_eligible_requested_track_candidates:" in mismatch_block
 
     # A player's CC selection is diagnostic evidence only. The requested-panel
     # check must continue to run before any transcript rows are collected.
