@@ -19,7 +19,7 @@ importScripts("config.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-transcript-panel-description-expander-polling-20261223-r19";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-transcript-panel-track-diagnostics-20261223-r20";
 const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
@@ -1901,18 +1901,79 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                 // transcript rows have switched to that track. Read the
                 // transcript panel's own language indicator before accepting
                 // an exact-track capture.
-                const readPanelLanguage = (candidate) => {
-                    const indicator = candidate?.querySelector(
-                        "ytd-transcript-footer-renderer #label-text, " +
-                        "[aria-label*='transcript language' i]"
-                    );
-                    if (!indicator) return "";
-                    return String(
-                        indicator.textContent ||
-                        indicator.getAttribute("aria-label") ||
-                        indicator.getAttribute("title") ||
-                        ""
-                    ).replace(/\s+/g, " ").trim();
+                // Keep the legacy panel label as the only current acceptance
+                // signal. The modern panel may expose a different control model;
+                // r20 records its evidence instead of guessing a selector or
+                // treating the player's CC setting as proof of panel identity.
+                const readPanelLanguageEvidence = (candidate) => {
+                    const indicators = [
+                        {
+                            source: "legacy_transcript_footer_label",
+                            selector: "ytd-transcript-footer-renderer #label-text"
+                        },
+                        {
+                            source: "transcript_language_aria_label",
+                            selector: "[aria-label*='transcript language' i]"
+                        }
+                    ];
+                    for (const item of indicators) {
+                        const indicator = candidate?.querySelector(item.selector);
+                        if (!indicator) continue;
+                        const label = String(
+                            indicator.textContent ||
+                            indicator.getAttribute("aria-label") ||
+                            indicator.getAttribute("title") ||
+                            ""
+                        ).replace(/\\s+/g, " ").trim();
+                        if (!label) continue;
+                        return {
+                            label,
+                            source: item.source,
+                            tag: String(indicator.tagName || "").toLowerCase() || null,
+                            id: indicator.id || null,
+                            role: indicator.getAttribute("role"),
+                            aria_label: indicator.getAttribute("aria-label"),
+                            title: indicator.getAttribute("title"),
+                            visible: elementIsVisible(indicator)
+                        };
+                    }
+                    return { label: "", source: null };
+                };
+                const readPanelLanguage = (candidate) =>
+                    readPanelLanguageEvidence(candidate).label;
+                const summarizePanelTrackControls = (candidate) => {
+                    const selector = [
+                        "ytd-transcript-footer-renderer",
+                        "[aria-label*='transcript language' i]",
+                        "[aria-label*='language' i]",
+                        "[title*='language' i]",
+                        "[role='combobox']",
+                        "[aria-haspopup='listbox']",
+                        "tp-yt-paper-menu-button",
+                        "yt-dropdown-menu"
+                    ].join(", ");
+                    return Array.from(candidate?.querySelectorAll(selector) || [])
+                        .slice(0, 20)
+                        .map((element) => {
+                            const isMenuControl = element.matches(
+                                "[role='combobox'], [aria-haspopup='listbox'], " +
+                                "tp-yt-paper-menu-button, yt-dropdown-menu"
+                            );
+                            return {
+                                tag: String(element.tagName || "").toLowerCase() || null,
+                                id: element.id || null,
+                                role: element.getAttribute("role"),
+                                aria_label: element.getAttribute("aria-label"),
+                                title: element.getAttribute("title"),
+                                aria_expanded: element.getAttribute("aria-expanded"),
+                                aria_haspopup: element.getAttribute("aria-haspopup"),
+                                visible: elementIsVisible(element),
+                                menu_label: isMenuControl
+                                    ? String(element.textContent || "")
+                                        .replace(/\\s+/g, " ").trim().slice(0, 120)
+                                    : null
+                            };
+                        });
                 };
                 const findPanelTrack = (languageLabel) => {
                     const normalizedLabel = String(languageLabel || "").toLowerCase();
@@ -1928,23 +1989,37 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                 let openedPanel = false;
                 let clickedShowTranscript = false;
                 let playerSelectedTrack = null;
+                let playerTrackSelectionAttempted = false;
+                let playerTrackSetterAvailable = false;
+                let playerTrackGetterAvailable = false;
+                let playerTrackSelectionError = null;
                 if (requestedLanguage && orderedTracks.length) {
                     try {
                         const player = document.getElementById("movie_player");
                         const requestedTrack = orderedTracks[0];
-                        if (player && typeof player.setOption === "function") {
+                        playerTrackSetterAvailable = Boolean(
+                            player && typeof player.setOption === "function"
+                        );
+                        playerTrackGetterAvailable = Boolean(
+                            player && typeof player.getOption === "function"
+                        );
+                        if (playerTrackSetterAvailable) {
+                            playerTrackSelectionAttempted = true;
                             player.setOption("captions", "track", {
                                 languageCode: requestedTrack.languageCode,
                                 kind: requestedTrack.kind,
                                 vssId: requestedTrack.vssId
                             });
                             await delay(350);
-                            if (typeof player.getOption === "function") {
+                            if (playerTrackGetterAvailable) {
                                 playerSelectedTrack = player.getOption("captions", "track");
                             }
                         }
-                    } catch (_error) {
-                        // The rendered panel and player selection below remain authoritative.
+                    } catch (error) {
+                        playerTrackSelectionError = String(error?.message || error)
+                            .replace(/\\s+/g, " ").slice(0, 180);
+                        // The rendered panel remains authoritative. Capture the
+                        // player API state for diagnostics; never relax the gate.
                     }
                     panel = expandedPanel();
                 }
@@ -2120,13 +2195,70 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                                 "' and did not confirm the requested caption language and variant."
                             : "The transcript panel did not expose a language label to confirm the requested caption language and variant.",
                         browser_diagnostic: {
+                            // Preserve the r13 summary fields for existing log readers.
                             panel_language: panelLanguage || null,
                             requested_language: requestedLanguage,
                             requested_generated: requestedGenerated,
                             panel_track_label_match: Boolean(panelSelectedTrack),
                             player_selected_language_code:
                                 playerSelectedMatch?.languageCode || null,
-                            player_selected_kind: playerSelectedMatch?.kind || null
+                            player_selected_kind: playerSelectedMatch?.kind || null,
+                            // r20 adds the missing evidence needed to distinguish a
+                            // modern panel with no language control from a selector
+                            // regression or a player-track selection failure.
+                            panel_target_id: panel?.getAttribute("target-id") || null,
+                            panel_data_target_id: panel?.getAttribute("data-target-id") || null,
+                            panel_dom_variant:
+                                (panel?.getAttribute("target-id") ||
+                                    panel?.getAttribute("data-target-id")) ===
+                                    "PAmodern_transcript_view"
+                                    ? "modern"
+                                    : (panel?.getAttribute("target-id") ||
+                                        panel?.getAttribute("data-target-id")) ===
+                                        "engagement-panel-searchable-transcript"
+                                        ? "legacy"
+                                        : "unknown",
+                            panel_visible: elementIsVisible(panel),
+                            panel_segment_counts: {
+                                modern: panel?.querySelectorAll(
+                                    "transcript-segment-view-model"
+                                ).length || 0,
+                                legacy: panel?.querySelectorAll(
+                                    "ytd-transcript-segment-renderer"
+                                ).length || 0
+                            },
+                            panel_language_evidence: readPanelLanguageEvidence(panel),
+                            panel_language_controls: summarizePanelTrackControls(panel),
+                            panel_discovery: panelDiscoveryDiagnostic(),
+                            player_set_option_available: playerTrackSetterAvailable,
+                            player_get_option_available: playerTrackGetterAvailable,
+                            player_selection_attempted: playerTrackSelectionAttempted,
+                            player_selection_error: playerTrackSelectionError,
+                            player_selected_track: playerSelectedTrack ? {
+                                language_code: playerSelectedTrack.languageCode || null,
+                                kind: playerSelectedTrack.kind || null,
+                                vss_id: playerSelectedTrack.vssId || null
+                            } : null,
+                            player_selected_track_match: playerSelectedMatch ? {
+                                language_code: playerSelectedMatch.languageCode || null,
+                                kind: playerSelectedMatch.kind || null,
+                                vss_id: playerSelectedMatch.vssId || null,
+                                label: captionText(playerSelectedMatch).slice(0, 120)
+                            } : null,
+                            requested_track: orderedTracks[0] ? {
+                                language_code: orderedTracks[0].languageCode || null,
+                                kind: orderedTracks[0].kind || null,
+                                vss_id: orderedTracks[0].vssId || null,
+                                label: captionText(orderedTracks[0]).slice(0, 120)
+                            } : null,
+                            player_available_track_candidates: orderedTracks.slice(0, 24).map(
+                                (track) => ({
+                                    language_code: track.languageCode || null,
+                                    kind: track.kind || null,
+                                    vss_id: track.vssId || null,
+                                    label: captionText(track).slice(0, 120)
+                                })
+                            )
                         }
                     };
                 }
