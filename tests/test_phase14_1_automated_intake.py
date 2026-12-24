@@ -153,6 +153,8 @@ def test_domain_evidence_fails_closed_when_title_matches_multiple_domains():
         ("8 बजे 1 मिनट…हर ख़बर 1 मिनट में", "news_explainers"),
         ("8 बजे 1 मिनट…हर ख़बर 1 मिनट में", "news_explainers"),
         ("الأسبوع وما بعد | تحذير: البشرية تواجه الخطر الأكبر في تاريخها", "news_explainers"),
+        ("صباح العربية | حلقة الاثنين كاملة", "news_explainers"),
+        ("قراءة في أبرز عناوين الصحف الصادرة اليوم", "news_explainers"),
     ],
 )
 def test_arabic_domain_evidence_uses_whole_terms_and_recognizes_localized_formats(
