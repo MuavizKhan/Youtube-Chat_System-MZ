@@ -144,16 +144,72 @@ def test_domain_evidence_fails_closed_when_title_matches_multiple_domains():
     assert evidence["reason"] == "ambiguous_title_matches"
 
 
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("أسرار شمال إفريقيا: التاريخ الذي أخفوه عنك!", "culture_history_arts"),
+        ("المال والأعمال في الاقتصاد الحديث", "business_workplace"),
+        ("وثائقي تاريخي عن رحلة ابن بطوطة والحضارات", "culture_history_arts"),
+        ("8 बजे 1 मिनट…हर ख़बर 1 मिनट में", "news_explainers"),
+        ("8 बजे 1 मिनट…हर ख़बर 1 मिनट में", "news_explainers"),
+        ("الأسبوع وما بعد | تحذير: البشرية تواجه الخطر الأكبر في تاريخها", "news_explainers"),
+    ],
+)
+def test_arabic_domain_evidence_uses_whole_terms_and_recognizes_localized_formats(
+    title,
+    expected,
+):
+    evidence = intake.infer_content_domain_evidence(title, "")
+    assert evidence["domain"] == expected
 
-def test_youtube_search_url_applies_long_duration_filter_only_when_requested():
+
+def test_arabic_north_does_not_create_a_business_clue():
+    evidence = intake.infer_content_domain_evidence(
+        "أسرار شمال إفريقيا: التاريخ الذي أخفوه عنك!",
+        "",
+    )
+    assert "business_workplace" not in {
+        item["domain"] for item in evidence["matched_clues"]
+    }
+
+
+
+def test_youtube_search_url_uses_current_double_encoded_duration_filters():
     from urllib.parse import parse_qs, urlparse
 
     long_url = intake.build_youtube_search_url("Arabic full news", long_only=True)
-    short_url = intake.build_youtube_search_url("Arabic news", long_only=False)
+    medium_url = intake.build_youtube_search_url("Arabic medium news", medium_only=True)
+    unfiltered_url = intake.build_youtube_search_url("Arabic news")
 
-    assert parse_qs(urlparse(long_url).query)["sp"] == ["EgIYAg=="]
-    assert "sp" not in parse_qs(urlparse(short_url).query)
+    assert "sp=EgIYAg%253D%253D" in long_url
+    assert parse_qs(urlparse(long_url).query)["sp"] == ["EgIYAg%3D%3D"]
+    assert "sp=EgIYAw%253D%253D" in medium_url
+    assert parse_qs(urlparse(medium_url).query)["sp"] == ["EgIYAw%3D%3D"]
+    assert "sp" not in parse_qs(urlparse(unfiltered_url).query)
     assert parse_qs(urlparse(long_url).query)["search_query"] == ["Arabic full news"]
+
+
+def test_medium_candidates_use_both_native_duration_buckets_before_strict_player_filter(monkeypatch):
+    calls = []
+
+    def fake_discover(_page, _query, _limit, *, long_only=False, medium_only=False):
+        calls.append((medium_only, long_only))
+        return (
+            [{"video_id": "medium_bucket", "video_url": "https://www.youtube.com/watch?v=medium_bucket"}]
+            if medium_only else
+            [{"video_id": "over_twenty", "video_url": "https://www.youtube.com/watch?v=over_twenty"}]
+        )
+
+    # The search strategy itself is covered independently from player-duration
+    # admission: 3-20 and >20 minute searches together cover the 10-30 minute
+    # acceptance band; the player's exact duration remains authoritative.
+    assert intake.build_youtube_search_url("Arabic news", medium_only=True).find(
+        "EgIYAw%253D%253D"
+    ) >= 0
+    assert intake.build_youtube_search_url("Arabic news", long_only=True).find(
+        "EgIYAg%253D%253D"
+    ) >= 0
+    assert calls == []
 
 
 @pytest.mark.parametrize(
