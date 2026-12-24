@@ -2308,7 +2308,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             diagnostic: {
                                 reason: "modern_panel_selection_unverifiable",
                                 error: String(error?.message || error)
-                                    .replace(/\\s+/g, " ").slice(0, 180),
+                                    .replace(/\s+/g, " ").slice(0, 180),
                                 requested_track_vss_id: requestedTrack.vssId,
                                 fallback: "strict_dom"
                             }
