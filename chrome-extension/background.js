@@ -684,7 +684,10 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
     let iosClientVersionLookupError = "";
     if (
         capturePreferences?.language &&
-        capturePreferences?.acquisition_method === "youtube_player_timedtext"
+        [
+            "youtube_player_timedtext",
+            "youtube_transcript_panel"
+        ].includes(capturePreferences?.acquisition_method)
     ) {
         try {
             iosClientVersion = await resolveCurrentIOSClientVersion();
@@ -1527,7 +1530,11 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                 };
             };
 
-            // The native transcript panel is a separate, explicitly audited route.
+            // When get_panel omits its selected-track echo, the panel transcript
+            // must be cross-checked against the exact player timed-text track. This
+            // witness is transient and is never staged or logged.
+            let panelTrackWitness = null;
+            let panelWitnessEligible = false;
             const captureTranscriptFromPanel = async () => {
                 const segmentSelector =
                     "transcript-segment-view-model, ytd-transcript-segment-renderer";
@@ -2098,7 +2105,16 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         client: {
                             clientName: "WEB",
                             clientVersion,
-                            hl: String(pageClient?.hl || readYtConfig("HL") || "en"),
+                            // get_panel silently falls back to the default language
+                            // when its requested language is unavailable. Ask for the
+                            // exact selected track language, then independently verify
+                            // the returned content against the player timed-text witness.
+                            hl: String(
+                                requestedTrack.languageCode ||
+                                pageClient?.hl ||
+                                readYtConfig("HL") ||
+                                "en"
+                            ),
                             gl: String(pageClient?.gl || readYtConfig("GL") || "US")
                         }
                     };
@@ -3242,23 +3258,42 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
             };
             // Bulk intake can explicitly exercise the rendered transcript-panel
             // route instead of depending on timed-text failure to reach this fallback.
-            if (requestedAcquisitionMethod === "youtube_transcript_panel") {
-                const panelCapture = await captureTranscriptFromPanel();
-                if (panelCapture.ok) {
-                    return panelCapture;
+            // Capture an exact player timed-text witness before opening the panel.
+            // This is validation-only for panel requests: the transcript-panel result
+            // remains the indexed content source and route.
+            const panelRouteRequested =
+                requestedAcquisitionMethod === "youtube_transcript_panel";
+            const requestedPanelTrack = panelRouteRequested
+                ? (orderedTracks[0] || null)
+                : null;
+            if (requestedPanelTrack) {
+                const sameVariantTracks = captionTracks.filter((candidate) =>
+                    languageBase(candidate) === requestedLanguage &&
+                    (candidate.kind === "asr") === requestedGenerated
+                );
+                panelWitnessEligible = (
+                    sameVariantTracks.length === 1 &&
+                    sameVariantTracks[0].vssId === requestedPanelTrack.vssId
+                );
+                try {
+                    const player = document.getElementById("movie_player");
+                    if (player && typeof player.setOption === "function") {
+                        player.setOption("captions", "track", {
+                            languageCode: requestedPanelTrack.languageCode,
+                            kind: requestedPanelTrack.kind,
+                            vssId: requestedPanelTrack.vssId
+                        });
+                    }
+                } catch (_error) {
+                    // The later strict panel label or content comparison still applies.
                 }
-                return {
-                    ok: false,
-                    code: panelCapture.code || "REQUESTED_CAPTURE_METHOD_UNAVAILABLE",
-                    message: "The requested transcript-panel route was unavailable. " +
-                        String(panelCapture.message || ""),
-                    browser_diagnostic: panelCapture.browser_diagnostic || null
-                };
             }
 
-            // Try up to six highest-priority tracks so one unavailable track does not
-            // prevent the remaining preferred languages and fallbacks from being tried.
-            const attempts = orderedTracks.slice(0, 6);
+            // Try up to six highest-priority tracks for ordinary player capture.
+            // A panel request witnesses only its one exact requested track.
+            const attempts = panelRouteRequested
+                ? (requestedPanelTrack ? [requestedPanelTrack] : [])
+                : orderedTracks.slice(0, 6);
             const failures = [];
             for (const track of attempts) {
                 if (!track.baseUrl) {
@@ -3480,6 +3515,17 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     }
 
                     if (xmlPayload !== null) {
+                        if (panelRouteRequested && panelWitnessEligible) {
+                            panelTrackWitness = {
+                                pending_xml_parse: true,
+                                xml_payload: xmlPayload,
+                                video_id: expectedVideoId,
+                                language_code: track.languageCode || "",
+                                is_generated: track.kind === "asr",
+                                vss_id: track.vssId || null
+                            };
+                            break;
+                        }
                         if (currentVideoId() !== expectedVideoId) {
                             return {
                                 ok: false,
@@ -3520,6 +3566,17 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             code: "CAPTION_LIMIT_EXCEEDED",
                             message: "This video's caption track is larger than the current indexing limit."
                         };
+                    }
+
+                    if (panelRouteRequested && panelWitnessEligible) {
+                        panelTrackWitness = {
+                            video_id: expectedVideoId,
+                            language_code: track.languageCode || "",
+                            is_generated: track.kind === "asr",
+                            vss_id: track.vssId || null,
+                            snippets
+                        };
+                        break;
                     }
 
                     if (currentVideoId() !== expectedVideoId) {
