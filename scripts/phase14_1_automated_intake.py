@@ -119,6 +119,11 @@ TIMELINE_SEARCH_QUERY_OVERRIDES: dict[tuple[str, str, str], str] = {
         "news_explainers",
         "long",
     ): "نشرة إخبارية كاملة باللغة العربية تحليل إخباري تغطية إخبارية برنامج إخباري كامل أكثر من 30 دقيقة",
+    (
+        "ar",
+        "culture_history_arts",
+        "long",
+    ): "وثائقي تاريخي كامل عن الحضارات العربية تاريخ الثقافة والفنون أفلام وثائقية أكثر من 30 دقيقة",
 }
 
 TIMELINE_SEARCH_HINTS: dict[str, dict[str, str]] = {
@@ -692,13 +697,73 @@ def browser_capture_failure_code(
 
 
 
-def infer_content_domain(title: str, description: str) -> str | None:
-    """Infer a content domain from player title/description, not search position alone."""
-    searchable = f"{title}\n{description[:12000]}"
+def infer_content_domain_evidence(
+    title: str,
+    description: str,
+) -> dict[str, Any]:
+    """Classify a candidate using source-ranked title/description evidence.
+
+    A unique title match takes precedence over incidental words in a long
+    description. Ambiguous title matches fail closed; description-only
+    classification is allowed only when exactly one domain is supported.
+    """
+    title_text = str(title or "")
+    description_text = str(description or "")[:12000]
+    evidence: list[dict[str, Any]] = []
+
     for domain, pattern in DOMAIN_PATTERNS:
-        if pattern.search(searchable):
-            return domain
-    return None
+        title_clues = list(dict.fromkeys(
+            match.group(0).strip()
+            for match in pattern.finditer(title_text)
+            if match.group(0).strip()
+        ))[:6]
+        description_clues = list(dict.fromkeys(
+            match.group(0).strip()
+            for match in pattern.finditer(description_text)
+            if match.group(0).strip()
+        ))[:6]
+        if title_clues or description_clues:
+            evidence.append({
+                "domain": domain,
+                "title_clues": title_clues,
+                "description_clues": description_clues,
+            })
+
+    title_matches = [item for item in evidence if item["title_clues"]]
+    description_matches = [item for item in evidence if item["description_clues"]]
+
+    if len(title_matches) == 1:
+        selected = title_matches[0]["domain"]
+        source = "title"
+        reason = "unique_title_match"
+    elif len(title_matches) > 1:
+        selected = None
+        source = "title"
+        reason = "ambiguous_title_matches"
+    elif len(description_matches) == 1:
+        selected = description_matches[0]["domain"]
+        source = "description"
+        reason = "unique_description_match"
+    elif len(description_matches) > 1:
+        selected = None
+        source = "description"
+        reason = "ambiguous_description_matches"
+    else:
+        selected = None
+        source = None
+        reason = "no_domain_clue"
+
+    return {
+        "domain": selected,
+        "source": source,
+        "reason": reason,
+        "matched_clues": evidence,
+    }
+
+
+def infer_content_domain(title: str, description: str) -> str | None:
+    """Return the uniquely supported player-metadata domain, if any."""
+    return infer_content_domain_evidence(title, description)["domain"]
 
 
 def infer_speaking_style(title: str, description: str, domain: str) -> str:
@@ -1556,19 +1621,26 @@ def run_automated_intake(
                     if not info.get("title") or not info.get("channel_name") or not info.get("channel_id"):
                         continue
 
-                    observed_domain = infer_content_domain(
+                    domain_evidence = infer_content_domain_evidence(
                         str(info.get("title") or ""),
                         str(info.get("description") or ""),
                     )
+                    observed_domain = domain_evidence["domain"]
                     if observed_domain != domain:
                         attempt_log.append(
                             {
                                 "case_id": slot["case_id"],
                                 "video_id": video_id,
                                 "stage": "domain_filter",
+                                "candidate_title": str(info.get("title") or "")[:300],
+                                "candidate_channel_name": str(info.get("channel_name") or "")[:160],
+                                "expected_domain": domain,
+                                "observed_domain": observed_domain,
+                                "domain_evidence": domain_evidence,
                                 "reason": (
                                     f"Player metadata mapped to {observed_domain!r}, "
-                                    f"not requested domain {domain!r}."
+                                    f"not requested domain {domain!r}; "
+                                    f"classification={domain_evidence['reason']}."
                                 ),
                             }
                         )
