@@ -1982,8 +1982,9 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                 // and would make the manual/generated check circular.
                 const captureModernPanelViaGetPanel = async () => {
                     // This is the modern transcript panel's own data endpoint.
-                    // Only use it for exact language + variant requests; a missing
-                    // or mismatched selected-track echo must never be accepted.
+                    // The native request params identify the video/panel, while the
+                    // response must independently identify the selected language
+                    // and generated/manual kind before any rows can be accepted.
                     if (!requestedLanguage || requestedGenerated === null) {
                         return { attempted: false };
                     }
@@ -2078,10 +2079,13 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         ...Array.from(bytes)
                     ];
                     const encoder = new TextEncoder();
+                    // The native UI's get_panel params encode the video and
+                    // transcript-panel mode. Do not inject caption vssId field 6:
+                    // it is not part of the observed native request. Track identity
+                    // is verified from selected language/kind metadata in the response.
                     const innerMessage = [
                         ...encodeBytesField(1, encoder.encode(expectedVideoId)),
-                        0x18, 0x02,
-                        ...encodeBytesField(6, encoder.encode(requestedTrack.vssId))
+                        0x18, 0x02
                     ];
                     const encodedPanelMessage = encodeBytesField(
                         149,
@@ -2259,6 +2263,60 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         if (!(value instanceof Uint8Array)) return null;
                         return new TextDecoder().decode(value);
                     };
+                    const collectSelectedTrackEvidence = (panelRoot, sectionListRoot) => {
+                        const records = [];
+                        const add = (languageCode, kind, source) => {
+                            if (typeof languageCode !== "string" || !languageCode.trim()) return;
+                            if (typeof kind !== "string" || !kind.trim()) return;
+                            const normalizedKind = kind.trim().toLowerCase();
+                            if (!["asr", "standard", "automatic", "manual"].includes(normalizedKind)) return;
+                            const key = languageCode.trim().toLowerCase() + "|" + normalizedKind;
+                            if (records.some((item) => item.key === key)) return;
+                            records.push({
+                                key,
+                                language_code: languageCode.trim(),
+                                track_kind: normalizedKind,
+                                source
+                            });
+                        };
+                        const stack = [panelRoot];
+                        const visited = new Set();
+                        let inspected = 0;
+                        while (stack.length && inspected < 20000) {
+                            const node = stack.pop();
+                            if (!node || typeof node !== "object" || visited.has(node)) continue;
+                            visited.add(node);
+                            inspected += 1;
+                            if (Array.isArray(node)) {
+                                for (const child of node) stack.push(child);
+                                continue;
+                            }
+                            if (
+                                (node.selected === true || node.isSelected === true) &&
+                                typeof node.languageCode === "string"
+                            ) {
+                                add(
+                                    node.languageCode,
+                                    node.trackKind || node.kind,
+                                    "selected_track_node"
+                                );
+                            }
+                            for (const [key, value] of Object.entries(node)) {
+                                if (value && typeof value === "object") stack.push(value);
+                            }
+                        }
+                        for (const [node, source] of [
+                            [panelRoot, "panel_selected_fields"],
+                            [sectionListRoot, "section_selected_fields"]
+                        ]) {
+                            add(
+                                node?.selectedLanguageCode,
+                                node?.selectedTrackKind || node?.trackKind,
+                                source
+                            );
+                        }
+                        return records.map(({key, ...record}) => record);
+                    };
 
                     let selectedVideoId;
                     let selectedTrackId;
@@ -2346,39 +2404,105 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             }
                         };
                     }
-                    if (!selectedTrackId) {
+                    const panelRoot = responseData?.content?.engagementPanelSectionListRenderer;
+                    const sectionListRoot = panelRoot?.content?.sectionListRenderer;
+                    const selectedTrackEvidence = collectSelectedTrackEvidence(
+                        panelRoot,
+                        sectionListRoot
+                    );
+                    const resolvedSelectedTracks = selectedTrackEvidence.flatMap((evidence) => {
+                        const generated = ["asr", "automatic"].includes(evidence.track_kind)
+                            ? true
+                            : ["standard", "manual"].includes(evidence.track_kind)
+                                ? false
+                                : null;
+                        if (generated === null) return [];
+                        return captionTracks.filter((track) =>
+                            languageBase(track) === languageBase({
+                                languageCode: evidence.language_code
+                            }) &&
+                            (track.kind === "asr") === generated
+                        );
+                    });
+                    const uniqueResolvedTracks = Array.from(
+                        new Map(
+                            resolvedSelectedTracks.map((track) => [
+                                String(track.vssId || ""),
+                                track
+                            ])
+                        ).values()
+                    );
+                    if (selectedTrackId && selectedTrackId !== requestedTrack.vssId) {
+                        return {
+                            attempted: true,
+                            ok: false,
+                            stop: true,
+                            code: "TRANSCRIPT_PANEL_TRACK_MISMATCH",
+                            message: "The modern transcript panel continuation identified a different caption track.",
+                            browser_diagnostic: {
+                                reason: "modern_panel_selected_track_mismatch",
+                                selected_track_vss_id: selectedTrackId,
+                                requested_track_vss_id: requestedTrack.vssId,
+                                selected_track_evidence: selectedTrackEvidence,
+                                requested_language: requestedLanguage,
+                                requested_generated: requestedGenerated
+                            }
+                        };
+                    }
+                    if (uniqueResolvedTracks.length > 1) {
+                        return {
+                            attempted: true,
+                            ok: false,
+                            diagnostic: {
+                                reason: "modern_panel_selected_track_evidence_ambiguous",
+                                selected_track_evidence: selectedTrackEvidence,
+                                resolved_track_count: uniqueResolvedTracks.length,
+                                requested_track_vss_id: requestedTrack.vssId,
+                                fallback: "strict_dom"
+                            }
+                        };
+                    }
+                    if (uniqueResolvedTracks.length !== 1) {
                         return {
                             attempted: true,
                             ok: false,
                             diagnostic: {
                                 reason: "modern_panel_track_selection_unverifiable",
                                 selected_video_id: selectedVideoId,
-                                selected_track_vss_id: null,
+                                selected_track_vss_id: selectedTrackId || null,
+                                selected_track_evidence: selectedTrackEvidence,
                                 requested_track_vss_id: requestedTrack.vssId,
                                 requested_language: requestedLanguage,
                                 requested_generated: requestedGenerated,
-                                requested_track_kind: requestedTrack.kind || null,
+                                player_selection_confirmed: playerSelectionConfirmed,
+                                player_selected_track: playerSelectedTrack ? {
+                                    language_code: playerSelectedTrack.languageCode || null,
+                                    kind: playerSelectedTrack.kind || null,
+                                    vss_id: playerSelectedTrack.vssId || null
+                                } : null,
                                 fallback: "strict_dom"
                             }
                         };
                     }
-                    if (selectedTrackId !== requestedTrack.vssId) {
+                    const resolvedSelectedTrack = uniqueResolvedTracks[0];
+                    if (resolvedSelectedTrack.vssId !== requestedTrack.vssId) {
                         return {
                             attempted: true,
                             ok: false,
                             stop: true,
                             code: "TRANSCRIPT_PANEL_TRACK_MISMATCH",
-                            message: "The modern transcript panel confirmed a different caption track ID.",
+                            message: "The modern transcript panel selected a different language or generated/manual caption variant.",
                             browser_diagnostic: {
                                 reason: "modern_panel_selected_track_mismatch",
-                                selected_track_vss_id: selectedTrackId,
+                                selected_track_vss_id: resolvedSelectedTrack.vssId || null,
+                                selected_track_evidence: selectedTrackEvidence,
                                 requested_track_vss_id: requestedTrack.vssId,
                                 requested_language: requestedLanguage,
-                                requested_generated: requestedGenerated,
-                                requested_track_kind: requestedTrack.kind || null
+                                requested_generated: requestedGenerated
                             }
                         };
                     }
+                    selectedTrackId = resolvedSelectedTrack.vssId;
 
                     let parsedSegments;
                     try {
@@ -2606,6 +2730,8 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                                 panel_api: "youtubei/v1/get_panel",
                                 selected_video_id: selectedVideoId,
                                 selected_track_vss_id: selectedTrackId,
+                                selected_track_evidence: selectedTrackEvidence,
+                                player_selection_confirmed: playerSelectionConfirmed,
                                 segment_count: parsedSegments.length,
                                 final_coverage: finalCoverage
                             }
@@ -2634,6 +2760,63 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     });
                 };
 
+                let panel = expandedPanel();
+                let openedPanel = false;
+                let clickedShowTranscript = false;
+                let playerSelectedTrack = null;
+                let playerTrackSelectionAttempted = false;
+                let playerTrackSetterAvailable = false;
+                let playerTrackGetterAvailable = false;
+                let playerTrackSelectionError = null;
+                let playerSelectionConfirmed = false;
+                if (requestedLanguage && orderedTracks.length) {
+                    try {
+                        const player = document.getElementById("movie_player");
+                        const requestedTrack = orderedTracks[0];
+                        playerTrackSetterAvailable = Boolean(
+                            player && typeof player.setOption === "function"
+                        );
+                        playerTrackGetterAvailable = Boolean(
+                            player && typeof player.getOption === "function"
+                        );
+                        if (playerTrackSetterAvailable) {
+                            playerTrackSelectionAttempted = true;
+                            player.setOption("captions", "track", {
+                                languageCode: requestedTrack.languageCode,
+                                kind: requestedTrack.kind,
+                                vssId: requestedTrack.vssId
+                            });
+                            if (playerTrackGetterAvailable) {
+                                const selectionDeadline = Date.now() + 3000;
+                                while (Date.now() < selectionDeadline) {
+                                    playerSelectedTrack = player.getOption("captions", "track");
+                                    if (
+                                        playerSelectedTrack &&
+                                        languageBase(playerSelectedTrack) === requestedLanguage &&
+                                        (playerSelectedTrack.kind === "asr") === requestedGenerated &&
+                                        playerSelectedTrack.vssId === requestedTrack.vssId
+                                    ) {
+                                        playerSelectionConfirmed = true;
+                                        break;
+                                    }
+                                    await delay(150);
+                                }
+                            } else {
+                                await delay(350);
+                            }
+                        }
+                    } catch (error) {
+                        playerTrackSelectionError = String(error?.message || error)
+                            .replace(/\s+/g, " ").slice(0, 180);
+                        // The player state is diagnostic only. The modern panel
+                        // response or strict panel-owned DOM must prove the track.
+                    }
+                    panel = expandedPanel();
+                }
+
+                // Select the requested player track before asking the modern panel
+                // for content. The prior ordering queried get_panel first, while
+                // YouTube still had the default English player track selected.
                 let modernPanelApiDiagnostic = null;
                 const modernPanelCapture = await captureModernPanelViaGetPanel();
                 if (modernPanelCapture?.attempted) {
@@ -2655,45 +2838,6 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             }
                         };
                     }
-                }
-
-                let panel = expandedPanel();
-                let openedPanel = false;
-                let clickedShowTranscript = false;
-                let playerSelectedTrack = null;
-                let playerTrackSelectionAttempted = false;
-                let playerTrackSetterAvailable = false;
-                let playerTrackGetterAvailable = false;
-                let playerTrackSelectionError = null;
-                if (requestedLanguage && orderedTracks.length) {
-                    try {
-                        const player = document.getElementById("movie_player");
-                        const requestedTrack = orderedTracks[0];
-                        playerTrackSetterAvailable = Boolean(
-                            player && typeof player.setOption === "function"
-                        );
-                        playerTrackGetterAvailable = Boolean(
-                            player && typeof player.getOption === "function"
-                        );
-                        if (playerTrackSetterAvailable) {
-                            playerTrackSelectionAttempted = true;
-                            player.setOption("captions", "track", {
-                                languageCode: requestedTrack.languageCode,
-                                kind: requestedTrack.kind,
-                                vssId: requestedTrack.vssId
-                            });
-                            await delay(350);
-                            if (playerTrackGetterAvailable) {
-                                playerSelectedTrack = player.getOption("captions", "track");
-                            }
-                        }
-                    } catch (error) {
-                        playerTrackSelectionError = String(error?.message || error)
-                            .replace(/\s+/g, " ").slice(0, 180);
-                        // The rendered panel remains authoritative. Capture the
-                        // player API state for diagnostics; never relax the gate.
-                    }
-                    panel = expandedPanel();
                 }
 
                 if (!panel) {
