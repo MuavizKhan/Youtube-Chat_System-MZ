@@ -431,3 +431,24 @@ and JavaScript syntax validation. The failures were isolated to these two test
 assertions; no capture production logic was changed in this CI correction.
 Re-run focused and full tests on the corrected head before any live intake.
 
+
+
+### r22 live finding and r23 unverifiable-selection fallback (2026-12-24; extension 1.5.15 / r23)
+
+The first live r22 intake used extension 1.5.14 and verified the expected background build ID. The generated Arabic U14-29 panel request reached the modern `get_panel` path on four candidates (`wv6WJmyCWAY`, `F_Y-EIZkxaM`, `MmtUVXZQ19g`, and `jtUqsb31enI`). Each response decoded the expected request context far enough to report requested track `a.ar`, but the response continuation did not include field 6, so `selected_track_vss_id` was null. r22 classified the absent field as an explicit track mismatch and set `stop: true`, which prevented the existing strict DOM fallback from running. U14-30 did not verify the publisher-uploaded route: its candidates were rejected earlier by caption, content-domain or timeline filters, or lacked a transcript control. The report remained `automated_intake_in_progress`, with 6/30 accepted and zero `youtube_transcript_panel` captures in all three languages. The run is recorded in `evaluation_reports/phase14_1_automated_intake_20261224-050256-445894-1007f948.json`.
+
+r23 corrects the distinction between an absent identity and an explicitly conflicting identity:
+
+- The continuation must declare `CONTINUATION_REQUEST_TYPE_GET_PANEL` before its token is decoded. Missing or unexpected continuation metadata makes the modern API response unavailable; no segments from it are accepted.
+- A missing selected video ID or missing selected track ID is now reported as `modern_panel_video_selection_unverifiable` or `modern_panel_track_selection_unverifiable`, respectively, with `fallback: "strict_dom"`. These non-terminal results allow the existing DOM verifier to run, but they do not authorize modern API transcript segments.
+- A present selected video ID that differs from the active video remains a terminal `VIDEO_CHANGED` failure.
+- A present selected track ID that differs from the requested player `vssId` remains a terminal `TRANSCRIPT_PANEL_TRACK_MISMATCH` failure.
+- If the DOM fallback cannot independently confirm the requested panel language and generated/manual variant, it still fails closed before collecting rows. The player CC selection is not a substitute.
+
+The exact server-selection requirement is therefore preserved: the modern API path can only proceed with both matching server echoes. r23 only allows a separate, independently verified DOM route to be attempted when the API selection echo is absent. The r13 panel-owned evidence check, r21 full-track unique-match logic, 95% timeline-coverage threshold, segment/character bounds, route provenance, staged/index fingerprint equality, and frozen corpus quotas are unchanged. No transcript text is added to diagnostics; no retrieval, generation, embedding, chunking, or index reuse behavior is changed.
+
+- Extension version: `1.5.15`.
+- Background build ID: `phase14-1-modern-panel-selection-fallback-20261224-r23`.
+- Timed-text interceptor remains r8: `phase14-1-innertube-ios-timedtext-20261219-r8`.
+
+**Required live verification:** rerun an exact generated Arabic panel probe and a separate publisher-uploaded Arabic panel probe. For a modern API success, both returned selection IDs must match the request. If the API omits an identity, a capture can pass only through the strict DOM path with panel-owned language/variant evidence, complete timestamped rows and >=95% timeline coverage. Verify staged/index route metadata and fingerprints for every accepted result. The previous U14-30 attempt does not count as a manual-track probe because it never reached panel capture. Keep the 30-video bulk intake paused until both track types have live evidence.
