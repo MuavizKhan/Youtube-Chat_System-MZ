@@ -491,3 +491,19 @@ and indexed language/auto-generated values, route metadata, fingerprint equality
 and at least 95% timeline coverage. Do not begin bulk 30-slot intake until both
 track types pass live probes and the route quota can be satisfied.
 
+
+
+### r23 modern-panel selection fallback correction (2026-12-24; extension 1.5.15)
+
+The first r22 live generated-Arabic panel probe reached YouTube's modern `get_panel` request on four candidates, but the returned continuation omitted selected-track field 6 (`selected_track_vss_id = null`) while the requested player track was `a.ar`. r22 treated a missing field as a confirmed mismatch and stopped before reaching the existing DOM fallback. U14-30 did not test the publisher-uploaded route because no candidate passed the earlier caption, domain and timeline filters. The report remained at 6/30 accepted; all languages still had zero transcript-panel cases. See the timestamped report `evaluation_reports/phase14_1_automated_intake_20261224-050256-445894-1007f948.json`.
+
+r23 makes the decision evidence-sensitive without weakening admission:
+
+- Require the continuation request type `CONTINUATION_REQUEST_TYPE_GET_PANEL`.
+- Missing server video or track identity makes the modern API attempt unavailable and records a bounded diagnostic; it falls through to the existing strict DOM verifier. No modern API segments are accepted without both exact server echoes.
+- An explicitly different server video or track remains a terminal rejection.
+- The DOM fallback still requires panel-owned evidence for the exact requested language and generated/manual variant before reading rows. Player CC state alone cannot pass.
+
+Extension version `1.5.15`; background build `phase14-1-modern-panel-selection-fallback-20261224-r23`; timed-text interceptor remains r8. Regression coverage distinguishes missing identity, explicit mismatch, continuation-route validation, and the strict DOM fallback path.
+
+**Next live gate:** test one generated Arabic candidate and one publisher-uploaded Arabic candidate that actually pass the slot's player, domain and timeline filters. Each accepted capture must prove the exact requested track by modern server echoes or the independently checked DOM panel, then pass the unchanged >=95% timeline, route provenance, staged/index fingerprint, language/type and indexing checks. Do not count the earlier U14-30 attempt as evidence for publisher-uploaded panel capture. Keep PR #200 draft/open and do not resume bulk intake until both track types have live verification.
