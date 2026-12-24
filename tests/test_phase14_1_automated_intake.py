@@ -62,6 +62,64 @@ def test_arabic_long_news_query_uses_news_specific_terms_not_lesson_terms():
     assert "درس" not in query
     assert "محاضرة" not in query
 
+def test_arabic_long_culture_query_targets_documentary_history_and_thirty_minutes():
+    query = intake.build_candidate_search_query(
+        "ar",
+        "culture_history_arts",
+        "long",
+    )
+
+    assert "وثائقي تاريخي كامل" in query
+    assert "الحضارات العربية" in query
+    assert "الثقافة والفنون" in query
+    assert "أكثر من 30 دقيقة" in query
+    assert "درس" not in query
+    assert "محاضرة" not in query
+
+
+def test_domain_evidence_prefers_unique_title_match_over_incidental_description_terms():
+    evidence = intake.infer_content_domain_evidence(
+        "وثائقي تاريخي عن الحضارة العربية",
+        "An interview with the director discusses the production process.",
+    )
+
+    assert evidence["domain"] == "culture_history_arts"
+    assert evidence["source"] == "title"
+    assert evidence["reason"] == "unique_title_match"
+    culture = next(
+        item for item in evidence["matched_clues"]
+        if item["domain"] == "culture_history_arts"
+    )
+    interviews = next(
+        item for item in evidence["matched_clues"]
+        if item["domain"] == "interviews_podcasts"
+    )
+    assert culture["title_clues"]
+    assert interviews["description_clues"]
+
+
+def test_domain_evidence_uses_description_only_when_unambiguous():
+    evidence = intake.infer_content_domain_evidence(
+        "برنامج عن الحضارة",
+        "A detailed history of ancient civilizations and their cultural legacy.",
+    )
+
+    assert evidence["domain"] == "culture_history_arts"
+    assert evidence["source"] == "description"
+    assert evidence["reason"] == "unique_description_match"
+
+
+def test_domain_evidence_fails_closed_when_title_matches_multiple_domains():
+    evidence = intake.infer_content_domain_evidence(
+        "History of Technology: A Cultural Documentary",
+        "This is a long-form presentation.",
+    )
+
+    assert evidence["domain"] is None
+    assert evidence["source"] == "title"
+    assert evidence["reason"] == "ambiguous_title_matches"
+
+
 
 def test_youtube_search_url_applies_long_duration_filter_only_when_requested():
     from urllib.parse import parse_qs, urlparse
