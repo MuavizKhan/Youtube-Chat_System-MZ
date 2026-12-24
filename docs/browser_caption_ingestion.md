@@ -311,3 +311,43 @@ r20 therefore separates two diagnostic inventories:
 
 Compare their labels, `language_code`, `kind` and `vss_id` with `panel_language_evidence` and the actual panel control labels. If the panel exposes only a generic language label and cannot distinguish two player variants, that is ambiguous evidence and must not pass exact-variant acceptance. A follow-up parser must either read a panel-owned value that identifies the selected caption track/variant or fail closed. The r20 patch records evidence only; it does not yet change the verifier's acceptance semantics.
 
+### Independent panel variant resolution (2026-12-24; extension 1.5.13 / r21)
+
+The r20 source audit found that exact requests filtered `captionTracks` into
+`eligibleTracks`, then `orderedTracks`, before the transcript panel label was
+resolved. The previous `findPanelTrack()` searched that filtered list. If a
+panel exposed only a generic language label, the selected player-track object
+could therefore inherit the request's generated/manual kind without the panel
+independently proving that variant.
+
+r21 changes the resolution boundary:
+
+- `findPanelTrackCandidates()` searches the complete player `captionTracks`
+  inventory, not request-filtered `orderedTracks`.
+- The panel label must resolve to exactly one player track. Zero matches or
+  multiple matches are unverified and fail closed.
+- The uniquely matched full-inventory track must then independently satisfy
+  the requested base language and generated/manual kind.
+- Diagnostics add `panel_track_match_count`,
+  `panel_track_match_ambiguous`, and a bounded list of matching
+  non-transcript track identities.
+- Existing r13 panel-owned language evidence remains mandatory. The player's
+  CC selection remains diagnostic only. All row collection still occurs after
+  the track-verification gate.
+
+This closes the circular request-filter-to-variant mapping. It does **not**
+invent a modern-panel language selector. A modern panel that exposes no
+panel-owned language evidence, or a generic label that matches multiple
+player tracks, remains rejected. The r20 panel-control diagnostics remain
+available to determine whether a safe modern-panel signal exists. The 95%
+timeline gate, route identity, staging/index fingerprint and corpus matrix
+are unchanged.
+
+**Live verification remains required:** after CI passes, reload extension
+1.5.13 and run one exact language/variant transcript-panel probe. Confirm
+that `panel_track_match_count = 1`, `panel_track_match_ambiguous = false`,
+the matching candidate's `language_code` and `kind` match the request,
+and the staged/index metadata agree. If the panel evidence is absent or
+ambiguous, do not count the candidate; inspect the r20/r21 DOM diagnostics
+before designing a modern-panel parser.
+
