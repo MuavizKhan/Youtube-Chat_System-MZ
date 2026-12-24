@@ -650,3 +650,39 @@ validation diagnostic and still pass the original player, caption, timeline,
 route, channel, staging/index and fingerprint checks. Do not resume bulk intake
 or mark PR #200 ready until both Arabic route/variant probes and the complete
 30/30 independent acceptance pass are verified.
+
+### Verified repository state and remaining live gates (2026-12-24; head `23d1b4747bd8e10bb001f3b421608b3d863f1258`)
+
+This section supersedes earlier statements in the r25 entry that described current-head GitHub Actions validation as pending. It does **not** supersede the requirement for live browser verification.
+
+**What the latest commit changed**
+
+- Commit `23d1b4747bd8e10bb001f3b421608b3d863f1258` (`test: cover Arabic morning news and newspaper headline titles`) changes only `tests/test_phase14_1_automated_intake.py`, adding two Arabic title fixtures: `صباح العربية | حلقة الاثنين كاملة` and `قراءة في أبرز عناوين الصحف الصادرة اليوم`.
+- Its parent is `5c4263622559bfb2dc9ddc324e8cd258091dd8e0`, which contains the production-side Arabic news-title recognition change. The reported `23D1B47` commit is a regression-test addition, not the production fix itself.
+- GitHub Actions push run [51602860768](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/51602860768) and pull-request run [51602864423](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/51602864423) both completed successfully on this exact SHA. Dependency consistency, Python compilation, extension JavaScript syntax validation, and automated tests all passed in both jobs.
+- At the time of verification, the separate Render and Cursor check suites were still queued. The combined commit status therefore appeared as `pending`; it was not a failed Backend CI run. Re-check those external suites before treating every repository status as complete.
+
+**The actual Phase 14.1 state**
+
+- The checked-in manifest remains `automated_intake_in_progress` with **6 accepted of 30 target cases**. The accepted case IDs are U14-01, U14-02, U14-11, U14-13, U14-21 and U14-27. The other 24 slots remain unfinished.
+- The current recorded live history still lacks verified Arabic transcript-panel captures for both generated and publisher-uploaded tracks.
+- Green Backend CI validates deterministic code and regression tests. It does not run a real YouTube browser session, prove modern transcript-panel track identity, or establish 30/30 indexed videos.
+
+**Root-cause history retained for r25**
+
+1. **Medium/long candidate discovery:** YouTube's native duration buckets do not match the corpus boundaries. Medium means a caption timeline greater than 600 seconds and less than 1,800 seconds, so a single 3–20-minute search bucket cannot find all valid medium candidates. r25 merges deduplicated 3–20-minute and over-20-minute results for medium slots, uses the over-20-minute bucket for long slots, and keeps player runtime as a coarse prefilter only. Indexed caption timestamps remain the admission authority.
+2. **Arabic domain inference:** substring matching could interpret `مال` (money) inside `شمال` (north) as a business clue, creating false ambiguity for North Africa/history titles. Arabic lexical boundaries and specific Arabic news/culture title patterns are now covered by source tests. Ambiguous title/description evidence still fails closed.
+3. **Modern transcript-panel track identity:** modern panel responses and the player getter can omit selected-track identity even when transcript rows render. r25 uses a transient timed-text response from the uniquely identified requested player track as a content witness. The panel transcript must match its normalized token stream and terminal caption time; missing/ambiguous witnesses or conflicting video/track/content are rejected. The witness is removed before staging and does not change the persisted route: an accepted panel capture must still record `youtube_transcript_panel`.
+
+No acceptance threshold, manifest case, frozen embedding model, chunking configuration, namespace, route quota, 95% timeline-coverage gate, staged/index fingerprint equality, repeat-index reuse/hash check, or retrieval/generation code is relaxed by r25.
+
+**Required execution order**
+
+1. Sync this branch and run the focused extension/intake tests plus the full local test suite. Confirm extension preflight reports version `1.5.17` and background build `phase14-1-panel-track-witness-and-duration-search-20261224-r25`. The timed-text interceptor remains the separately versioned r8 build.
+2. Run a single-slot live probe for U14-29 (Arabic, auto-generated, medium, news/explainers). It must prove the exact requested `ar` generated track and the required transcript-panel route.
+3. Run a separate single-slot live probe for U14-30 (Arabic, publisher-uploaded, long, culture/history/arts). It must reach browser capture and prove the exact requested `ar` manual track and transcript-panel route. A candidate rejected before browser capture does not count as a route/variant probe.
+4. For each probe, inspect the complete attempt log and verify active player track, panel/content witness diagnostic, panel acquisition provenance, staged/index fingerprint equality, caption timeline, >=95% panel coverage, route balance, and channel constraints. Keep every report; do not overwrite or discard failures.
+5. Only after both probes pass should the complete intake resume for all remaining slots. Then run the independent `scripts/phase14_1_unseen_video_corpus.py` acceptance runner on the same clean commit/configuration. Require all 30 cases and every matrix/route quota to pass, including staged/index provenance and repeat-index `ready/reuse` with byte-identical persisted files.
+
+Keep PR #200 draft/open until the independent 30/30 acceptance report exists. Do not describe Phase 14.1 as complete before that report passes.
+
