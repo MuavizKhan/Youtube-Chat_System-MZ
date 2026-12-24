@@ -351,3 +351,55 @@ and the staged/index metadata agree. If the panel evidence is absent or
 ambiguous, do not count the candidate; inspect the r20/r21 DOM diagnostics
 before designing a modern-panel parser.
 
+### Modern transcript-panel API with exact track verification (2026-12-24; extension 1.5.14 / r22)
+
+The r20 DOM diagnostics and r21 source correction established two separate limitations:
+the modern `PAmodern_transcript_view` panel does not expose the legacy language
+selector on many accounts, and generic labels cannot safely prove the manual /
+auto-generated variant. The strict DOM route remains necessary for the legacy
+panel, but it is not a complete architecture for the modern panel.
+
+Independent protocol research found that YouTube's modern transcript panel is
+backed by `POST /youtubei/v1/get_panel`. Its observed protobuf `params` support
+an optional exact caption `vssId` in field 6; the response's continuation carries
+the selected panel/video/track identity. The response also contains transcript
+segment view models and a separate timing entity. This is an undocumented,
+changeable protocol, not an official YouTube API. The research reports live
+checks on four public videos and explicit manual `.en` versus generated
+`a.en` track results; it also documents that invalid track IDs can silently
+return the default transcript. See the independent
+[protocol investigation](https://github.com/SootyOwl/yt-transcript-fetcher/blob/main/research/README.md)
+and its [selection/segment parser](https://github.com/SootyOwl/yt-transcript-fetcher/blob/main/yt_transcript_fetcher/_panel.py).
+The modern panel's lack of a language selector is also independently described
+in [Transcopy's compatibility notes](https://github.com/colluvio/transcopy#limitations).
+
+r22 adds a strict modern-panel API path for exact language/variant requests:
+
+- It takes the requested track's player-provided `vssId`; it never constructs a
+  language-only substitute.
+- It derives the current WEB client version and language/region from the
+  active YouTube page configuration. It does not pin the observed October 2026
+  client version and does not add cookies or account credentials to the request.
+- It encodes the video ID, panel mode and exact `vssId` into the modern-panel
+  protobuf parameters and calls YouTube's same-origin `get_panel` endpoint.
+- It decodes the response continuation and requires both the returned video ID
+  and selected `vssId` to equal the request. A default-track fallback, missing
+  selected-track echo or mismatched ID is rejected.
+- It parses modern transcript segment view models against the panel's separate
+  timing entity using each item's global timing index. It verifies start time
+  against the seek command and rejects missing, duplicate, unordered or
+  incomplete timing entries.
+- The existing 95% timeline coverage, 100,000-segment and 1.5-million-character
+  limits still apply. No transcript text is written to diagnostics.
+- The existing r21 full-track unique-label matcher remains for the legacy DOM
+  fallback. A failed/unavailable modern endpoint can fall through to that
+  independently verified legacy path; a server-confirmed wrong video or track
+  stops immediately.
+
+The persisted acquisition enum remains `youtube_transcript_panel`; the modern
+panel's native data endpoint is the acquisition source. The direct timed-text
+route, transcript staging/index fingerprint equality, route balance, and
+30-video corpus matrix are unchanged. This is not considered live-verified
+until an exact Arabic publisher-uploaded and a generated-track probe confirm
+the selected `vssId`, staged metadata, indexed metadata and 95% timeline.
+
