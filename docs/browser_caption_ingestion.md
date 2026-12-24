@@ -403,3 +403,31 @@ route, transcript staging/index fingerprint equality, route balance, and
 until an exact Arabic publisher-uploaded and a generated-track probe confirm
 the selected `vssId`, staged metadata, indexed metadata and 95% timeline.
 
+### r22 CI correction: scope the WEB-params guard to the IOS fallback (2026-12-24)
+
+The first r22 GitHub Actions run reached JavaScript syntax validation successfully
+and ran 1,691 passing tests, but two source-contract assertions failed in both
+push and pull-request CI:
+
+1. `test_po_token_gated_web_track_falls_back_to_exact_ios_innertube_timedtext_track`
+   asserted that the entire MAIN-world capture block contained no `params:`
+   property. Before r22 this was a useful broad guard against adding WEB
+   InnerTube request parameters to the IOS timed-text fallback. r22 legitimately
+   adds a separate modern-panel `get_panel` request with its own exact-`vssId`
+   protobuf `params`. The broad test scope therefore confused two different
+   request contracts. The guard is narrowed to the
+   `fetchInnertubeTimedTextFallback` function only; that IOS fallback still
+   must not contain or reuse a `params:` field. A new regression test separately
+   requires `params: encodedParams` inside the modern-panel request, together
+   with exact-`vssId` field 6 and the modern panel ID.
+2. `test_modern_transcript_panel_api_uses_exact_vss_id_and_verifies_server_selection`
+   searched for the literal one-line string `encodeBytesField(149,`. The
+   production encoder call is formatted across multiple lines, so this was a
+   formatting-sensitive test failure rather than a JavaScript/runtime defect.
+   The assertion now uses a whitespace-tolerant regular expression.
+
+The two CI runs had already passed dependency consistency, Python compilation
+and JavaScript syntax validation. The failures were isolated to these two test
+assertions; no capture production logic was changed in this CI correction.
+Re-run focused and full tests on the corrected head before any live intake.
+
