@@ -572,3 +572,81 @@ local tests, GitHub Actions, and live U14-29/U14-30 probes. A modern API
 response or player selection alone is not sufficient acceptance. Do not
 resume full intake until generated Arabic and publisher-uploaded Arabic panel
 captures both pass all existing live gates.
+
+
+### r25 Arabic discovery and modern-panel exact-track witness (2026-12-24)
+
+The r24 U14-29 run remained at 6/30. Most discovered candidates were clips
+below 600 seconds and were correctly rejected for the medium slot. The few
+candidates reaching \`browser_stage\` exposed a modern transcript panel with
+hundreds of rows, but the panel response did not echo selected-track identity;
+the player track getter also omitted \`vssId\`. U14-30 did not reach
+\`browser_stage\`, so it supplied no publisher-uploaded panel-capture evidence.
+
+r25 makes three coordinated discovery/capture corrections while retaining
+fail-closed admission:
+
+**Timeline-aware candidate search**
+
+- YouTube's current search duration buckets are used as discovery hints:
+  3–20 minutes (\`sp=EgIYAw%253D%253D\`) and over 20 minutes
+  (\`sp=EgIYAg%253D%253D\`). The search tokens are undocumented/unstable and are
+  not acceptance criteria.
+- A medium slot searches both buckets and merges/deduplicates candidates. This
+  covers the required 10–30-minute window across the two native buckets. The
+  player-duration prefilter still rejects durations at or below 600 seconds
+  and durations at or above 1,800 seconds for a medium slot.
+- A long slot searches the over-20-minute bucket, then the player-duration
+  gate still requires at least 1,800 seconds. A short slot remains unfiltered
+  and subject to the existing at-most-600-second gate.
+- The indexed caption timestamps, not search-result duration metadata or the
+  search filter, determine final timeline classification and coverage.
+
+**Arabic domain classification**
+
+- Arabic business clues now use lexical boundaries so \`مال\` (money) does not
+  match inside \`شمال\` (north), which had incorrectly made a North Africa
+  history title ambiguous between business and culture.
+- Culture/history clues recognize Arabic definite-article forms and terms
+  such as \`وثائقي\` (documentary); news clues recognize Hindi nukta variants
+  \`ख़बर\`/\`ख़बर\` and the Arabic news-program phrase \`الأسبوع وما بعد\`.
+- Unique title evidence remains preferred over incidental description terms;
+  ambiguous evidence still fails closed. No candidate is accepted from search
+  metadata alone.
+
+**Modern transcript-panel track verification**
+
+- The observed native \`get_panel\` request continues to use video/panel-mode
+  parameters; r25 does not reintroduce the unverified protobuf \`vssId\` field.
+- For a panel-route request, the extension first requires a unique exact
+  requested player track and captures its timed-text content as a temporary
+  witness. It then obtains the actual indexed transcript from the modern
+  \`get_panel\` response or strict panel DOM path.
+- The panel transcript must match the normalized text of the exact player
+  track, with terminal timestamps within 15 seconds. A missing, ambiguous or
+  conflicting witness fails closed. The witness is removed before
+  staging/upload and never changes the acquisition method: accepted panel
+  results remain \`youtube_transcript_panel\`.
+- When modern response language/kind metadata is present, it must still resolve
+  uniquely against the full player track inventory. A present conflicting
+  video or track identity remains terminal. Player CC state alone is not
+  proof; the r13 safeguard against stale English rows remains.
+- The existing 95% timeline, exact language/variant, route provenance,
+  transcript bounds, staged/index fingerprint, frozen embedding/chunking,
+  idempotent reuse/hash, and corpus quota gates are unchanged.
+
+Extension version \`1.5.17\`; background build
+\`phase14-1-panel-track-witness-and-duration-search-20261224-r25\`; timed-text
+interceptor remains r8. Focused/full local validation and both current-head
+GitHub Actions runs are pending at the time of this note. No manifest case
+was accepted or rewritten by the r25 code changes. The accepted corpus remains
+6/30, with zero transcript-panel cases in each language.
+
+**Next live gate:** after current-head CI and local tests pass, run separate
+U14-29 (Arabic auto-generated, medium, news/explainers) and U14-30 (Arabic
+publisher-uploaded, long, culture/history/arts) probes. U14-30's prior excluded
+video IDs remain excluded. The probe must expose the r25 content-witness
+validation diagnostic and still pass the original player, caption, timeline,
+route, channel, staging/index and fingerprint checks. Do not resume bulk intake
+or mark PR #200 ready until both Arabic route/variant probes and the complete
+30/30 independent acceptance pass are verified.
