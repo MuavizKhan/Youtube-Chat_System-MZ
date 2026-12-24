@@ -3723,6 +3723,11 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
         throw error;
     }
 
+    // The player timed-text body is an ephemeral verification witness only.
+    // Remove it from the capture object before any staging/upload path.
+    const trackWitness = capture.track_witness || null;
+    delete capture.track_witness;
+
     if (capture.pending_xml_parse === true) {
         // Remove the transient response body before invoking the isolated parser
         // or constructing the staged transcript object.
@@ -3740,6 +3745,78 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
         const error = new Error("The browser caption response contained no valid timed segments.");
         error.errorCode = "CAPTION_XML_NO_SEGMENTS";
         throw error;
+    }
+
+    if (trackWitness) {
+        let witnessSnippets = trackWitness.snippets;
+        if (trackWitness.pending_xml_parse === true) {
+            const witnessXml = trackWitness.xml_payload;
+            delete trackWitness.xml_payload;
+            delete trackWitness.pending_xml_parse;
+            witnessSnippets = await parseCaptionXmlInIsolatedWorld(
+                tabId,
+                videoId,
+                witnessXml
+            );
+        }
+        const requested = capturePreferences || {};
+        const witnessLanguage = String(trackWitness.language_code || "")
+            .toLowerCase().split("-", 1)[0];
+        const captureLanguage = String(capture.language_code || "")
+            .toLowerCase().split("-", 1)[0];
+        const responseTrackId = capture.browser_diagnostic?.selected_track_vss_id || null;
+        const witnessMetadataMatches = (
+            trackWitness.video_id === videoId &&
+            witnessLanguage === String(requested.language || "").toLowerCase() &&
+            trackWitness.is_generated === requested.generated &&
+            captureLanguage === String(requested.language || "").toLowerCase() &&
+            capture.is_generated === requested.generated &&
+            typeof trackWitness.vss_id === "string" &&
+            trackWitness.vss_id.length > 0 &&
+            (!responseTrackId || responseTrackId === trackWitness.vss_id)
+        );
+        const normalizeTranscript = (snippets) => (
+            snippets.map((item) => String(item?.text || "")
+                .normalize("NFKC")
+                .toLowerCase()
+                .match(/[\p{L}\p{N}]+/gu) || [])
+                .flat()
+                .join(" ")
+        );
+        const panelText = normalizeTranscript(capture.snippets);
+        const witnessText = normalizeTranscript(witnessSnippets || []);
+        const panelLastStart = Number(capture.snippets[capture.snippets.length - 1]?.start);
+        const witnessLastStart = Number(witnessSnippets?.[witnessSnippets.length - 1]?.start);
+        const terminalTimestampDelta = (
+            Number.isFinite(panelLastStart) && Number.isFinite(witnessLastStart)
+                ? Math.abs(panelLastStart - witnessLastStart)
+                : Number.POSITIVE_INFINITY
+        );
+        if (
+            !witnessMetadataMatches ||
+            !witnessText ||
+            panelText !== witnessText ||
+            terminalTimestampDelta > 15
+        ) {
+            const error = new Error(
+                "The transcript-panel content could not be independently matched to the exact requested player caption track."
+            );
+            error.errorCode = "TRANSCRIPT_PANEL_TRACK_MISMATCH";
+            throw error;
+        }
+        capture.browser_diagnostic = {
+            ...(capture.browser_diagnostic || {}),
+            track_validation: {
+                method: "exact_player_timedtext_normalized_text_match",
+                video_id: videoId,
+                language_code: witnessLanguage,
+                is_generated: trackWitness.is_generated,
+                witness_segment_count: witnessSnippets.length,
+                panel_segment_count: capture.snippets.length,
+                normalized_token_count: witnessText ? witnessText.split(" ").length : 0,
+                terminal_timestamp_delta_seconds: terminalTimestampDelta
+            }
+        };
     }
 
     // Apply the same indexing limits after either parser has produced segments.
