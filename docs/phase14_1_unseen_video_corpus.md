@@ -453,3 +453,41 @@ After current-head CI passes, run one targeted exact-track panel probe and
 verify the unique panel-track match plus staged/index language, track type,
 route and fingerprint before resuming intake.
 
+### r22 modern panel endpoint and exact vssId verification (2026-12-24)
+
+r20 showed that the current modern transcript UI may expose no language
+selector; r21 also removed the circular mapping from request-filtered tracks.
+The next fix is to use the modern transcript panel's own data endpoint.
+
+Independent reverse-engineering research documents
+`POST /youtubei/v1/get_panel` with panel ID `PAmodern_transcript_view`.
+The observed protobuf `params` include video ID, mode and an optional exact
+caption `vssId` in field 6. The response continuation identifies the selected
+video and track, while transcript items reference a separate timing entity by
+global index. This is an undocumented YouTube protocol, not an official API;
+the independent research warns that an invalid track ID may still return
+HTTP 200 with the default transcript. The implementation therefore treats the
+response's selected video and track IDs as mandatory proof and rejects a
+missing or mismatched echo.
+
+Extension 1.5.14 / background build
+`phase14-1-modern-panel-get-panel-exact-vssid-20261224-r22` implements this
+modern-panel path with dynamic WEB client configuration, exact `vssId`,
+response selection verification, timing-index validation and the unchanged
+95% / segment / character limits. It uses no pinned WEB client version and
+does not send browser cookies. The strict r21 legacy DOM fallback remains
+available when the modern endpoint cannot be used; a server-confirmed video
+or track mismatch stops rather than falling back.
+
+The route remains recorded as `youtube_transcript_panel`, now sourced from
+YouTube's modern transcript-panel endpoint rather than relying on the modern
+DOM's absent language dropdown. This changes no embedding, retrieval,
+generation or index reuse behavior.
+
+**Live verification remains mandatory:** run one exact Arabic publisher-uploaded
+case and one generated-track case with the modern panel route. For each, confirm
+the diagnostic's selected video/track IDs, the requested `vssId`, the staged
+and indexed language/auto-generated values, route metadata, fingerprint equality,
+and at least 95% timeline coverage. Do not begin bulk 30-slot intake until both
+track types pass live probes and the route quota can be satisfied.
+
