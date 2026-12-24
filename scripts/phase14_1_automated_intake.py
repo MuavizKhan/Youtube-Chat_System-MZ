@@ -239,7 +239,7 @@ DOMAIN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"\bmusic\\b|\\bliterature\\b|\\bfilm\\b|\\bcinema\\b|"
             r"\bcivilization\\b|\\bancient\\b|\\bbiography\\b|"
             r"इतिहास|संस्कृति|कला|संगीत|साहित्य|फिल्म|सभ्यता|"
-            r"تاريخ|ثقافة|ثقافي|فنون|فن|موسيقى|أدب|سينما|حضارة",
+            r"تاريخ|ثقافة|ثقافي|فنون|فن|موسيقى|أدب|سينما|حضارات|حضارة",
             re.IGNORECASE,
         ),
     ),
