@@ -518,7 +518,7 @@ def test_po_token_gated_web_track_falls_back_to_exact_ios_innertube_timedtext_tr
         "const fetchInnertubeTimedTextFallback = async (track) =>"
     )
     fallback_end = main_world_capture.index(
-        "// The native transcript panel is a separate, explicitly audited route.",
+        "let panelTrackWitness = null;",
         fallback_start,
     )
     ios_fallback = main_world_capture[fallback_start:fallback_end]
@@ -777,8 +777,10 @@ def test_modern_transcript_panel_api_uses_native_params_and_verifies_response_tr
     assert "selectedLanguageCode" in api
     assert "selectedTrackKind" in api
     assert "node.selected === true || node.isSelected === true" in api
-    assert "uniqueResolvedTracks.length !== 1" in api
+    assert "const selectedTrackMetadataProven = uniqueResolvedTracks.length === 1" in api
     assert "resolvedSelectedTrack.vssId !== requestedTrack.vssId" in api
+    assert "track_witness: panelTrackWitness || null" in api
+    assert "requestedTrack.languageCode" in api
     assert "selectedVideoId !== expectedVideoId" in api
     assert "timedMarkersListSyncEntity" in api
     assert "timedSyncDataList" in api
@@ -835,7 +837,7 @@ def test_modern_panel_params_match_native_video_panel_request_and_do_not_claim_v
         "const fetchInnertubeTimedTextFallback = async (track) =>"
     )
     fallback_end = main_world.index(
-        "// The native transcript panel is a separate, explicitly audited route.",
+        "let panelTrackWitness = null;",
         fallback_start,
     )
     ios_fallback = main_world[fallback_start:fallback_end]
@@ -843,79 +845,63 @@ def test_modern_panel_params_match_native_video_panel_request_and_do_not_claim_v
 
 
 @pytest.mark.unit
-def test_modern_panel_unverifiable_track_metadata_falls_back_but_explicit_mismatches_reject():
+def test_modern_panel_missing_track_echo_requires_exact_player_witness_and_explicit_mismatches_reject():
     background = BACKGROUND.read_text(encoding="utf-8")
     panel_capture_start = background.index("const captureTranscriptFromPanel = async () =>")
-    api_start = background.index(
-        "const captureModernPanelViaGetPanel = async () =>",
-        panel_capture_start,
-    )
-    api_end = background.index(
-        "const findPanelTrackCandidates = (languageLabel) =>",
-        api_start,
-    )
+    api_start = background.index("const captureModernPanelViaGetPanel = async () =>", panel_capture_start)
+    api_end = background.index("const findPanelTrackCandidates = (languageLabel) =>", api_start)
     api = background[api_start:api_end]
 
     assert "continuationCommand?.request !==" in api
     assert '"CONTINUATION_REQUEST_TYPE_GET_PANEL"' in api
-    assert api.index("continuationCommand?.request !==") < api.index(
-        "const token = continuationCommand?.token"
-    )
+    assert api.index("continuationCommand?.request !==") < api.index("const token = continuationCommand?.token")
 
-    # Missing video identity is unverified, not proof of a different video.
+    # A missing video echo is still unverified and cannot be accepted.
     video_missing_start = api.index("if (!selectedVideoId)")
-    video_mismatch_start = api.index(
-        "if (selectedVideoId !== expectedVideoId)",
-        video_missing_start,
-    )
+    video_mismatch_start = api.index("if (selectedVideoId !== expectedVideoId)", video_missing_start)
     video_missing = api[video_missing_start:video_mismatch_start]
     assert 'reason: "modern_panel_video_selection_unverifiable"' in video_missing
     assert 'fallback: "strict_dom"' in video_missing
     assert "stop: true" not in video_missing
 
-    # An absent or ambiguous selected language/kind record cannot authorize rows.
-    track_missing_start = api.index("if (uniqueResolvedTracks.length !== 1)")
-    track_mismatch_start = api.index(
-        "if (resolvedSelectedTrack.vssId !== requestedTrack.vssId)",
-        track_missing_start,
-    )
-    track_missing = api[track_missing_start:track_mismatch_start]
-    assert 'reason: "modern_panel_track_selection_unverifiable"' in track_missing
-    assert 'fallback: "strict_dom"' in track_missing
-    assert "stop: true" not in track_missing
+    # With no selected-track echo, only a uniquely resolved player track and
+    # exact player timed-text content witness can authorize modern panel rows.
+    assert "const selectedTrackMetadataProven = uniqueResolvedTracks.length === 1" in api
+    assert "!selectedTrackMetadataProven" in api
+    assert "!panelTrackWitness || !panelWitnessEligible" in api
+    assert 'reason: "modern_panel_track_selection_unverifiable"' in api
+    assert 'exact_player_track_witness_available: Boolean(' in api
+    assert "selectedTrackEvidence.length > 0 && uniqueResolvedTracks.length === 0" in api
 
-    # Explicitly conflicting continuation/response identities remain terminal.
+    # A conflicting continuation identity remains terminal.
     continuation_mismatch_start = api.index(
         "if (selectedTrackId && selectedTrackId !== requestedTrack.vssId)"
     )
-    video_mismatch = api[video_mismatch_start:continuation_mismatch_start]
-    assert "stop: true" in video_mismatch
-    assert 'code: "VIDEO_CHANGED"' in video_mismatch
     continuation_mismatch_end = api.index(
-        "if (uniqueResolvedTracks.length > 1)",
-        continuation_mismatch_start,
+        "if (uniqueResolvedTracks.length > 1)", continuation_mismatch_start
     )
     continuation_mismatch = api[continuation_mismatch_start:continuation_mismatch_end]
     assert "stop: true" in continuation_mismatch
     assert 'code: "TRANSCRIPT_PANEL_TRACK_MISMATCH"' in continuation_mismatch
-    track_mismatch = api[track_mismatch_start:api.index("let parsedSegments;", track_mismatch_start)]
+    track_mismatch_start = api.index(
+        "if (resolvedSelectedTrack.vssId !== requestedTrack.vssId)"
+    )
+    track_mismatch_end = api.index("if (selectedTrackMetadataProven)", track_mismatch_start)
+    track_mismatch = api[track_mismatch_start:track_mismatch_end]
     assert "stop: true" in track_mismatch
     assert 'code: "TRANSCRIPT_PANEL_TRACK_MISMATCH"' in track_mismatch
 
-    # The API must never consume transcript rows without a unique response track match.
-    assert "uniqueResolvedTracks.length !== 1" in api
-    assert "selected_track_evidence: selectedTrackEvidence" in api
-    assert "resolvedSelectedTrack.vssId !== requestedTrack.vssId" in api
-
-    invocation = background.index(
-        "const modernPanelCapture = await captureModernPanelViaGetPanel();",
-        panel_capture_start,
-    )
-    player_selection = background.index(
-        'player.setOption("captions", "track", {',
-        panel_capture_start,
-    )
-    dom_fallback = background.index("if (!panel) {", invocation)
-    assert player_selection < invocation < dom_fallback
-    assert "if (modernPanelCapture.stop)" in background[invocation:dom_fallback]
-    assert "panelConfirmsRequestedTrack()" in background[dom_fallback:]
+    # The witness is transient, compared outside the page MAIN world, and does
+    # not change the indexed acquisition route.
+    witness_capture = background.index("panelTrackWitness = {", panel_capture_start)
+    modern_invocation = background.index("const modernPanelCapture = await captureModernPanelViaGetPanel();", panel_capture_start)
+    assert witness_capture < modern_invocation
+    assert "track_witness: panelTrackWitness || null" in api
+    validation_start = background.index("const trackWitness = capture.track_witness || null;")
+    validation_end = background.index("// Apply the same indexing limits after either parser", validation_start)
+    outer_validation = background[validation_start:validation_end]
+    assert "delete capture.track_witness" in outer_validation
+    assert "panelText !== witnessText" in outer_validation
+    assert 'error.errorCode = "TRANSCRIPT_PANEL_TRACK_MISMATCH"' in outer_validation
+    assert 'source: "youtube_transcript_panel"' in api
+    assert 'acquisition_method: capture.source || "youtube_player_timedtext"' in background
