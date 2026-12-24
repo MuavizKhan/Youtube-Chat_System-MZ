@@ -165,6 +165,49 @@ def test_arabic_domain_evidence_uses_whole_terms_and_recognizes_localized_format
     assert evidence["domain"] == expected
 
 
+@pytest.mark.parametrize(
+    "title",
+    [
+        "هروب بلا وداع.. رحلة مفزعة عاشها الأسد من القصر إلى الطائرة",
+        "ليلة الانقلاب | كيف صنعت تركيا انتصارها؟",
+        "وما أدراك ما صيدنايا؟ | أسرار المسلخ البشري وغرف الإعدام في عهد نظام الأسد",
+    ],
+)
+def test_arabic_current_affairs_titles_are_news_domain_evidence(title):
+    evidence = intake.infer_content_domain_evidence(title, "")
+
+    assert evidence["domain"] == "news_explainers"
+    assert evidence["source"] == "title"
+    assert evidence["reason"] == "unique_title_match"
+
+
+def test_specific_arabic_news_description_clue_outweighs_generic_channel_boilerplate():
+    evidence = intake.infer_content_domain_evidence(
+        "ما خفي أعظم.. الطوفان",
+        "مقابلة مع ضيوف البرنامج. عاجل والأخبار. علوم وتقارير وثائقية.",
+    )
+
+    assert evidence["domain"] == "news_explainers"
+    assert evidence["source"] == "description"
+    assert evidence["reason"] == "strong_description_match"
+    news = next(
+        item for item in evidence["matched_clues"]
+        if item["domain"] == "news_explainers"
+    )
+    assert news["strong_description_clues"] == ["عاجل"]
+
+
+def test_generic_mixed_channel_description_still_fails_closed():
+    evidence = intake.infer_content_domain_evidence(
+        "برنامج خاص",
+        "News, breaking, interview, science, and documentary programming.",
+    )
+
+    assert evidence["domain"] is None
+    assert evidence["reason"] == "ambiguous_description_matches"
+
+
+
 def test_arabic_north_does_not_create_a_business_clue():
     evidence = intake.infer_content_domain_evidence(
         "أسرار شمال إفريقيا: التاريخ الذي أخفوه عنك!",

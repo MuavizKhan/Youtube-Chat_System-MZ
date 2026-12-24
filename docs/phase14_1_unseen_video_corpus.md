@@ -686,3 +686,30 @@ No acceptance threshold, manifest case, frozen embedding model, chunking configu
 
 Keep PR #200 draft/open until the independent 30/30 acceptance report exists. Do not describe Phase 14.1 as complete before that report passes.
 
+### r26 live-probe remediation: Arabic evidence ranking and panel diagnostics (2026-12-24; extension 1.5.18)
+
+The first r25 U14-29 and U14-30 live probes both remained at 6/30. Their reports exposed two independent issues.
+
+**U14-29 — Arabic news domain evidence**
+
+The candidate descriptions contained generic channel/program vocabulary across multiple domains. Examples included الأخبار, Breaking, and news alongside generic وثائقي, مقابلة, or علوم terms. Treating every description match with equal weight caused ambiguous_description_matches even where the video title or a specific current-affairs clue was sufficient.
+
+r26 updates the Arabic news vocabulary for general current-affairs titles, including coups, detention, executions, protests, conflict and political escape events. It also introduces a narrowly scoped set of high-specificity current-affairs description markers. A single strong news marker such as عاجل can resolve generic cross-domain boilerplate; generic news, breaking, documentary, interview, and science terms alone still cannot break a tie. Multiple strong-domain matches and ambiguous titles still fail closed. The expected slot is never passed into the classifier and cannot determine the classification.
+
+Regression tests reproduce the reported candidate-title shapes and the mixed-description case. This is a general lexical/evidence-priority correction, not a video-ID exception.
+
+**U14-30 — dropped modern-panel diagnostics**
+
+The r25 panel collector built a bounded panelDiscoveryDiagnostic() object containing known-panel inventory, visible transcript controls, description expanders and the modern get_panel result. The captureTranscriptFromPanel() wrapper then returned only its error code and message, dropping browser_diagnostic. The outer fetchBrowserTranscriptFromTab() error and exact-track response path therefore had no structured panel evidence to persist. This is why the supplied U14-30 report showed preparation.browser_diagnostic = null; it did not prove that the lower-level inventory was empty.
+
+r26 preserves the diagnostic through the panel-result wrapper, the capture Error, the background failure envelope and the exact-track prepare_index response. The existing content script and intake report reader can now persist it. Diagnostics contain bounded UI/control and protocol metadata only; transcript bodies, full timed-text URLs and PO-token values are not added.
+
+This is an observability correction, not yet a transcript-panel activation fix. No unsupported selector or guessed YouTube control has been introduced. The next U14-30 run must inspect modern_panel_api, panel_inventory, transcript_controls, transcript_sections, description expander evidence and the known target IDs before another capture implementation is chosen.
+
+**Frozen rules**
+
+No language/track, timeline (including the >=95% panel coverage), route, domain-count, channel, transcript-size, staged/index fingerprint, namespace, embedding/chunking, FAISS reuse/hash or independent acceptance requirement is relaxed. The six previously accepted cases remain unchanged. The failed r25 reports should be retained; the changed extension build identity means those old-build non-retryable exclusions will not suppress r26 probes.
+
+**r26 identity:** extension 1.5.18; background build phase14-1-panel-failure-diagnostics-20261224-r26. The MAIN-world timed-text interceptor remains its independent r8 build.
+
+**Next live order:** after focused/full local tests and both current-head CI runs pass, rerun U14-29 and U14-30 individually. For U14-30, inspect the newly restored diagnostic before changing panel activation. Only after both Arabic panel route/variant probes pass may bulk intake resume.

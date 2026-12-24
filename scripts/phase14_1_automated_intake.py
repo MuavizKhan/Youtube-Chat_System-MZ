@@ -233,7 +233,7 @@ DOMAIN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"\bnews\b|headlines|bulletin|breaking|current affairs|"
             r"समाचार|खबर|ख़बर|ख़बर|न्यूज़|चुनाव|राजनीति|"
             + ARABIC_WORD_BOUNDARY_LEFT
-            + r"(?:أخبار|الأخبار|عاجل|نشرة|انتخابات|سياسة|إخباري|إخبارية|تحذير|الأسبوع\s+وما\s+بعد|صباح\s+العربية|الصحف|الصحيفة|عناوين\s+الصحف)"
+            + r"(?:(?:هروب|فرار).{0,80}(?:الأسد|الرئيس|رئيس|القصر|الطائرة)|(?:الأسد|الرئيس|رئيس|القصر|الطائرة).{0,80}(?:هروب|فرار)|أخبار|الأخبار|عاجل|نشرة|انتخابات|سياسة|إخباري|إخبارية|تحذير|انقلاب|الانقلاب|إعدام|الإعدام|معتقل|المعتقلات|سجون|السجون|تعذيب|مجزرة|مجازر|احتجاجات|مظاهرات|قصف|هجوم|حرب|حكومة|رئيس|رئاسة|وزير|الأسبوع\s+وما\s+بعد|صباح\s+العربية|الصحف|الصحيفة|عناوين\s+الصحف)"
             + ARABIC_WORD_BOUNDARY_RIGHT,
             re.IGNORECASE,
         ),
@@ -283,6 +283,22 @@ DOMAIN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         ),
     ),
 )
+
+# A small set of high-specificity current-affairs markers can resolve
+# generic channel-description boilerplate (for example "news", "breaking",
+# "documentary", or "science") without allowing the expected slot to decide
+# the answer. Generic words remain ordinary evidence, not tie-breakers.
+STRONG_DOMAIN_DESCRIPTION_PATTERNS: dict[str, re.Pattern[str]] = {
+    "news_explainers": re.compile(
+        r"\b(?:election results?|parliamentary vote|government formation|"
+        r"presidential election|political crisis|coup attempt|ceasefire agreement|"
+        r"breaking news alert)\b|"
+        + ARABIC_WORD_BOUNDARY_LEFT
+        + r"(?:عاجل|نشرة|انتخابات|سياسة|إخباري|إخبارية|تحذير|انقلاب|الانقلاب|إعدام|الإعدام|معتقل|المعتقلات|سجون|السجون|تعذيب|مجزرة|مجازر|احتجاجات|مظاهرات|قصف|هجوم|حرب|حكومة|رئيس|رئاسة|وزير)"
+        + ARABIC_WORD_BOUNDARY_RIGHT,
+        re.IGNORECASE,
+    ),
+}
 
 STYLE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
@@ -753,15 +769,28 @@ def infer_content_domain_evidence(
             for match in pattern.finditer(description_text)
             if match.group(0).strip()
         ))[:6]
+        strong_pattern = STRONG_DOMAIN_DESCRIPTION_PATTERNS.get(domain)
+        strong_description_clues = (
+            list(dict.fromkeys(
+                match.group(0).strip()
+                for match in strong_pattern.finditer(description_text)
+                if match.group(0).strip()
+            ))[:6]
+            if strong_pattern else []
+        )
         if title_clues or description_clues:
             evidence.append({
                 "domain": domain,
                 "title_clues": title_clues,
                 "description_clues": description_clues,
+                "strong_description_clues": strong_description_clues,
             })
 
     title_matches = [item for item in evidence if item["title_clues"]]
     description_matches = [item for item in evidence if item["description_clues"]]
+    strong_description_matches = [
+        item for item in evidence if item["strong_description_clues"]
+    ]
 
     if len(title_matches) == 1:
         selected = title_matches[0]["domain"]
@@ -771,6 +800,14 @@ def infer_content_domain_evidence(
         selected = None
         source = "title"
         reason = "ambiguous_title_matches"
+    elif len(strong_description_matches) == 1:
+        selected = strong_description_matches[0]["domain"]
+        source = "description"
+        reason = "strong_description_match"
+    elif len(strong_description_matches) > 1:
+        selected = None
+        source = "description"
+        reason = "ambiguous_strong_description_matches"
     elif len(description_matches) == 1:
         selected = description_matches[0]["domain"]
         source = "description"

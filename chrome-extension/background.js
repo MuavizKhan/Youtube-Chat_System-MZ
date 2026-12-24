@@ -19,7 +19,7 @@ importScripts("config.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-panel-track-witness-and-duration-search-20261224-r25";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-panel-failure-diagnostics-20261224-r26";
 const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
@@ -3730,7 +3730,8 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                 ),
                 message: failures.length
                     ? "Browser caption acquisition failed. " + failures.join("; ")
-                    : "The YouTube player did not expose a usable caption source."
+                    : "The YouTube player did not expose a usable caption source.",
+                browser_diagnostic: panelCapture.browser_diagnostic || null
             };
         }
     });
@@ -3760,6 +3761,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
             diagnostic
         );
         error.errorCode = capture?.code || "BROWSER_CAPTURE_FAILED";
+        error.browserDiagnostic = capture?.browser_diagnostic || null;
         throw error;
     }
     if (capture.video_id !== videoId) {
@@ -4199,7 +4201,8 @@ async function handleIndexPreparation(videoId, tabId, capturePreferences, sendRe
                     ? "BROWSER_TRANSCRIPT_UPLOAD_FAILED"
                     : "BROWSER_CAPTURE_FAILED"
             ),
-            message: String(browserError?.message || browserError || "Unknown browser caption failure.")
+            message: String(browserError?.message || browserError || "Unknown browser caption failure."),
+            browser_diagnostic: browserError?.browserDiagnostic || null
         };
         console.warn(
             "Browser caption capture was unavailable; falling back to server transcript acquisition:",
@@ -4221,7 +4224,8 @@ async function handleIndexPreparation(videoId, tabId, capturePreferences, sendRe
             video_id: videoId,
             error_code: browserFailure?.code || "BROWSER_CAPTURE_FAILED",
             error: browserFailure?.message ||
-                "The requested browser caption track could not be captured."
+                "The requested browser caption track could not be captured.",
+            browser_diagnostic: browserFailure?.browser_diagnostic || null
         });
         return;
     }
@@ -4282,7 +4286,8 @@ async function handleIndexPreparation(videoId, tabId, capturePreferences, sendRe
         sendResponse({
             success: false,
             error_code: error?.errorCode || null,
-            error: serverErrorMessage + browserDiagnostic
+            error: serverErrorMessage + browserDiagnostic,
+            browser_diagnostic: browserFailure
         });
     } finally {
         clearTimeout(timeoutId);

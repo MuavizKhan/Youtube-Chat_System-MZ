@@ -218,6 +218,18 @@ def test_browser_failure_diagnostic_survives_queued_server_fallback():
     assert "Browser transcript " in content
 
 
+
+@pytest.mark.unit
+def test_modern_panel_discovery_diagnostic_survives_the_exact_track_failure_handoff():
+    background = BACKGROUND.read_text(encoding="utf-8")
+
+    assert "browser_diagnostic: panelCapture.browser_diagnostic || null" in background
+    assert "error.browserDiagnostic = capture?.browser_diagnostic || null" in background
+    assert "browser_diagnostic: browserError?.browserDiagnostic || null" in background
+    assert "browser_diagnostic: browserFailure?.browser_diagnostic || null" in background
+    assert "browser_diagnostic: browserFailure" in background
+
+
 @pytest.mark.unit
 def test_parallel_tabs_share_one_index_preparation_per_video():
     background = BACKGROUND.read_text(encoding="utf-8")

@@ -537,3 +537,24 @@ focused/full tests, and separate generated-Arabic and publisher-uploaded-Arabic
 panel probes. A probe is accepted only after the player/panel content witness,
 95% timeline, route, exact track, staging/index fingerprint and indexing
 checks all pass.
+
+### r26 panel-failure diagnostic preservation (2026-12-24; extension 1.5.18)
+
+A live U14-30 r25 report returned NO_TRANSCRIPT_CONTROL with
+preparation.browser_diagnostic = null. Source review identified a diagnostic
+handoff defect: captureTranscriptFromPanel() constructed a structured panel
+inventory, but its caller retained only the failure code and message. The
+subsequent capture Error and exact-track prepare_index response therefore
+lost the structured object.
+
+r26 carries the diagnostic through the panel failure result, the capture Error,
+the background browser-failure record and the exact-track extension response.
+The intake report can now retain the modern get_panel diagnostic and bounded
+DOM evidence when the UI launcher is not found. This does not change panel
+activation, exact-track validation or transcript acceptance; it restores the
+evidence needed to choose the next safe implementation. Diagnostic fields do
+not contain transcript text, full timed-text URLs or PO-token values.
+
+The current build is extension 1.5.18 / background
+phase14-1-panel-failure-diagnostics-20261224-r26. The timed-text interceptor
+remains independently versioned at r8.
