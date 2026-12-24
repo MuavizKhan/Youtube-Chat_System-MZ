@@ -3047,13 +3047,23 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         )
                     );
                 const selectedTrack = requestedLanguage
-                    ? panelSelectedTrack
+                    ? (
+                        panelSelectedTrack ||
+                        (
+                            panelTrackWitness && panelWitnessEligible
+                                ? orderedTracks[0]
+                                : null
+                        )
+                    )
                     : panelSelectedTrack || playerSelectedMatch || orderedTracks[0] || null;
 
                 if (
                     requestedLanguage &&
                     (
-                        !panelConfirmsRequestedTrack() ||
+                        (
+                            !panelConfirmsRequestedTrack() &&
+                            !(panelTrackWitness && panelWitnessEligible)
+                        ) ||
                         !selectedTrack ||
                         languageBase(selectedTrack) !== requestedLanguage ||
                         (
