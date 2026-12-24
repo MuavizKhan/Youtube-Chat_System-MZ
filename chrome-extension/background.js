@@ -3357,6 +3357,13 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         };
                     }
                     if (playerResult.error) {
+                        if (panelRouteRequested) {
+                            failures.push(
+                                "The player timed-text witness was unavailable: " +
+                                String(playerResult.error.message || playerResult.error.code || "unknown error")
+                            );
+                            break;
+                        }
                         return {
                             ok: false,
                             code: playerResult.error.code,
@@ -3505,6 +3512,12 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         continue;
                     }
                     if (raw.length > MAX_XML_RESPONSE_CHARS) {
+                        if (panelRouteRequested) {
+                            failures.push(
+                                "The exact player timed-text witness exceeded the browser parsing safety limit."
+                            );
+                            break;
+                        }
                         return {
                             ok: false,
                             code: "CAPTION_RESPONSE_TOO_LARGE",
@@ -3613,6 +3626,12 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         0
                     );
                     if (snippets.length > 100000 || totalCharacters > 1500000) {
+                        if (panelRouteRequested) {
+                            failures.push(
+                                "The exact player timed-text witness exceeded the caption indexing limits."
+                            );
+                            break;
+                        }
                         return {
                             ok: false,
                             code: "CAPTION_LIMIT_EXCEEDED",
