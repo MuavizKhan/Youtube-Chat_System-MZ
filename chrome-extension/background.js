@@ -1981,13 +1981,13 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                 // and would make the manual/generated check circular.
                 const findPanelTrackCandidates = (languageLabel) => {
                     const normalizedLabel = String(languageLabel || "")
-                        .replace(/\\s+/g, " ")
+                        .replace(/\s+/g, " ")
                         .trim()
                         .toLowerCase();
                     if (!normalizedLabel) return [];
                     return captionTracks.filter((track) => {
                         const trackLabel = captionText(track)
-                            .replace(/\\s+/g, " ")
+                            .replace(/\s+/g, " ")
                             .trim()
                             .toLowerCase();
                         return Boolean(
