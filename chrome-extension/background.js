@@ -3030,6 +3030,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                 while (
                     requestedLanguage &&
                     !panelConfirmsRequestedTrack() &&
+                    !(panelTrackWitness && panelWitnessEligible) &&
                     Date.now() < panelTrackConfirmationDeadline
                 ) {
                     await delay(250);
@@ -3560,15 +3561,21 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     }
 
                     if (xmlPayload !== null) {
-                        if (panelRouteRequested && panelWitnessEligible) {
-                            panelTrackWitness = {
-                                pending_xml_parse: true,
-                                xml_payload: xmlPayload,
-                                video_id: expectedVideoId,
-                                language_code: track.languageCode || "",
-                                is_generated: track.kind === "asr",
-                                vss_id: track.vssId || null
-                            };
+                        if (panelRouteRequested) {
+                            if (panelWitnessEligible) {
+                                panelTrackWitness = {
+                                    pending_xml_parse: true,
+                                    xml_payload: xmlPayload,
+                                    video_id: expectedVideoId,
+                                    language_code: track.languageCode || "",
+                                    is_generated: track.kind === "asr",
+                                    vss_id: track.vssId || null
+                                };
+                            } else {
+                                failures.push(
+                                    "The requested panel route has no unique player track identity for an independent witness."
+                                );
+                            }
                             break;
                         }
                         if (currentVideoId() !== expectedVideoId) {
@@ -3613,14 +3620,20 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         };
                     }
 
-                    if (panelRouteRequested && panelWitnessEligible) {
-                        panelTrackWitness = {
-                            video_id: expectedVideoId,
-                            language_code: track.languageCode || "",
-                            is_generated: track.kind === "asr",
-                            vss_id: track.vssId || null,
-                            snippets
-                        };
+                    if (panelRouteRequested) {
+                        if (panelWitnessEligible) {
+                            panelTrackWitness = {
+                                video_id: expectedVideoId,
+                                language_code: track.languageCode || "",
+                                is_generated: track.kind === "asr",
+                                vss_id: track.vssId || null,
+                                snippets
+                            };
+                        } else {
+                            failures.push(
+                                "The requested panel route has no unique player track identity for an independent witness."
+                            );
+                        }
                         break;
                     }
 
