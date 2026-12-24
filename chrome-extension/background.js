@@ -2842,11 +2842,18 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                                 const selectionDeadline = Date.now() + 3000;
                                 while (Date.now() < selectionDeadline) {
                                     playerSelectedTrack = player.getOption("captions", "track");
+                                    const sameVariantTrackCount = captionTracks.filter((candidate) =>
+                                        languageBase(candidate) === requestedLanguage &&
+                                        (candidate.kind === "asr") === requestedGenerated
+                                    ).length;
                                     if (
                                         playerSelectedTrack &&
                                         languageBase(playerSelectedTrack) === requestedLanguage &&
                                         (playerSelectedTrack.kind === "asr") === requestedGenerated &&
-                                        playerSelectedTrack.vssId === requestedTrack.vssId
+                                        (
+                                            playerSelectedTrack.vssId === requestedTrack.vssId ||
+                                            (!playerSelectedTrack.vssId && sameVariantTrackCount === 1)
+                                        )
                                     ) {
                                         playerSelectionConfirmed = true;
                                         break;
@@ -3290,7 +3297,8 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     is_generated: selectedTrack?.kind === "asr",
                     snippets,
                     video_metadata: extractVideoMetadata(),
-                    source: "youtube_transcript_panel"
+                    source: "youtube_transcript_panel",
+                    track_witness: panelTrackWitness || null
                 };
             };
             // Bulk intake can explicitly exercise the rendered transcript-panel
