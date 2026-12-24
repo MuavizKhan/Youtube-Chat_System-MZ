@@ -233,7 +233,7 @@ DOMAIN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"\bnews\b|headlines|bulletin|breaking|current affairs|"
             r"समाचार|खबर|ख़बर|ख़बर|न्यूज़|चुनाव|राजनीति|"
             + ARABIC_WORD_BOUNDARY_LEFT
-            + r"(?:أخبار|الأخبار|عاجل|نشرة|انتخابات|سياسة|إخباري|إخبارية|تحذير|الأسبوع\s+وما\s+بعد)"
+            + r"(?:أخبار|الأخبار|عاجل|نشرة|انتخابات|سياسة|إخباري|إخبارية|تحذير|الأسبوع\s+وما\s+بعد|صباح\s+العربية|الصحف|الصحيفة|عناوين\s+الصحف)"
             + ARABIC_WORD_BOUNDARY_RIGHT,
             re.IGNORECASE,
         ),
