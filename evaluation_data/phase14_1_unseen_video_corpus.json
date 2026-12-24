@@ -1,8 +1,8 @@
 {
   "schema_version": "1.0.0",
   "dataset_id": "phase14_1_unseen_video_corpus_v1",
-  "manifest_status": "candidate_intake_template",
-  "description": "Fill all 30 target slots with previously unregistered YouTube videos and verify each caption track in the active YouTube player. Do not run this template. Six reserve slots are listed separately.",
+  "manifest_status": "automated_intake_in_progress",
+  "description": "Automatically discovered and player-verified candidate corpus. Acceptance readiness is set only after all 30 cases and coverage checks pass.",
   "target_case_count": 30,
   "timeline_boundaries_seconds": {
     "short_max_inclusive": 600,
@@ -58,13 +58,13 @@
   "cases": [
     {
       "case_id": "U14-01",
-      "candidate_status": "pending",
-      "caption_verified_in_player": false,
-      "video_id": null,
-      "video_url": null,
-      "video_title": null,
-      "channel_name": null,
-      "channel_id": null,
+      "candidate_status": "accepted",
+      "caption_verified_in_player": true,
+      "video_id": "sCiG6rlk2Bc",
+      "video_url": "https://www.youtube.com/watch?v=sCiG6rlk2Bc",
+      "video_title": "Learn All English Verb Tenses (Easiest Method)",
+      "channel_name": "Brian Wiles",
+      "channel_id": "UCtxkIdWKrCjdHmc3WE9Vxbw",
       "languages": [
         "en"
       ],
@@ -72,21 +72,21 @@
       "expected_generated": true,
       "expected_timeline_class": "short",
       "content_domain": "education_tutorials",
-      "speaking_style": null,
+      "speaking_style": "lecture_tutorial",
       "accent_or_variety": "not_assessed",
-      "caption_track_label": null,
-      "verification_date": null,
-      "verification_notes": null
+      "caption_track_label": "English (auto-generated)",
+      "verification_date": "2026-12-19",
+      "verification_notes": "Automated YouTube player verification confirmed the selected en caption track (auto-generated); the ready index independently confirmed browser source, youtube_player_timedtext, and a 533.9s caption timeline. Content domain follows a multilingual player title/description classifier. Speaking style is inferred from title/description clues and may use the domain fallback; accent/variety was not assessed."
     },
     {
       "case_id": "U14-02",
-      "candidate_status": "pending",
-      "caption_verified_in_player": false,
-      "video_id": null,
-      "video_url": null,
-      "video_title": null,
-      "channel_name": null,
-      "channel_id": null,
+      "candidate_status": "accepted",
+      "caption_verified_in_player": true,
+      "video_id": "reKgQh0E9kg",
+      "video_url": "https://www.youtube.com/watch?v=reKgQh0E9kg",
+      "video_title": "My Daily Routine | Easy English Listening Practice (A2 Level)",
+      "channel_name": "English Phrases Hub",
+      "channel_id": "UCRFYaYjC5tBgWTpYjmMFfZQ",
       "languages": [
         "en"
       ],
@@ -94,11 +94,11 @@
       "expected_generated": false,
       "expected_timeline_class": "medium",
       "content_domain": "interviews_podcasts",
-      "speaking_style": null,
+      "speaking_style": "interview_podcast",
       "accent_or_variety": "not_assessed",
-      "caption_track_label": null,
-      "verification_date": null,
-      "verification_notes": null
+      "caption_track_label": "English",
+      "verification_date": "2026-12-19",
+      "verification_notes": "Automated YouTube player verification confirmed the selected en caption track (publisher-uploaded); the ready index independently confirmed browser source, youtube_player_timedtext, and a 767.7s caption timeline. Content domain follows a multilingual player title/description classifier. Speaking style is inferred from title/description clues and may use the domain fallback; accent/variety was not assessed."
     },
     {
       "case_id": "U14-03",
@@ -278,13 +278,13 @@
     },
     {
       "case_id": "U14-11",
-      "candidate_status": "pending",
-      "caption_verified_in_player": false,
-      "video_id": null,
-      "video_url": null,
-      "video_title": null,
-      "channel_name": null,
-      "channel_id": null,
+      "candidate_status": "accepted",
+      "caption_verified_in_player": true,
+      "video_id": "UELtKK7-H64",
+      "video_url": "https://www.youtube.com/watch?v=UELtKK7-H64",
+      "video_title": "Today Breaking News, आज 10 मई 2026 के मुख्य समाचार बड़ी खबरें, PM Modi, SBI, Bengal Election Result",
+      "channel_name": "News Ganga",
+      "channel_id": "UCEW9foRmk4UdbzacT8KCYkA",
       "languages": [
         "hi"
       ],
@@ -292,11 +292,11 @@
       "expected_generated": true,
       "expected_timeline_class": "short",
       "content_domain": "news_explainers",
-      "speaking_style": null,
+      "speaking_style": "news_presentation",
       "accent_or_variety": "not_assessed",
-      "caption_track_label": null,
-      "verification_date": null,
-      "verification_notes": null
+      "caption_track_label": "Hindi (auto-generated)",
+      "verification_date": "2026-12-23",
+      "verification_notes": "Automated YouTube player verification confirmed the selected hi caption track (auto-generated); the ready index independently confirmed browser source, youtube_player_timedtext, and a 497.3s caption timeline. Content domain follows a multilingual player title/description classifier. Speaking style is inferred from title/description clues and may use the domain fallback; accent/variety was not assessed."
     },
     {
       "case_id": "U14-12",
@@ -322,13 +322,13 @@
     },
     {
       "case_id": "U14-13",
-      "candidate_status": "pending",
-      "caption_verified_in_player": false,
-      "video_id": null,
-      "video_url": null,
-      "video_title": null,
-      "channel_name": null,
-      "channel_id": null,
+      "candidate_status": "accepted",
+      "caption_verified_in_player": true,
+      "video_id": "dtVhv92iAjc",
+      "video_url": "https://www.youtube.com/watch?v=dtVhv92iAjc",
+      "video_title": "Basic Math Full Course in Hindi | गणित का डर खत्म करें | Zero to Hero Math Class",
+      "channel_name": "JS TOPIC STUDY",
+      "channel_id": "UCkyGIv8vsG0KSd0IeyHbM4A",
       "languages": [
         "hi"
       ],
@@ -336,11 +336,11 @@
       "expected_generated": true,
       "expected_timeline_class": "long",
       "content_domain": "education_tutorials",
-      "speaking_style": null,
+      "speaking_style": "lecture_tutorial",
       "accent_or_variety": "not_assessed",
-      "caption_track_label": null,
-      "verification_date": null,
-      "verification_notes": null
+      "caption_track_label": "Hindi (auto-generated)",
+      "verification_date": "2026-12-23",
+      "verification_notes": "Automated YouTube player verification confirmed the selected hi caption track (auto-generated); the ready index independently confirmed browser source, youtube_player_timedtext, and a 4571.6s caption timeline. Content domain follows a multilingual player title/description classifier. Speaking style is inferred from title/description clues and may use the domain fallback; accent/variety was not assessed."
     },
     {
       "case_id": "U14-14",
@@ -498,13 +498,13 @@
     },
     {
       "case_id": "U14-21",
-      "candidate_status": "pending",
-      "caption_verified_in_player": false,
-      "video_id": null,
-      "video_url": null,
-      "video_title": null,
-      "channel_name": null,
-      "channel_id": null,
+      "candidate_status": "accepted",
+      "caption_verified_in_player": true,
+      "video_id": "03lcY7QqBHc",
+      "video_url": "https://www.youtube.com/watch?v=03lcY7QqBHc",
+      "video_title": "عمل فيديوطويل بمدة 10 دقائق مجانأ بالذكاء الاصطناعي",
+      "channel_name": "لثمه Technology",
+      "channel_id": "UC7z1WsLrRYZVyNdfyeoKeHA",
       "languages": [
         "ar"
       ],
@@ -512,11 +512,11 @@
       "expected_generated": true,
       "expected_timeline_class": "short",
       "content_domain": "science_technology",
-      "speaking_style": null,
+      "speaking_style": "demonstration_walkthrough",
       "accent_or_variety": "not_assessed",
-      "caption_track_label": null,
-      "verification_date": null,
-      "verification_notes": null
+      "caption_track_label": "Arabic (auto-generated)",
+      "verification_date": "2026-12-21",
+      "verification_notes": "Automated YouTube player verification confirmed the selected ar caption track (auto-generated); the ready index independently confirmed browser source, youtube_player_timedtext, and a 280.8s caption timeline. Content domain follows a multilingual player title/description classifier. Speaking style is inferred from title/description clues and may use the domain fallback; accent/variety was not assessed."
     },
     {
       "case_id": "U14-22",
@@ -630,13 +630,13 @@
     },
     {
       "case_id": "U14-27",
-      "candidate_status": "pending",
-      "caption_verified_in_player": false,
-      "video_id": null,
-      "video_url": null,
-      "video_title": null,
-      "channel_name": null,
-      "channel_id": null,
+      "candidate_status": "accepted",
+      "caption_verified_in_player": true,
+      "video_id": "2Q6vsBjUdac",
+      "video_url": "https://www.youtube.com/watch?v=2Q6vsBjUdac",
+      "video_title": "ما هي التكنولوجيا وما أنواعها | شرح مبسط للثانوي🌷✨|تعرف معي على التكنولوجيا وانواعها",
+      "channel_name": "Noha chanel",
+      "channel_id": "UCQnv2TU3Hlgwc3wrulCFPQw",
       "languages": [
         "ar"
       ],
@@ -644,11 +644,11 @@
       "expected_generated": true,
       "expected_timeline_class": "short",
       "content_domain": "science_technology",
-      "speaking_style": null,
+      "speaking_style": "one_person_explainer",
       "accent_or_variety": "not_assessed",
-      "caption_track_label": null,
-      "verification_date": null,
-      "verification_notes": null
+      "caption_track_label": "Arabic (auto-generated)",
+      "verification_date": "2026-12-21",
+      "verification_notes": "Automated YouTube player verification confirmed the selected ar caption track (auto-generated); the ready index independently confirmed browser source, youtube_player_timedtext, and a 106.7s caption timeline. Content domain follows a multilingual player title/description classifier. Speaking style is inferred from title/description clues and may use the domain fallback; accent/variety was not assessed."
     },
     {
       "case_id": "U14-28",
