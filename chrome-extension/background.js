@@ -1178,7 +1178,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
 
                 const alternateTracks = alternatePlayerResponse?.captions
                     ?.playerCaptionsTracklistRenderer?.captionTracks || [];
-                const matchingTrack = alternateTracks.find((candidate) => {
+                const matchingTrackCandidates = alternateTracks.filter((candidate) => {
                     if (
                         languageBase(candidate) !== targetLanguage ||
                         (candidate?.kind === "asr") !== targetGenerated ||
@@ -1192,17 +1192,30 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             window.location.origin
                         );
                         return (
-                            candidateUrl.searchParams.get("tlang") || ""
-                        ) === targetTranslatedLanguage;
+                            (candidateUrl.searchParams.get("tlang") || "") ===
+                            targetTranslatedLanguage
+                        );
                     } catch (_error) {
                         return false;
                     }
                 });
+                const exactVssCandidates = matchingTrackCandidates.filter(
+                    (candidate) => candidate.vssId === track.vssId
+                );
+                const matchingTrack = exactVssCandidates.length === 1
+                    ? exactVssCandidates[0]
+                    : (
+                        exactVssCandidates.length === 0 &&
+                        matchingTrackCandidates.length === 1 &&
+                        !matchingTrackCandidates[0]?.vssId
+                    )
+                        ? matchingTrackCandidates[0]
+                        : null;
                 if (!matchingTrack) {
                     return {
                         response: null,
                         diagnostic: "IOS InnerTube returned " + alternateTracks.length +
-                            " caption tracks but none matched the requested language and generated/manual variant."
+                            " caption tracks but no unique exact-track match was available for the requested language, vssId and generated/manual variant."
                     };
                 }
 
