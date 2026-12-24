@@ -522,6 +522,8 @@ candidate discovery/classification findings, not transcript-panel capture
 results.
 
 The r24 intake changes:
+- Adds an Arabic news medium query for 10–30 minute news analysis and reports,
+  instead of appending the unrelated Arabic lesson hint used by U14-29.
 - Adds an Arabic culture/history/arts long-form query centered on historical
   documentaries, civilizations, culture/arts and an explicit over-30-minute
   phrase. The existing YouTube over-20-minute discovery filter remains a
@@ -531,6 +533,8 @@ The r24 intake changes:
   Multiple title-domain matches remain ambiguous and fail closed; description
   evidence is used only if the title has no domain match and the description
   supports exactly one domain.
+- Recognizes Arabic news-analysis wording such as `إخباري` and
+  `إخبارية` in player metadata.
 - Records candidate title, channel, expected/observed domain, classification
   reason and bounded matching clues for domain rejections.
 - Tightens English culture/history/arts keyword boundaries to avoid substring
