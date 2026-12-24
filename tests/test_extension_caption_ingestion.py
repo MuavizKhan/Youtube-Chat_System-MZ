@@ -786,7 +786,8 @@ def test_modern_transcript_panel_api_uses_native_params_and_verifies_response_tr
     assert '"/youtubei/v1/get_panel?prettyPrint=false"' in api
     assert "INNERTUBE_CLIENT_VERSION" in api
     assert 'credentials: "omit"' in api
-    assert "encodeBytesField(6, encoder.encode(requestedTrack.vssId))" not in api
+    assert "encodeBytesField(6, encoder.encode(requestedTrack.vssId))" in api
+    assert "selectedTrackId = decodeTextField(selectedParams, 6)" in api
     assert "0x18, 0x02" in api
     assert re.search(r"encodeBytesField\(\s*149,", api)
     assert "collectSelectedTrackEvidence" in api
@@ -795,7 +796,7 @@ def test_modern_transcript_panel_api_uses_native_params_and_verifies_response_tr
     assert "node.selected === true || node.isSelected === true" in api
     assert "const selectedTrackMetadataProven = uniqueResolvedTracks.length === 1" in api
     assert "resolvedSelectedTrack.vssId !== requestedTrack.vssId" in api
-    assert "track_witness: panelTrackWitness || null" in api
+    assert "track_witness: selectedTrackMetadataProven" in api
     assert "requestedTrack.languageCode" in api
     assert "selectedVideoId !== expectedVideoId" in api
     assert "timedMarkersListSyncEntity" in api
@@ -826,7 +827,7 @@ def test_modern_transcript_panel_api_uses_native_params_and_verifies_response_tr
 
 
 @pytest.mark.unit
-def test_modern_panel_params_match_native_video_panel_request_and_do_not_claim_vssid_selection():
+def test_modern_panel_params_include_exact_requested_vssid_and_keep_ios_request_separate():
     background = BACKGROUND.read_text(encoding="utf-8")
     panel_capture_start = background.index("const captureTranscriptFromPanel = async () =>")
     api_start = background.index(
@@ -842,7 +843,7 @@ def test_modern_panel_params_match_native_video_panel_request_and_do_not_claim_v
     assert re.search(r"encodeBytesField\(\s*149,", modern_api)
     assert "encodeBytesField(1, encoder.encode(expectedVideoId))" in modern_api
     assert "0x18, 0x02" in modern_api
-    assert "encodeBytesField(6," not in modern_api
+    assert "encodeBytesField(6, encoder.encode(requestedTrack.vssId))" in modern_api
     assert "params: encodedParams" in modern_api
 
     capture_start = background.index("async function fetchBrowserTranscriptFromTab(")
@@ -912,12 +913,15 @@ def test_modern_panel_missing_track_echo_requires_exact_player_witness_and_expli
     witness_loop = background.index("const attempts = panelRouteRequested")
     panel_invocation = background.index("const panelCapture = await captureTranscriptFromPanel();")
     assert witness_loop < panel_invocation
-    assert "track_witness: panelTrackWitness || null" in api
+    assert "track_witness: selectedTrackMetadataProven" in api
     validation_start = background.index("const trackWitness = capture.track_witness || null;")
     validation_end = background.index("// Apply the same indexing limits after either parser", validation_start)
     outer_validation = background[validation_start:validation_end]
     assert "delete capture.track_witness" in outer_validation
     assert "panelText !== witnessText" in outer_validation
     assert 'error.errorCode = "TRANSCRIPT_PANEL_TRACK_MISMATCH"' in outer_validation
+    assert "error.browserDiagnostic = {" in outer_validation
+    assert "normalized_text_matches: panelTextMatchesWitness" in outer_validation
+    assert "terminal_timestamp_within_tolerance" in outer_validation
     assert 'source: "youtube_transcript_panel"' in api
     assert 'acquisition_method: capture.source || "youtube_player_timedtext"' in background

@@ -713,3 +713,31 @@ No language/track, timeline (including the >=95% panel coverage), route, domain-
 **r26 identity:** extension 1.5.18; background build phase14-1-panel-failure-diagnostics-20261224-r26. The MAIN-world timed-text interceptor remains its independent r8 build.
 
 **Next live order:** after focused/full local tests and both current-head CI runs pass, rerun U14-29 and U14-30 individually. For U14-30, inspect the newly restored diagnostic before changing panel activation. Only after both Arabic panel route/variant probes pass may bulk intake resume.
+
+
+### r27 exact-track modern-panel correction (2026-12-24)
+
+The r26 live probes exposed that the modern `get_panel` request omitted the
+optional exact caption `vssId` (protobuf field 6), even though the response
+continuation parser already decoded that field. This let YouTube return its
+default transcript: U14-29 requested generated Arabic `a.ar`, while one
+continuation identified manual Arabic `.ar`. The mismatch was valid evidence
+that the request was not selecting the requested variant.
+
+r27 now sends the exact player-provided `vssId` and requires the continuation
+to echo the same ID. An absent echo still requires the previous independent
+player timed-text content witness; a conflicting ID still fails closed.
+When the modern response uniquely proves the exact requested track, the
+redundant full-text comparison against the separate timed-text witness is
+skipped. This addresses the U14-30 post-capture mismatch path without changing
+the persisted acquisition route or acceptance requirements.
+
+The witness fallback now reports bounded validation flags and counts when it
+fails, rather than returning `browser_diagnostic = null`. No caption text is
+logged. Extension version is 1.5.19 and background build is
+`phase14-1-exact-vssid-panel-request-20261224-r27`.
+
+This is a code-level correction, not a live acceptance claim. The manifest is
+still 6/30 until the targeted U14-29 and U14-30 probes produce exact panel
+route/track evidence and pass the existing 95% coverage, duration, staged/index
+fingerprint and indexing checks. Keep bulk intake paused until then.

@@ -558,3 +558,53 @@ not contain transcript text, full timed-text URLs or PO-token values.
 The current build is extension 1.5.18 / background
 phase14-1-panel-failure-diagnostics-20261224-r26. The timed-text interceptor
 remains independently versioned at r8.
+
+
+### r27 exact modern-panel track selection and witness scope (2026-12-24; extension 1.5.19)
+
+The r26 U14-29 reports provided a decisive distinction: the request asked for
+Arabic auto-generated `a.ar`, while the modern-panel continuation echoed
+`.ar` for one candidate. That is the manual Arabic track, not the requested
+generated track. The parser was correctly detecting a different track; the
+request had omitted the optional exact-track field, allowing YouTube to return
+its default selection.
+
+r27 restores the exact player-originated `vssId` in protobuf field 6 of the
+modern `get_panel` request. The response continuation is still decoded and
+must echo the same ID. A missing echo is not treated as a match: the modern
+API path then requires the existing exact player timed-text witness. A
+conflicting echo remains a terminal `TRANSCRIPT_PANEL_TRACK_MISMATCH`.
+
+This protocol behavior is documented by the independent
+[modern transcript protobuf investigation](https://github.com/SootyOwl/yt-transcript-fetcher/blob/main/research/README.md),
+which reports explicit manual and auto-generated track requests and matching
+continuation echoes. The endpoint is undocumented and changeable, so the
+implementation continues to fail closed on malformed, missing or conflicting
+identities.
+
+A second r26 issue affected U14-30: after the modern response had uniquely
+proved the selected track, the extension still required a second full-text
+comparison against timed-text. Different transcript renderings/grouping can
+make that redundant comparison fail even when the panel response itself
+echoes the exact requested `vssId`. r27 therefore omits the player witness
+only when the modern response has independently resolved one unique exact
+track. If the response does not prove the track, the previous transient
+content-witness requirement remains.
+
+The post-capture witness failure path now attaches a bounded
+`track_validation` diagnostic: metadata-match flags, segment/token counts,
+normalized-text equality and terminal caption timestamp delta. It does not
+include caption text, timed-text URLs or PO-token material.
+
+Extension version: `1.5.19`; background build:
+`phase14-1-exact-vssid-panel-request-20261224-r27`. The timed-text interceptor
+remains independently versioned at r8.
+
+**Live verification required:** rerun U14-29 and U14-30 individually. For
+generated Arabic, require request/response `vssId = a.ar`; for publisher-
+uploaded Arabic, require request/response `vssId` to equal the exact manual
+track ID selected from the player's complete caption inventory. In both cases
+verify `track_identity_source = modern_panel_response`, panel route metadata,
+95% timeline coverage, staged/index fingerprint equality and indexing status.
+No route, language, duration, coverage, transcript-size or corpus quota is
+relaxed.

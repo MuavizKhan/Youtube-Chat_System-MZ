@@ -19,7 +19,7 @@ importScripts("config.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-panel-failure-diagnostics-20261224-r26";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-exact-vssid-panel-request-20261224-r27";
 const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
@@ -2099,13 +2099,14 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         ...Array.from(bytes)
                     ];
                     const encoder = new TextEncoder();
-                    // The native UI's get_panel params encode the video and
-                    // transcript-panel mode. Do not inject caption vssId field 6:
-                    // it is not part of the observed native request. Track identity
-                    // is verified from selected language/kind metadata in the response.
+                    // Preserve the exact player-provided caption vssId in optional
+                    // protobuf field 6. YouTube's modern panel accepts this explicit
+                    // track selector and echoes the selected vssId in the continuation.
+                    // Never synthesize a track ID from language or generated/manual kind.
                     const innerMessage = [
                         ...encodeBytesField(1, encoder.encode(expectedVideoId)),
-                        0x18, 0x02
+                        0x18, 0x02,
+                        ...encodeBytesField(6, encoder.encode(requestedTrack.vssId))
                     ];
                     const encodedPanelMessage = encodeBytesField(
                         149,
@@ -2787,7 +2788,9 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             snippets: parsedSegments,
                             video_metadata: extractVideoMetadata(),
                             source: "youtube_transcript_panel",
-                            track_witness: panelTrackWitness || null,
+                            track_witness: selectedTrackMetadataProven
+                                ? null
+                                : (panelTrackWitness || null),
                             browser_diagnostic: {
                                 panel_api: "youtubei/v1/get_panel",
                                 selected_video_id: selectedVideoId,
@@ -3812,26 +3815,41 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
         const captureLanguage = String(capture.language_code || "")
             .toLowerCase().split("-", 1)[0];
         const responseTrackId = capture.browser_diagnostic?.selected_track_vss_id || null;
-        const witnessMetadataMatches = (
-            trackWitness.video_id === videoId &&
-            witnessLanguage === String(requested.language || "").toLowerCase() &&
-            trackWitness.is_generated === requested.generated &&
-            captureLanguage === String(requested.language || "").toLowerCase() &&
-            capture.is_generated === requested.generated &&
+        const witnessVideoMatches = trackWitness.video_id === videoId;
+        const witnessLanguageMatches = witnessLanguage ===
+            String(requested.language || "").toLowerCase();
+        const witnessVariantMatches = trackWitness.is_generated === requested.generated;
+        const panelLanguageMatches = captureLanguage ===
+            String(requested.language || "").toLowerCase();
+        const panelVariantMatches = capture.is_generated === requested.generated;
+        const witnessTrackIdAvailable = (
             typeof trackWitness.vss_id === "string" &&
-            trackWitness.vss_id.length > 0 &&
-            (!responseTrackId || responseTrackId === trackWitness.vss_id)
+            trackWitness.vss_id.length > 0
+        );
+        const responseTrackMatchesWitness = (
+            !responseTrackId || responseTrackId === trackWitness.vss_id
+        );
+        const witnessMetadataMatches = (
+            witnessVideoMatches &&
+            witnessLanguageMatches &&
+            witnessVariantMatches &&
+            panelLanguageMatches &&
+            panelVariantMatches &&
+            witnessTrackIdAvailable &&
+            responseTrackMatchesWitness
         );
         const normalizeTranscript = (snippets) => (
             snippets.map((item) => String(item?.text || "")
                 .normalize("NFKC")
                 .toLowerCase()
-                .match(/[\p{L}\p{N}]+/gu) || [])
+                .match(/[\\p{L}\\p{N}]+/gu) || [])
                 .flat()
                 .join(" ")
         );
         const panelText = normalizeTranscript(capture.snippets);
         const witnessText = normalizeTranscript(witnessSnippets || []);
+        const panelTextMatchesWitness = Boolean(witnessText) &&
+            panelText === witnessText;
         const panelLastStart = Number(capture.snippets[capture.snippets.length - 1]?.start);
         const witnessLastStart = Number(witnessSnippets?.[witnessSnippets.length - 1]?.start);
         const terminalTimestampDelta = (
@@ -3839,30 +3857,52 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                 ? Math.abs(panelLastStart - witnessLastStart)
                 : Number.POSITIVE_INFINITY
         );
-        if (
-            !witnessMetadataMatches ||
-            !witnessText ||
-            panelText !== witnessText ||
-            terminalTimestampDelta > 15
-        ) {
+        const terminalTimestampWithinTolerance = (
+            Number.isFinite(terminalTimestampDelta) &&
+            terminalTimestampDelta <= 15
+        );
+        const trackValidation = {
+            method: "exact_player_timedtext_normalized_text_match",
+            status: (
+                witnessMetadataMatches &&
+                panelTextMatchesWitness &&
+                terminalTimestampWithinTolerance
+            ) ? "passed" : "failed",
+            video_id: videoId,
+            requested_language: String(requested.language || ""),
+            requested_generated: requested.generated,
+            witness_video_matches: witnessVideoMatches,
+            witness_language_matches: witnessLanguageMatches,
+            witness_variant_matches: witnessVariantMatches,
+            panel_language_matches: panelLanguageMatches,
+            panel_variant_matches: panelVariantMatches,
+            witness_track_id_available: witnessTrackIdAvailable,
+            response_track_matches_witness: responseTrackMatchesWitness,
+            normalized_text_matches: panelTextMatchesWitness,
+            witness_segment_count: Array.isArray(witnessSnippets)
+                ? witnessSnippets.length
+                : 0,
+            panel_segment_count: capture.snippets.length,
+            normalized_token_count: witnessText ? witnessText.split(" ").length : 0,
+            terminal_timestamp_delta_seconds: Number.isFinite(terminalTimestampDelta)
+                ? terminalTimestampDelta
+                : null,
+            terminal_timestamp_within_tolerance: terminalTimestampWithinTolerance
+        };
+        if (trackValidation.status !== "passed") {
             const error = new Error(
                 "The transcript-panel content could not be independently matched to the exact requested player caption track."
             );
             error.errorCode = "TRANSCRIPT_PANEL_TRACK_MISMATCH";
+            error.browserDiagnostic = {
+                ...(capture.browser_diagnostic || {}),
+                track_validation: trackValidation
+            };
             throw error;
         }
         capture.browser_diagnostic = {
             ...(capture.browser_diagnostic || {}),
-            track_validation: {
-                method: "exact_player_timedtext_normalized_text_match",
-                video_id: videoId,
-                language_code: witnessLanguage,
-                is_generated: trackWitness.is_generated,
-                witness_segment_count: witnessSnippets.length,
-                panel_segment_count: capture.snippets.length,
-                normalized_token_count: witnessText ? witnessText.split(" ").length : 0,
-                terminal_timestamp_delta_seconds: terminalTimestampDelta
-            }
+            track_validation: trackValidation
         };
     }
 
