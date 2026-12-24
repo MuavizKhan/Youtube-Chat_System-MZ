@@ -772,7 +772,7 @@ def test_modern_transcript_panel_api_uses_native_params_and_verifies_response_tr
     assert 'credentials: "omit"' in api
     assert "encodeBytesField(6, encoder.encode(requestedTrack.vssId))" not in api
     assert "0x18, 0x02" in api
-    assert re.search(r"encodeBytesField\\(\\s*149,", api)
+    assert re.search(r"encodeBytesField\(\s*149,", api)
     assert "collectSelectedTrackEvidence" in api
     assert "selectedLanguageCode" in api
     assert "selectedTrackKind" in api
@@ -821,7 +821,7 @@ def test_modern_panel_params_match_native_video_panel_request_and_do_not_claim_v
     )
     modern_api = background[api_start:api_end]
 
-    assert re.search(r"encodeBytesField\\(\\s*149,", modern_api)
+    assert re.search(r"encodeBytesField\(\s*149,", modern_api)
     assert "encodeBytesField(1, encoder.encode(expectedVideoId))" in modern_api
     assert "0x18, 0x02" in modern_api
     assert "encodeBytesField(6," not in modern_api
