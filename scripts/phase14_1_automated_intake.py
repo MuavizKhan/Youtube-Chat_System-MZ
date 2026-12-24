@@ -929,6 +929,48 @@ def discover_candidates(
         page.wait_for_timeout(750)
     return candidates
 
+
+def discover_candidates_for_timeline(
+    page: Any,
+    query: str,
+    limit: int,
+    timeline_class: str,
+) -> list[dict[str, str]]:
+    """Merge native duration buckets that can contain a timeline slot.
+
+    YouTube's native buckets are 3-20 minutes and over 20 minutes. Medium
+    acceptance spans 10-30 minutes, so both buckets are searched and the
+    player's duration prefilter enforces the exact 10-30-minute feasibility
+    window. Long slots use over-20 results and retain the exact 30-minute gate.
+    """
+    if timeline_class == "medium":
+        modes = ("medium", "long")
+    elif timeline_class == "long":
+        modes = ("long",)
+    elif timeline_class == "short":
+        modes = ("none",)
+    else:
+        raise ValueError(f"Unknown timeline class: {timeline_class!r}")
+
+    candidates: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for mode in modes:
+        rows = discover_candidates(
+            page,
+            query,
+            limit,
+            medium_only=(mode == "medium"),
+            long_only=(mode == "long"),
+        )
+        for candidate in rows:
+            video_id = candidate["video_id"]
+            if video_id in seen:
+                continue
+            seen.add(video_id)
+            candidates.append(candidate)
+    return candidates
+
+
 def read_player_info(page: Any, expected_video_id: str) -> dict[str, Any]:
     page.wait_for_function(
         """expectedId => {
@@ -1554,30 +1596,12 @@ def run_automated_intake(
                         )
                         continue
                     try:
-                        duration_modes = (
-                            ("medium", "long")
-                            if timeline_class == "medium"
-                            else ("long",)
-                            if timeline_class == "long"
-                            else ("none",)
+                        candidate_cache[query_key] = discover_candidates_for_timeline(
+                            page,
+                            query,
+                            max_results_per_search,
+                            timeline_class,
                         )
-                        discovered: list[dict[str, str]] = []
-                        seen_discovered_ids: set[str] = set()
-                        for duration_mode in duration_modes:
-                            candidates_for_mode = discover_candidates(
-                                page,
-                                query,
-                                max_results_per_search,
-                                medium_only=(duration_mode == "medium"),
-                                long_only=(duration_mode == "long"),
-                            )
-                            for candidate in candidates_for_mode:
-                                candidate_id = candidate["video_id"]
-                                if candidate_id in seen_discovered_ids:
-                                    continue
-                                seen_discovered_ids.add(candidate_id)
-                                discovered.append(candidate)
-                        candidate_cache[query_key] = discovered
                     except Exception as error:
                         candidate_cache[query_key] = []
                         attempt_log.append(
