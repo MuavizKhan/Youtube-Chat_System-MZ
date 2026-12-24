@@ -235,9 +235,9 @@ DOMAIN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "culture_history_arts",
         re.compile(
-            r"\\bhistory\\b|\\bhistorical\\b|\\bculture\\b|\\barts?\\b|"
-            r"\\bmusic\\b|\\bliterature\\b|\\bfilm\\b|\\bcinema\\b|"
-            r"\\bcivilization\\b|\\bancient\\b|\\bbiography\\b|"
+            r"\bhistory\\b|\\bhistorical\\b|\\bculture\\b|\\barts?\\b|"
+            r"\bmusic\\b|\\bliterature\\b|\\bfilm\\b|\\bcinema\\b|"
+            r"\bcivilization\\b|\\bancient\\b|\\bbiography\\b|"
             r"इतिहास|संस्कृति|कला|संगीत|साहित्य|फिल्म|सभ्यता|"
             r"تاريخ|ثقافة|ثقافي|فنون|فن|موسيقى|أدب|سينما|حضارة",
             re.IGNORECASE,
