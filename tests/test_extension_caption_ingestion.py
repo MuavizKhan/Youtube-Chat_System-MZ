@@ -508,6 +508,10 @@ def test_po_token_gated_web_track_falls_back_to_exact_ios_innertube_timedtext_tr
     assert 'timedTextUrl.searchParams.set("fmt", "json3")' in main_world_capture
     assert 'candidateUrl.searchParams.get("tlang")' in main_world_capture
     assert '(candidate?.kind === "asr") !== targetGenerated' in main_world_capture
+    assert "const matchingTrackCandidates = alternateTracks.filter(" in main_world_capture
+    assert "const exactVssCandidates = matchingTrackCandidates.filter(" in main_world_capture
+    assert "candidate.vssId === track.vssId" in main_world_capture
+    assert "matchingTrackCandidates.length === 1" in main_world_capture
     assert "const withIOSFallback = async (result) =>" in main_world_capture
     assert "Try the alternate exact-track client after any unsuccessful" in main_world_capture
     assert "if (requirePoToken) {" in main_world_capture
@@ -893,9 +897,9 @@ def test_modern_panel_missing_track_echo_requires_exact_player_witness_and_expli
 
     # The witness is transient, compared outside the page MAIN world, and does
     # not change the indexed acquisition route.
-    witness_capture = background.index("panelTrackWitness = {", panel_capture_start)
-    modern_invocation = background.index("const modernPanelCapture = await captureModernPanelViaGetPanel();", panel_capture_start)
-    assert witness_capture < modern_invocation
+    witness_loop = background.index("const attempts = panelRouteRequested")
+    panel_invocation = background.index("const panelCapture = await captureTranscriptFromPanel();")
+    assert witness_loop < panel_invocation
     assert "track_witness: panelTrackWitness || null" in api
     validation_start = background.index("const trackWitness = capture.track_witness || null;")
     validation_end = background.index("// Apply the same indexing limits after either parser", validation_start)
