@@ -179,7 +179,7 @@ def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks(
     assert "timelineCoverage >= 0.95" in background
     assert "TRANSCRIPT_PANEL_INCOMPLETE" in background
     assert "const readPanelLanguage = (candidate) =>" in background
-    assert "const findPanelTrack = (languageLabel) =>" in background
+    assert "const findPanelTrackCandidates = (languageLabel) =>" in background
     assert "const panelTrackConfirmationDeadline = Date.now() + 5000;" in background
     assert "const selectedTrack = requestedLanguage" in background
     assert "panel_language: panelLanguage || null" in background
@@ -707,4 +707,37 @@ def test_transcript_panel_track_mismatch_reports_panel_and_player_evidence_witho
     assert track_gate_start < rows_collection_start
     assert "panelConfirmsRequestedTrack()" in background[track_check_start:rows_collection_start]
     assert "const selectedTrack = requestedLanguage" in background[panel_capture_start:rows_collection_start]
+
+@pytest.mark.unit
+def test_exact_panel_variant_resolution_uses_full_track_inventory_and_rejects_ambiguous_labels():
+    background = BACKGROUND.read_text(encoding="utf-8")
+    panel_capture_start = background.index("const captureTranscriptFromPanel = async () =>")
+    matcher_start = background.index(
+        "const findPanelTrackCandidates = (languageLabel) =>",
+        panel_capture_start,
+    )
+    matcher_end = background.index("let panel = expandedPanel();", matcher_start)
+    matcher = background[matcher_start:matcher_end]
+
+    # The panel label is resolved against all player tracks, not the request-
+    # filtered orderedTracks list.
+    assert "return captionTracks.filter((track) => {" in matcher
+    assert "orderedTracks.find(" not in matcher
+    assert "normalizedLabel.includes(trackLabel)" in matcher
+    assert "trackLabel.includes(normalizedLabel)" in matcher
+
+    verification_start = background.index(
+        "let panelLanguage = readPanelLanguage(panel);", panel_capture_start
+    )
+    collection_start = background.index("const collected = new Map();", panel_capture_start)
+    verification = background[verification_start:collection_start]
+    assert "panelTrackMatches.length === 1" in verification
+    assert "panelTrackMatches.length > 1" not in verification or (
+        "panelTrackMatches.length === 1" in verification
+    )
+    assert "panel_track_match_count: panelTrackMatches.length" in background
+    assert "panel_track_match_ambiguous: panelTrackMatches.length > 1" in background
+    assert "panel_track_match_candidates: panelTrackMatches.slice(0, 12).map(" in background
+    assert "panelConfirmsRequestedTrack()" in verification
+    assert verification.index("panelConfirmsRequestedTrack()") < collection_start - verification_start
 
