@@ -753,7 +753,7 @@ def test_exact_panel_variant_resolution_uses_full_track_inventory_and_rejects_am
     assert verification.index("panelConfirmsRequestedTrack()") < collection_start - verification_start
 
 @pytest.mark.unit
-def test_modern_transcript_panel_api_uses_exact_vss_id_and_verifies_server_selection():
+def test_modern_transcript_panel_api_uses_native_params_and_verifies_response_track_metadata():
     background = BACKGROUND.read_text(encoding="utf-8")
     panel_capture_start = background.index("const captureTranscriptFromPanel = async () =>")
     api_start = background.index(
@@ -769,10 +769,16 @@ def test_modern_transcript_panel_api_uses_exact_vss_id_and_verifies_server_selec
     assert 'panelId: "PAmodern_transcript_view"' in api
     assert '"/youtubei/v1/get_panel?prettyPrint=false"' in api
     assert "INNERTUBE_CLIENT_VERSION" in api
-    assert "credentials: \"omit\"" in api
-    assert "encodeBytesField(6, encoder.encode(requestedTrack.vssId))" in api
-    assert re.search(r"encodeBytesField\(\s*149,", api)
-    assert "selectedTrackId !== requestedTrack.vssId" in api
+    assert 'credentials: "omit"' in api
+    assert "encodeBytesField(6, encoder.encode(requestedTrack.vssId))" not in api
+    assert "0x18, 0x02" in api
+    assert re.search(r"encodeBytesField\\(\\s*149,", api)
+    assert "collectSelectedTrackEvidence" in api
+    assert "selectedLanguageCode" in api
+    assert "selectedTrackKind" in api
+    assert "node.selected === true || node.isSelected === true" in api
+    assert "uniqueResolvedTracks.length !== 1" in api
+    assert "resolvedSelectedTrack.vssId !== requestedTrack.vssId" in api
     assert "selectedVideoId !== expectedVideoId" in api
     assert "timedMarkersListSyncEntity" in api
     assert "timedSyncDataList" in api
@@ -780,22 +786,29 @@ def test_modern_transcript_panel_api_uses_exact_vss_id_and_verifies_server_selec
     assert "Math.floor(startMs / 1000) !== seekSeconds" in api
     assert "seenIndexes.size !== expectedIndexes.size" in api
     assert 'source: "youtube_transcript_panel"' in api
-    assert "clientVersion = \"2.20261020.01.00\"" not in api
+    assert 'clientVersion = "2.20261020.01.00"' not in api
 
-    # Exact panel API capture runs before the legacy DOM fallback and preserves
-    # the original 95% timeline and transcript-size limits.
+    # The requested player track is selected before get_panel is requested.
+    player_selection = background.index(
+        'player.setOption("captions", "track", {',
+        panel_capture_start,
+    )
     invocation = background.index(
         "const modernPanelCapture = await captureModernPanelViaGetPanel();",
         panel_capture_start,
     )
-    panel_dom_fallback = background.index("let panel = expandedPanel();", invocation)
-    assert invocation < panel_dom_fallback
-    assert "if (modernPanelCapture.stop)" in background[invocation:panel_dom_fallback]
+    assert player_selection < invocation
+    assert "const selectionDeadline = Date.now() + 3000;" in background[player_selection:invocation]
+    assert "playerSelectionConfirmed = true" in background[player_selection:invocation]
+    dom_fallback = background.index("if (!panel) {", invocation)
+    assert invocation < dom_fallback
+    assert "if (modernPanelCapture.stop)" in background[invocation:dom_fallback]
     assert "finalCoverage < 0.95" in api
     assert "totalCharacters > 1500000" in api
 
+
 @pytest.mark.unit
-def test_modern_panel_params_are_scoped_to_exact_vssid_get_panel_request():
+def test_modern_panel_params_match_native_video_panel_request_and_do_not_claim_vssid_selection():
     background = BACKGROUND.read_text(encoding="utf-8")
     panel_capture_start = background.index("const captureTranscriptFromPanel = async () =>")
     api_start = background.index(
@@ -808,9 +821,10 @@ def test_modern_panel_params_are_scoped_to_exact_vssid_get_panel_request():
     )
     modern_api = background[api_start:api_end]
 
-    assert re.search(r"encodeBytesField\(\s*149,", modern_api)
-    assert "encodeBytesField(6, encoder.encode(requestedTrack.vssId))" in modern_api
-    assert 'panelId: "PAmodern_transcript_view"' in modern_api
+    assert re.search(r"encodeBytesField\\(\\s*149,", modern_api)
+    assert "encodeBytesField(1, encoder.encode(expectedVideoId))" in modern_api
+    assert "0x18, 0x02" in modern_api
+    assert "encodeBytesField(6," not in modern_api
     assert "params: encodedParams" in modern_api
 
     capture_start = background.index("async function fetchBrowserTranscriptFromTab(")
@@ -828,9 +842,8 @@ def test_modern_panel_params_are_scoped_to_exact_vssid_get_panel_request():
     assert "params:" not in ios_fallback
 
 
-
 @pytest.mark.unit
-def test_modern_panel_unverifiable_selection_uses_strict_dom_fallback_but_rejects_mismatches():
+def test_modern_panel_unverifiable_track_metadata_falls_back_but_explicit_mismatches_reject():
     background = BACKGROUND.read_text(encoding="utf-8")
     panel_capture_start = background.index("const captureTranscriptFromPanel = async () =>")
     api_start = background.index(
@@ -843,14 +856,13 @@ def test_modern_panel_unverifiable_selection_uses_strict_dom_fallback_but_reject
     )
     api = background[api_start:api_end]
 
-    # The selection echo is accepted only for the exact panel continuation route.
     assert "continuationCommand?.request !==" in api
     assert '"CONTINUATION_REQUEST_TYPE_GET_PANEL"' in api
     assert api.index("continuationCommand?.request !==") < api.index(
         "const token = continuationCommand?.token"
     )
 
-    # Missing identity is unverified, not proof of a different video/track.
+    # Missing video identity is unverified, not proof of a different video.
     video_missing_start = api.index("if (!selectedVideoId)")
     video_mismatch_start = api.index(
         "if (selectedVideoId !== expectedVideoId)",
@@ -861,9 +873,10 @@ def test_modern_panel_unverifiable_selection_uses_strict_dom_fallback_but_reject
     assert 'fallback: "strict_dom"' in video_missing
     assert "stop: true" not in video_missing
 
-    track_missing_start = api.index("if (!selectedTrackId)")
+    # An absent or ambiguous selected language/kind record cannot authorize rows.
+    track_missing_start = api.index("if (uniqueResolvedTracks.length !== 1)")
     track_mismatch_start = api.index(
-        "if (selectedTrackId !== requestedTrack.vssId)",
+        "if (resolvedSelectedTrack.vssId !== requestedTrack.vssId)",
         track_missing_start,
     )
     track_missing = api[track_missing_start:track_mismatch_start]
@@ -871,21 +884,38 @@ def test_modern_panel_unverifiable_selection_uses_strict_dom_fallback_but_reject
     assert 'fallback: "strict_dom"' in track_missing
     assert "stop: true" not in track_missing
 
-    # Explicitly conflicting server echoes remain terminal failures.
-    video_mismatch = api[video_mismatch_start:track_missing_start]
+    # Explicitly conflicting continuation/response identities remain terminal.
+    continuation_mismatch_start = api.index(
+        "if (selectedTrackId && selectedTrackId !== requestedTrack.vssId)"
+    )
+    video_mismatch = api[video_mismatch_start:continuation_mismatch_start]
     assert "stop: true" in video_mismatch
     assert 'code: "VIDEO_CHANGED"' in video_mismatch
+    continuation_mismatch_end = api.index(
+        "if (uniqueResolvedTracks.length > 1)",
+        continuation_mismatch_start,
+    )
+    continuation_mismatch = api[continuation_mismatch_start:continuation_mismatch_end]
+    assert "stop: true" in continuation_mismatch
+    assert 'code: "TRANSCRIPT_PANEL_TRACK_MISMATCH"' in continuation_mismatch
     track_mismatch = api[track_mismatch_start:api.index("let parsedSegments;", track_mismatch_start)]
     assert "stop: true" in track_mismatch
     assert 'code: "TRANSCRIPT_PANEL_TRACK_MISMATCH"' in track_mismatch
 
-    # Unverifiable API selection must reach the existing independently checked
-    # DOM fallback; it must not return or stage modern API transcript segments.
+    # The API must never consume transcript rows without a unique response track match.
+    assert "uniqueResolvedTracks.length !== 1" in api
+    assert "selected_track_evidence: selectedTrackEvidence" in api
+    assert "resolvedSelectedTrack.vssId !== requestedTrack.vssId" in api
+
     invocation = background.index(
         "const modernPanelCapture = await captureModernPanelViaGetPanel();",
         panel_capture_start,
     )
-    dom_fallback = background.index("let panel = expandedPanel();", invocation)
-    assert invocation < dom_fallback
+    player_selection = background.index(
+        'player.setOption("captions", "track", {',
+        panel_capture_start,
+    )
+    dom_fallback = background.index("if (!panel) {", invocation)
+    assert player_selection < invocation < dom_fallback
     assert "if (modernPanelCapture.stop)" in background[invocation:dom_fallback]
     assert "panelConfirmsRequestedTrack()" in background[dom_fallback:]
