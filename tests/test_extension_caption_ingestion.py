@@ -771,7 +771,7 @@ def test_modern_transcript_panel_api_uses_exact_vss_id_and_verifies_server_selec
     assert "INNERTUBE_CLIENT_VERSION" in api
     assert "credentials: \"omit\"" in api
     assert "encodeBytesField(6, encoder.encode(requestedTrack.vssId))" in api
-    assert re.search(r"encodeBytesField\\(\\s*149,", api)
+    assert re.search(r"encodeBytesField\(\s*149,", api)
     assert "selectedTrackId !== requestedTrack.vssId" in api
     assert "selectedVideoId !== expectedVideoId" in api
     assert "timedMarkersListSyncEntity" in api
@@ -808,7 +808,7 @@ def test_modern_panel_params_are_scoped_to_exact_vssid_get_panel_request():
     )
     modern_api = background[api_start:api_end]
 
-    assert re.search(r"encodeBytesField\\(\\s*149,", modern_api)
+    assert re.search(r"encodeBytesField\(\s*149,", modern_api)
     assert "encodeBytesField(6, encoder.encode(requestedTrack.vssId))" in modern_api
     assert 'panelId: "PAmodern_transcript_view"' in modern_api
     assert "params: encodedParams" in modern_api
