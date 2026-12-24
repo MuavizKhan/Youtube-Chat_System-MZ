@@ -112,8 +112,13 @@ SEARCH_QUERIES: dict[tuple[str, str], str] = {
 }
 
 # Domain/timeline-specific overrides avoid misleading generic hints. In
-# particular, "lesson/lecture" terms were a poor fit for long Arabic news.
+# in particular, lesson terms were a poor fit for Arabic news explainers.
 TIMELINE_SEARCH_QUERY_OVERRIDES: dict[tuple[str, str, str], str] = {
+    (
+        "ar",
+        "news_explainers",
+        "medium",
+    ): "تحليل إخباري باللغة العربية تقرير إخباري عربي برنامج أخبار تغطية أحداث من 10 إلى 30 دقيقة",
     (
         "ar",
         "news_explainers",
@@ -209,7 +214,7 @@ DOMAIN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             r"\bnews\b|headlines|bulletin|breaking|current affairs|"
             r"समाचार|खबर|न्यूज़|चुनाव|राजनीति|"
-            r"أخبار|عاجل|نشرة|انتخابات|سياسة",
+            r"أخبار|عاجل|نشرة|انتخابات|سياسة|إخباري|إخبارية",
             re.IGNORECASE,
         ),
     ),
