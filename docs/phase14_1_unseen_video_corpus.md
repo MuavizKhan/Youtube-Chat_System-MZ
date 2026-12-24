@@ -426,3 +426,30 @@ the route must remain unverified. A future change must not infer the panel
 variant from the request filter or player CC selection; it must identify the
 rendered panel's selected track independently or fail closed.
 
+### r21 independent exact-variant resolution (2026-12-24)
+
+The r20 code audit identified a circular verification path: exact-request
+`eligibleTracks` were filtered by requested language and generated/manual
+kind, `orderedTracks` was built from that subset, and the panel label matcher
+searched `orderedTracks`. A generic panel label could therefore be mapped
+back to the already-requested variant.
+
+Extension 1.5.13 / background build
+`phase14-1-transcript-panel-independent-variant-match-20261224-r21`
+changes the panel label resolver to search the full player `captionTracks`
+inventory. The label must match exactly one exposed track. The matched track's
+language and generated/manual kind are then checked against the exact request.
+No match or multiple matches fails closed. The mismatch response records the
+match count, ambiguity flag and bounded matching track identities.
+
+This preserves the r13 stale-English protection and removes the request-filter
+circularity without changing corpus quotas or timeline/fingerprint gates.
+It does not solve a modern transcript panel that exposes no trustworthy
+panel-owned language label; that remains a separately documented live-DOM
+investigation. Do not start bulk intake until the modern panel is proven or
+remains safely excluded and the live route quota can be met.
+
+After current-head CI passes, run one targeted exact-track panel probe and
+verify the unique panel-track match plus staged/index language, track type,
+route and fingerprint before resuming intake.
+
