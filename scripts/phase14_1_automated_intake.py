@@ -78,9 +78,12 @@ TIMELINE_LIMITS = {"short_max": 600, "long_min": 1800}
 # Player duration is a coarse impossibility bound only. The small tail allowance
 # avoids rejecting boundary cases where the last caption extends past runtime.
 DURATION_FILTER_TAIL_TOLERANCE_SECONDS = 10
-# YouTube's internal duration token is used only to improve discovery. It is
-# not an acceptance rule and may change without notice.
-YOUTUBE_LONG_DURATION_FILTER = "EgIYAg=="
+# Current YouTube duration filters (3-20 minutes and over 20 minutes) are
+# opaque, unstable search-ranking hints, not acceptance rules. The percent
+# escapes are intentionally retained before urlencode(): YouTube expects the
+# '=' padding to be double-escaped in the final search URL.
+YOUTUBE_MEDIUM_DURATION_FILTER = "EgIYAw%3D%3D"
+YOUTUBE_LONG_DURATION_FILTER = "EgIYAg%3D%3D"
 # Only the new r11 code is a stable "no UI" result. The r10
 # NO_TRANSCRIPT_PANEL classification was ambiguous because its sole-expanded-
 # panel fallback could mistake unrelated panels for the transcript.
@@ -177,16 +180,25 @@ def build_candidate_search_query(
     return override if override else f"{base_query} {hint}"
 
 
-def build_youtube_search_url(query: str, *, long_only: bool = False) -> str:
-    """Build a YouTube search URL, optionally using its over-20-minute filter.
+def build_youtube_search_url(
+    query: str,
+    *,
+    long_only: bool = False,
+    medium_only: bool = False,
+) -> str:
+    """Build a YouTube search URL with an optional native duration hint.
 
-    The filter improves candidate discovery only. YouTube does not document this
-    token as a stable API, so the active player duration and observed caption
-    timeline remain authoritative.
+    YouTube currently exposes 3-20 minute and over-20-minute filters. Medium
+    corpus slots query both buckets because the acceptance band is 10-30
+    minutes. The active player and caption timestamps remain authoritative.
     """
+    if long_only and medium_only:
+        raise ValueError("A YouTube search cannot request two duration filters at once.")
     parameters = {"search_query": query, "hl": "en"}
     if long_only:
         parameters["sp"] = YOUTUBE_LONG_DURATION_FILTER
+    elif medium_only:
+        parameters["sp"] = YOUTUBE_MEDIUM_DURATION_FILTER
     return "https://www.youtube.com/results?" + urlencode(parameters)
 
 
@@ -198,6 +210,12 @@ DOMAIN_STYLE_DEFAULTS = {
     "news_explainers": "news_presentation",
     "culture_history_arts": "documentary_narration",
 }
+
+# Arabic word boundaries must not use bare substring alternatives: for
+# example, "مال" (money) is a substring of "شمال" (north). These patterns
+# isolate whole Arabic lexical tokens while allowing selected inflection forms.
+ARABIC_WORD_BOUNDARY_LEFT = r"(?<![\u0600-\u06FF])"
+ARABIC_WORD_BOUNDARY_RIGHT = r"(?![\u0600-\u06FF])"
 
 DOMAIN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
@@ -213,8 +231,10 @@ DOMAIN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         "news_explainers",
         re.compile(
             r"\bnews\b|headlines|bulletin|breaking|current affairs|"
-            r"समाचार|खबर|न्यूज़|चुनाव|राजनीति|"
-            r"أخبار|عاجل|نشرة|انتخابات|سياسة|إخباري|إخبارية",
+            r"समाचार|खबर|ख़बर|ख़बर|न्यूज़|चुनाव|राजनीति|"
+            + ARABIC_WORD_BOUNDARY_LEFT
+            + r"(?:أخبار|الأخبار|عاجل|نشرة|انتخابات|سياسة|إخباري|إخبارية|تحذير|الأسبوع\s+وما\s+بعد)"
+            + ARABIC_WORD_BOUNDARY_RIGHT,
             re.IGNORECASE,
         ),
     ),
@@ -233,7 +253,10 @@ DOMAIN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             r"business|workplace|career|economy|finance|entrepreneur|startup|market|"
             r"व्यापार|व्यवसाय|करियर|अर्थव्यवस्था|वित्त|नौकरी|स्टार्टअप|"
-            r"الأعمال|اقتصاد|وظائف|ريادة|سوق|شركة|مال",
+            r"الأعمال|اقتصاد|وظائف|ريادة|سوق|شركة|"
+            + ARABIC_WORD_BOUNDARY_LEFT
+            + r"(?:المال|أموال|مالية|مال(?:ية|يات|ه|ها|هم)?)"
+            + ARABIC_WORD_BOUNDARY_RIGHT,
             re.IGNORECASE,
         ),
     ),
@@ -242,9 +265,11 @@ DOMAIN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             r"\bhistory\b|\bhistorical\b|\bculture\b|\barts?\b|"
             r"\bmusic\b|\bliterature\b|\bfilm\b|\bcinema\b|"
-            r"\bcivilization\b|\bancient\b|\bbiography\b|"
+            r"\bdocumentary\b|\bcivilization\b|\bancient\b|\bbiography\b|"
             r"इतिहास|संस्कृति|कला|संगीत|साहित्य|फिल्म|सभ्यता|"
-            r"تاريخ|ثقافة|ثقافي|فنون|فن|موسيقى|أدب|سينما|حضارات|حضارة",
+            + ARABIC_WORD_BOUNDARY_LEFT
+            + r"(?:تاريخ|تاريخي|تاريخية|ثقافة|ثقافي|ثقافية|فنون|فن|موسيقى|أدب|سينما|حضارات|حضارة|وثائقي|وثائقية)"
+            + ARABIC_WORD_BOUNDARY_RIGHT,
             re.IGNORECASE,
         ),
     ),
@@ -829,8 +854,13 @@ def discover_candidates(
     limit: int,
     *,
     long_only: bool = False,
+    medium_only: bool = False,
 ) -> list[dict[str, str]]:
-    search_url = build_youtube_search_url(query, long_only=long_only)
+    search_url = build_youtube_search_url(
+        query,
+        long_only=long_only,
+        medium_only=medium_only,
+    )
     page.goto(search_url, wait_until="domcontentloaded", timeout=45000)
     _dismiss_consent(page)
     try:
@@ -1524,12 +1554,30 @@ def run_automated_intake(
                         )
                         continue
                     try:
-                        candidate_cache[query_key] = discover_candidates(
-                            page,
-                            query,
-                            max_results_per_search,
-                            long_only=(timeline_class == "long"),
+                        duration_modes = (
+                            ("medium", "long")
+                            if timeline_class == "medium"
+                            else ("long",)
+                            if timeline_class == "long"
+                            else ("none",)
                         )
+                        discovered: list[dict[str, str]] = []
+                        seen_discovered_ids: set[str] = set()
+                        for duration_mode in duration_modes:
+                            candidates_for_mode = discover_candidates(
+                                page,
+                                query,
+                                max_results_per_search,
+                                medium_only=(duration_mode == "medium"),
+                                long_only=(duration_mode == "long"),
+                            )
+                            for candidate in candidates_for_mode:
+                                candidate_id = candidate["video_id"]
+                                if candidate_id in seen_discovered_ids:
+                                    continue
+                                seen_discovered_ids.add(candidate_id)
+                                discovered.append(candidate)
+                        candidate_cache[query_key] = discovered
                     except Exception as error:
                         candidate_cache[query_key] = []
                         attempt_log.append(
@@ -1537,11 +1585,24 @@ def run_automated_intake(
                                 "case_id": slot["case_id"],
                                 "stage": "discovery",
                                 "query": query,
-                                "long_duration_filter_applied": timeline_class == "long",
-                                "search_url": build_youtube_search_url(
-                                    query,
-                                    long_only=(timeline_class == "long"),
+                                "duration_filters_applied": (
+                                    ["3_to_20_minutes", "over_20_minutes"]
+                                    if timeline_class == "medium"
+                                    else ["over_20_minutes"]
+                                    if timeline_class == "long"
+                                    else []
                                 ),
+                                "search_urls": [
+                                    build_youtube_search_url(
+                                        query,
+                                        medium_only=(timeline_class == "medium"),
+                                    ),
+                                    *(
+                                        [build_youtube_search_url(query, long_only=True)]
+                                        if timeline_class in {"medium", "long"}
+                                        else []
+                                    ),
+                                ],
                                 "error": str(error)[:1000],
                             }
                         )
