@@ -452,3 +452,34 @@ The exact server-selection requirement is therefore preserved: the modern API pa
 - Timed-text interceptor remains r8: `phase14-1-innertube-ios-timedtext-20261219-r8`.
 
 **Required live verification:** rerun an exact generated Arabic panel probe and a separate publisher-uploaded Arabic panel probe. For a modern API success, both returned selection IDs must match the request. If the API omits an identity, a capture can pass only through the strict DOM path with panel-owned language/variant evidence, complete timestamped rows and >=95% timeline coverage. Verify staged/index route metadata and fingerprints for every accepted result. The previous U14-30 attempt does not count as a manual-track probe because it never reached panel capture. Keep the 30-video bulk intake paused until both track types have live evidence.
+
+
+
+### r24 modern-panel request and selected-track evidence (2026-12-24)
+
+The r22/r23 implementation constructed a `get_panel` request by adding the
+requested caption `vssId` as protobuf field 6, then treated the corresponding
+field in the response continuation as the selected track. The live r23 probe
+returned the video identity but omitted this track field. Source review found
+that the native `ShowEngagementPanelEndpoint` request is built from its
+`globalConfiguration.params`; the current observed panel request encodes
+video identity and panel mode, while selected language and caption type are
+represented in the response's selected language/track-kind metadata.
+
+r24 uses the native video/panel-mode params and verifies selected language plus
+generated/manual kind from explicit response fields or selected chip records.
+Those values are resolved against the full player caption-track inventory and
+must identify exactly one track with the requested `vssId`. A missing,
+unrecognized or ambiguous response identity does not authorize transcript
+rows; it can reach only the existing strict DOM verifier. A conflicting
+selection remains terminal.
+
+The requested player track is selected before `get_panel` is called, and its
+state is polled for up to three seconds. Player state is diagnostic rather
+than acceptance evidence. This corrects the earlier ordering in which the
+modern API request ran before the player selection attempt.
+
+Extension version 1.5.16; background build
+`phase14-1-modern-panel-response-track-evidence-20261224-r24`. The timed-text
+interceptor remains r8. No transcript text is added to diagnostics, and no
+timeline, route, fingerprint, model, chunking or corpus quota is relaxed.
