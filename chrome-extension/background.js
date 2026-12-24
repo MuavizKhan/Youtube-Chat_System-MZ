@@ -19,7 +19,7 @@ importScripts("config.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-modern-panel-get-panel-exact-vssid-20261224-r22";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-modern-panel-selection-fallback-20261224-r23";
 const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
@@ -2265,9 +2265,16 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     try {
                         const panel = responseData?.content?.engagementPanelSectionListRenderer;
                         const sectionList = panel?.content?.sectionListRenderer;
-                        const token = sectionList?.header?.searchInputViewModel
+                        const continuationCommand = sectionList?.header?.searchInputViewModel
                             ?.onInputAction?.command?.innertubeCommand
-                            ?.continuationCommand?.token;
+                            ?.continuationCommand;
+                        if (
+                            continuationCommand?.request !==
+                            "CONTINUATION_REQUEST_TYPE_GET_PANEL"
+                        ) {
+                            throw new Error("Modern transcript continuation route is missing or unexpected.");
+                        }
+                        const token = continuationCommand?.token;
                         if (!token) {
                             throw new Error("Modern transcript continuation token is missing.");
                         }
@@ -2301,12 +2308,30 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             diagnostic: {
                                 reason: "modern_panel_selection_unverifiable",
                                 error: String(error?.message || error)
-                                    .replace(/\s+/g, " ").slice(0, 180),
-                                requested_track_vss_id: requestedTrack.vssId
+                                    .replace(/\\s+/g, " ").slice(0, 180),
+                                requested_track_vss_id: requestedTrack.vssId,
+                                fallback: "strict_dom"
                             }
                         };
                     }
 
+                    // An absent identity is not evidence of a wrong identity.
+                    // Never consume modern API segments without both server echoes;
+                    // let the independently verified DOM path decide whether it
+                    // can prove the requested panel language and track variant.
+                    if (!selectedVideoId) {
+                        return {
+                            attempted: true,
+                            ok: false,
+                            diagnostic: {
+                                reason: "modern_panel_video_selection_unverifiable",
+                                selected_video_id: null,
+                                expected_video_id: expectedVideoId,
+                                requested_track_vss_id: requestedTrack.vssId,
+                                fallback: "strict_dom"
+                            }
+                        };
+                    }
                     if (selectedVideoId !== expectedVideoId) {
                         return {
                             attempted: true,
@@ -2316,8 +2341,24 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             message: "The modern transcript panel response belongs to a different video.",
                             browser_diagnostic: {
                                 reason: "modern_panel_video_mismatch",
-                                selected_video_id: selectedVideoId || null,
+                                selected_video_id: selectedVideoId,
                                 expected_video_id: expectedVideoId
+                            }
+                        };
+                    }
+                    if (!selectedTrackId) {
+                        return {
+                            attempted: true,
+                            ok: false,
+                            diagnostic: {
+                                reason: "modern_panel_track_selection_unverifiable",
+                                selected_video_id: selectedVideoId,
+                                selected_track_vss_id: null,
+                                requested_track_vss_id: requestedTrack.vssId,
+                                requested_language: requestedLanguage,
+                                requested_generated: requestedGenerated,
+                                requested_track_kind: requestedTrack.kind || null,
+                                fallback: "strict_dom"
                             }
                         };
                     }
@@ -2327,10 +2368,10 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             ok: false,
                             stop: true,
                             code: "TRANSCRIPT_PANEL_TRACK_MISMATCH",
-                            message: "The modern transcript panel did not confirm the exact requested caption track ID.",
+                            message: "The modern transcript panel confirmed a different caption track ID.",
                             browser_diagnostic: {
                                 reason: "modern_panel_selected_track_mismatch",
-                                selected_track_vss_id: selectedTrackId || null,
+                                selected_track_vss_id: selectedTrackId,
                                 requested_track_vss_id: requestedTrack.vssId,
                                 requested_language: requestedLanguage,
                                 requested_generated: requestedGenerated,
