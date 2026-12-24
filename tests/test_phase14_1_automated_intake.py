@@ -62,6 +62,30 @@ def test_arabic_long_news_query_uses_news_specific_terms_not_lesson_terms():
     assert "درس" not in query
     assert "محاضرة" not in query
 
+def test_arabic_medium_news_query_targets_ten_to_thirty_minute_news_not_lessons():
+    query = intake.build_candidate_search_query(
+        "ar",
+        "news_explainers",
+        "medium",
+    )
+
+    assert "تحليل إخباري" in query
+    assert "تقرير إخباري" in query
+    assert "من 10 إلى 30 دقيقة" in query
+    assert "درس" not in query
+    assert "محاضرة" not in query
+
+
+def test_arabic_news_analysis_phrase_is_domain_evidence():
+    evidence = intake.infer_content_domain_evidence(
+        "تحليل إخباري عربي لمدة 20 دقيقة",
+        "تغطية للأحداث الجارية.",
+    )
+
+    assert evidence["domain"] == "news_explainers"
+    assert evidence["source"] == "title"
+
+
 def test_arabic_long_culture_query_targets_documentary_history_and_thirty_minutes():
     query = intake.build_candidate_search_query(
         "ar",
