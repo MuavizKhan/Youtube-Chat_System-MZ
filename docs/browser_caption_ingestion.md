@@ -483,3 +483,57 @@ Extension version 1.5.16; background build
 `phase14-1-modern-panel-response-track-evidence-20261224-r24`. The timed-text
 interceptor remains r8. No transcript text is added to diagnostics, and no
 timeline, route, fingerprint, model, chunking or corpus quota is relaxed.
+
+
+### r25 exact-track witness for modern transcript-panel capture (2026-12-24)
+
+The U14-29 r24 live probes repeatedly opened the modern
+\`PAmodern_transcript_view\` and exposed timestamped rows, but the current
+\`get_panel\` response did not return a selected \`vssId\` or selected
+language/track-kind record. The player caption inventory exposed a unique
+Arabic auto-generated track, while \`getOption("captions", "track")\` omitted
+its \`vssId\`. Neither the visible panel rows nor the player's selected CC
+option alone proves which track produced the rows.
+
+r25 adds an independent content witness without changing route provenance:
+
+- For a requested \`youtube_transcript_panel\` capture, resolve the requested
+  language/generated-kind pair against the complete player caption-track
+  inventory and require exactly one matching track with a non-empty \`vssId\`.
+- Select that one player track and capture its own timed-text response. For
+  proof-token-gated tracks, the existing iOS InnerTube path is available to
+  obtain the same track; its returned caption-track candidates must uniquely
+  match the requested \`vssId\` (or be the sole matching candidate when the
+  alternate client does not expose a \`vssId\`).
+- Treat the player transcript as a transient validation witness only. The
+  extension obtains the candidate transcript from \`get_panel\` or the strict
+  transcript-panel DOM path, then compares normalized Unicode text from the
+  panel against the exact player-track witness and checks the terminal
+  timestamp delta is at most 15 seconds. A mismatch, missing witness, or
+  ambiguous track fails with \`TRANSCRIPT_PANEL_TRACK_MISMATCH\`.
+- The witness body is removed from the capture object before staging/upload;
+  raw witness or panel text is not put into diagnostics. A successful result
+  retains \`youtube_transcript_panel\` as its acquisition method. The witness
+  never turns a panel request into a player-timed-text capture.
+- Explicitly conflicting video/track identity remains terminal. If the modern
+  response provides selected-track metadata, that evidence is still resolved
+  against the full player inventory; an unresolvable non-empty response record
+  remains fail-closed.
+
+The panel request's \`context.client.hl\` is set to the requested track language
+as a request hint. It is not considered proof because YouTube can return a
+default transcript without echoing the selected language. In that case the
+independent player-track content comparison is required. The legacy panel's
+panel-owned language/variant label remains usable when available.
+
+Extension version 1.5.17; background build
+\`phase14-1-panel-track-witness-and-duration-search-20261224-r25\`. The timed-text
+interceptor remains r8. The player transcript is validation-only for this
+route; no retrieval/generation, model, chunking, timeline, route quota,
+fingerprint, index-reuse, or corpus acceptance rule is changed.
+
+**Live verification remains pending.** r25 must pass current-head CI, local
+focused/full tests, and separate generated-Arabic and publisher-uploaded-Arabic
+panel probes. A probe is accepted only after the player/panel content witness,
+95% timeline, route, exact track, staging/index fingerprint and indexing
+checks all pass.
