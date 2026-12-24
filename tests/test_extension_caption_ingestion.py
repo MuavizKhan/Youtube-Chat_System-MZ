@@ -722,6 +722,7 @@ def test_exact_panel_variant_resolution_uses_full_track_inventory_and_rejects_am
     # The panel label is resolved against all player tracks, not the request-
     # filtered orderedTracks list.
     assert "return captionTracks.filter((track) => {" in matcher
+    assert r'replace(/\s+/g, " ")' in matcher
     assert "orderedTracks.find(" not in matcher
     assert "normalizedLabel.includes(trackLabel)" in matcher
     assert "trackLabel.includes(normalizedLabel)" in matcher
