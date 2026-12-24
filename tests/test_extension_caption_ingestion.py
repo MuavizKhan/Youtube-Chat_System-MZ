@@ -827,3 +827,65 @@ def test_modern_panel_params_are_scoped_to_exact_vssid_get_panel_request():
     ios_fallback = main_world[fallback_start:fallback_end]
     assert "params:" not in ios_fallback
 
+
+
+@pytest.mark.unit
+def def test_modern_panel_unverifiable_selection_uses_strict_dom_fallback_but_rejects_mismatches():
+    background = BACKGROUND.read_text(encoding="utf-8")
+    panel_capture_start = background.index("const captureTranscriptFromPanel = async () =>")
+    api_start = background.index(
+        "const captureModernPanelViaGetPanel = async () =>",
+        panel_capture_start,
+    )
+    api_end = background.index(
+        "const findPanelTrackCandidates = (languageLabel) =>",
+        api_start,
+    )
+    api = background[api_start:api_end]
+
+    # The selection echo is accepted only for the exact panel continuation route.
+    assert "continuationCommand?.request !==" in api
+    assert '"CONTINUATION_REQUEST_TYPE_GET_PANEL"' in api
+    assert api.index("continuationCommand?.request !==") < api.index(
+        "const token = continuationCommand?.token"
+    )
+
+    # Missing identity is unverified, not proof of a different video/track.
+    video_missing_start = api.index("if (!selectedVideoId)")
+    video_mismatch_start = api.index(
+        "if (selectedVideoId !== expectedVideoId)",
+        video_missing_start,
+    )
+    video_missing = api[video_missing_start:video_mismatch_start]
+    assert 'reason: "modern_panel_video_selection_unverifiable"' in video_missing
+    assert 'fallback: "strict_dom"' in video_missing
+    assert "stop: true" not in video_missing
+
+    track_missing_start = api.index("if (!selectedTrackId)")
+    track_mismatch_start = api.index(
+        "if (selectedTrackId !== requestedTrack.vssId)",
+        track_missing_start,
+    )
+    track_missing = api[track_missing_start:track_mismatch_start]
+    assert 'reason: "modern_panel_track_selection_unverifiable"' in track_missing
+    assert 'fallback: "strict_dom"' in track_missing
+    assert "stop: true" not in track_missing
+
+    # Explicitly conflicting server echoes remain terminal failures.
+    video_mismatch = api[video_mismatch_start:track_missing_start]
+    assert "stop: true" in video_mismatch
+    assert 'code: "VIDEO_CHANGED"' in video_mismatch
+    track_mismatch = api[track_mismatch_start:api.index("let parsedSegments;", track_mismatch_start)]
+    assert "stop: true" in track_mismatch
+    assert 'code: "TRANSCRIPT_PANEL_TRACK_MISMATCH"' in track_mismatch
+
+    # Unverifiable API selection must reach the existing independently checked
+    # DOM fallback; it must not return or stage modern API transcript segments.
+    invocation = background.index(
+        "const modernPanelCapture = await captureModernPanelViaGetPanel();",
+        panel_capture_start,
+    )
+    dom_fallback = background.index("let panel = expandedPanel();", invocation)
+    assert invocation < dom_fallback
+    assert "if (modernPanelCapture.stop)" in background[invocation:dom_fallback]
+    assert "panelConfirmsRequestedTrack()" in background[dom_fallback:]
