@@ -830,7 +830,7 @@ def test_modern_panel_params_are_scoped_to_exact_vssid_get_panel_request():
 
 
 @pytest.mark.unit
-def def test_modern_panel_unverifiable_selection_uses_strict_dom_fallback_but_rejects_mismatches():
+def test_modern_panel_unverifiable_selection_uses_strict_dom_fallback_but_rejects_mismatches():
     background = BACKGROUND.read_text(encoding="utf-8")
     panel_capture_start = background.index("const captureTranscriptFromPanel = async () =>")
     api_start = background.index(
