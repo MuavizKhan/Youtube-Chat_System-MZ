@@ -189,28 +189,45 @@ def test_youtube_search_url_uses_current_double_encoded_duration_filters():
     assert parse_qs(urlparse(long_url).query)["search_query"] == ["Arabic full news"]
 
 
-def test_medium_candidates_use_both_native_duration_buckets_before_strict_player_filter(monkeypatch):
+def test_medium_candidates_merge_three_to_twenty_and_over_twenty_searches(monkeypatch):
     calls = []
 
     def fake_discover(_page, _query, _limit, *, long_only=False, medium_only=False):
         calls.append((medium_only, long_only))
-        return (
-            [{"video_id": "medium_bucket", "video_url": "https://www.youtube.com/watch?v=medium_bucket"}]
-            if medium_only else
-            [{"video_id": "over_twenty", "video_url": "https://www.youtube.com/watch?v=over_twenty"}]
-        )
+        if medium_only:
+            return [
+                {"video_id": "medium_bucket", "video_url": "https://www.youtube.com/watch?v=medium_bucket"},
+                {"video_id": "duplicate_id", "video_url": "https://www.youtube.com/watch?v=duplicate_id"},
+            ]
+        if long_only:
+            return [
+                {"video_id": "over_twenty", "video_url": "https://www.youtube.com/watch?v=over_twenty"},
+                {"video_id": "duplicate_id", "video_url": "https://www.youtube.com/watch?v=duplicate_id"},
+            ]
+        return []
 
-    # The search strategy itself is covered independently from player-duration
-    # admission: 3-20 and >20 minute searches together cover the 10-30 minute
-    # acceptance band; the player's exact duration remains authoritative.
-    assert intake.build_youtube_search_url("Arabic news", medium_only=True).find(
-        "EgIYAw%253D%253D"
-    ) >= 0
-    assert intake.build_youtube_search_url("Arabic news", long_only=True).find(
-        "EgIYAg%253D%253D"
-    ) >= 0
-    assert calls == []
+    monkeypatch.setattr(intake, "discover_candidates", fake_discover)
+    candidates = intake.discover_candidates_for_timeline(object(), "Arabic news", 100, "medium")
+    assert calls == [(True, False), (False, True)]
+    assert [item["video_id"] for item in candidates] == [
+        "medium_bucket", "duplicate_id", "over_twenty"
+    ]
 
+
+@pytest.mark.parametrize(
+    ("timeline_class", "expected_calls"),
+    [("short", [(False, False)]), ("long", [(False, True)])],
+)
+def test_non_medium_timeline_discovery_uses_only_its_duration_mode(
+    monkeypatch, timeline_class, expected_calls
+):
+    calls = []
+    def fake_discover(_page, _query, _limit, *, long_only=False, medium_only=False):
+        calls.append((medium_only, long_only))
+        return []
+    monkeypatch.setattr(intake, "discover_candidates", fake_discover)
+    assert intake.discover_candidates_for_timeline(object(), "query", 10, timeline_class) == []
+    assert calls == expected_calls
 
 @pytest.mark.parametrize(
     ("value", "expected"),
