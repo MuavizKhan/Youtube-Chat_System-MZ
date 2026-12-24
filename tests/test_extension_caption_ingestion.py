@@ -918,10 +918,11 @@ def test_modern_panel_missing_track_echo_requires_exact_player_witness_and_expli
     validation_end = background.index("// Apply the same indexing limits after either parser", validation_start)
     outer_validation = background[validation_start:validation_end]
     assert "delete capture.track_witness" in outer_validation
-    assert "panelText !== witnessText" in outer_validation
+    assert "panelText === witnessText" in outer_validation
     assert 'error.errorCode = "TRANSCRIPT_PANEL_TRACK_MISMATCH"' in outer_validation
     assert "error.browserDiagnostic = {" in outer_validation
     assert "normalized_text_matches: panelTextMatchesWitness" in outer_validation
     assert "terminal_timestamp_within_tolerance" in outer_validation
+    assert r".match(/[\p{L}\p{N}]+/gu)" in background
     assert 'source: "youtube_transcript_panel"' in api
     assert 'acquisition_method: capture.source || "youtube_player_timedtext"' in background

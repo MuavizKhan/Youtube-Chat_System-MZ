@@ -3842,7 +3842,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
             snippets.map((item) => String(item?.text || "")
                 .normalize("NFKC")
                 .toLowerCase()
-                .match(/[\\p{L}\\p{N}]+/gu) || [])
+                .match(/[\p{L}\p{N}]+/gu) || [])
                 .flat()
                 .join(" ")
         );
