@@ -507,3 +507,64 @@ r23 makes the decision evidence-sensitive without weakening admission:
 Extension version `1.5.15`; background build `phase14-1-modern-panel-selection-fallback-20261224-r23`; timed-text interceptor remains r8. Regression coverage distinguishes missing identity, explicit mismatch, continuation-route validation, and the strict DOM fallback path.
 
 **Next live gate:** test one generated Arabic candidate and one publisher-uploaded Arabic candidate that actually pass the slot's player, domain and timeline filters. Each accepted capture must prove the exact requested track by modern server echoes or the independently checked DOM panel, then pass the unchanged >=95% timeline, route provenance, staged/index fingerprint, language/type and indexing checks. Do not count the earlier U14-30 attempt as evidence for publisher-uploaded panel capture. Keep PR #200 draft/open and do not resume bulk intake until both track types have live verification.
+
+
+
+### r24 Arabic candidate discovery and modern-panel track evidence (2026-12-24)
+
+The 09:41 UTC U14-30 attempt remained at 6/30 and never reached
+`browser_stage`. The rejection log showed three separate discovery causes:
+the generic Arabic culture/history/arts long query still favored lessons and
+lectures, player duration rejected candidates under the existing 1,800-second
+long-slot boundary, and the domain classifier reported only its first matched
+domain without retaining the title/description evidence. These failures are
+candidate discovery/classification findings, not transcript-panel capture
+results.
+
+The r24 intake changes:
+- Adds an Arabic culture/history/arts long-form query centered on historical
+  documentaries, civilizations, culture/arts and an explicit over-30-minute
+  phrase. The existing YouTube over-20-minute discovery filter remains a
+  ranking hint only; active player runtime and indexed caption timestamps
+  remain authoritative.
+- Classifies a unique title match before considering description-only evidence.
+  Multiple title-domain matches remain ambiguous and fail closed; description
+  evidence is used only if the title has no domain match and the description
+  supports exactly one domain.
+- Records candidate title, channel, expected/observed domain, classification
+  reason and bounded matching clues for domain rejections.
+- Tightens English culture/history/arts keyword boundaries to avoid substring
+  matches such as `art` inside unrelated words.
+
+The r24 modern-panel audit found that the previous implementation injected a
+caption `vssId` into protobuf field 6 of the `get_panel` params and then
+required that field to echo back as a selected-track ID. That field is not
+part of the observed native UI request. The native request carries the video
+and panel-mode parameters; selected language and generated/manual kind must
+be established separately from selected-track metadata in the response.
+See the current [YouTube.js ShowEngagementPanelEndpoint request builder](https://github.com/LuanRT/YouTube.js/blob/main/src/parser/classes/endpoints/ShowEngagementPanelEndpoint.ts)
+and the independent [modern-panel response parser](https://lmstudio.ai/debjoy/browse/files/src/services/youtube/modernPanel.ts).
+
+Extension 1.5.16 / background build
+`phase14-1-modern-panel-response-track-evidence-20261224-r24` now:
+- Uses the observed native `get_panel` video/panel-mode params rather than
+  appending an unverified `vssId` field.
+- Selects the requested player caption track before calling `get_panel` and
+  polls the player state for up to three seconds. Player selection remains
+  diagnostic only; it is not accepted as transcript-panel proof.
+- Reads selected language and track-kind metadata from the modern panel
+  response, including explicitly selected language chips/fields, and resolves
+  that evidence against the complete player caption-track inventory.
+- Requires exactly one resolved player track matching the requested language,
+  generated/manual variant and `vssId`. Missing or ambiguous metadata falls
+  through only to the existing strict DOM verifier; explicitly different
+  selection remains a terminal rejection.
+- Retains video identity checks, transcript row/timing validation, the 95%
+  timeline gate, segment/character limits, route provenance, staged/index
+  fingerprint equality and all corpus matrix requirements.
+
+The r24 candidate-discovery and track-evidence code still requires focused
+local tests, GitHub Actions, and live U14-29/U14-30 probes. A modern API
+response or player selection alone is not sufficient acceptance. Do not
+resume full intake until generated Arabic and publisher-uploaded Arabic panel
+captures both pass all existing live gates.
