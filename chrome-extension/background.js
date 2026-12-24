@@ -2487,7 +2487,23 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             }
                         };
                     }
-                    if (uniqueResolvedTracks.length !== 1) {
+                    if (selectedTrackEvidence.length > 0 && uniqueResolvedTracks.length === 0) {
+                        return {
+                            attempted: true,
+                            ok: false,
+                            diagnostic: {
+                                reason: "modern_panel_selected_track_evidence_unresolvable",
+                                selected_track_evidence: selectedTrackEvidence,
+                                requested_track_vss_id: requestedTrack.vssId,
+                                fallback: "strict_dom"
+                            }
+                        };
+                    }
+                    const selectedTrackMetadataProven = uniqueResolvedTracks.length === 1;
+                    if (
+                        !selectedTrackMetadataProven &&
+                        (!panelTrackWitness || !panelWitnessEligible)
+                    ) {
                         return {
                             attempted: true,
                             ok: false,
@@ -2505,11 +2521,16 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                                     kind: playerSelectedTrack.kind || null,
                                     vss_id: playerSelectedTrack.vssId || null
                                 } : null,
+                                exact_player_track_witness_available: Boolean(
+                                    panelTrackWitness && panelWitnessEligible
+                                ),
                                 fallback: "strict_dom"
                             }
                         };
                     }
-                    const resolvedSelectedTrack = uniqueResolvedTracks[0];
+                    const resolvedSelectedTrack = selectedTrackMetadataProven
+                        ? uniqueResolvedTracks[0]
+                        : requestedTrack;
                     if (resolvedSelectedTrack.vssId !== requestedTrack.vssId) {
                         return {
                             attempted: true,
@@ -2527,7 +2548,9 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             }
                         };
                     }
-                    selectedTrackId = resolvedSelectedTrack.vssId;
+                    if (selectedTrackMetadataProven) {
+                        selectedTrackId = resolvedSelectedTrack.vssId;
+                    }
 
                     let parsedSegments;
                     try {
@@ -2751,11 +2774,15 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             snippets: parsedSegments,
                             video_metadata: extractVideoMetadata(),
                             source: "youtube_transcript_panel",
+                            track_witness: panelTrackWitness || null,
                             browser_diagnostic: {
                                 panel_api: "youtubei/v1/get_panel",
                                 selected_video_id: selectedVideoId,
-                                selected_track_vss_id: selectedTrackId,
+                                selected_track_vss_id: selectedTrackId || null,
                                 selected_track_evidence: selectedTrackEvidence,
+                                track_identity_source: selectedTrackMetadataProven
+                                    ? "modern_panel_response"
+                                    : "exact_player_timedtext_content_witness_required",
                                 player_selection_confirmed: playerSelectionConfirmed,
                                 segment_count: parsedSegments.length,
                                 final_coverage: finalCoverage
