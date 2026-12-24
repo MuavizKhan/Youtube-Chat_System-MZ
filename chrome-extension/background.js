@@ -19,7 +19,7 @@ importScripts("config.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-transcript-panel-track-diagnostics-20261223-r20";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-transcript-panel-independent-variant-match-20261224-r21";
 const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
@@ -1975,14 +1975,29 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             };
                         });
                 };
-                const findPanelTrack = (languageLabel) => {
-                    const normalizedLabel = String(languageLabel || "").toLowerCase();
-                    if (!normalizedLabel) return null;
-                    return orderedTracks.find((track) => {
-                        const trackLabel = captionText(track).toLowerCase();
-                        return normalizedLabel.includes(trackLabel) ||
-                            trackLabel.includes(normalizedLabel);
-                    }) || null;
+                // Resolve the panel label against the COMPLETE player track
+                // inventory. Never search orderedTracks here: for an exact request,
+                // orderedTracks has already been filtered by the requested variant
+                // and would make the manual/generated check circular.
+                const findPanelTrackCandidates = (languageLabel) => {
+                    const normalizedLabel = String(languageLabel || "")
+                        .replace(/\\s+/g, " ")
+                        .trim()
+                        .toLowerCase();
+                    if (!normalizedLabel) return [];
+                    return captionTracks.filter((track) => {
+                        const trackLabel = captionText(track)
+                            .replace(/\\s+/g, " ")
+                            .trim()
+                            .toLowerCase();
+                        return Boolean(
+                            trackLabel &&
+                            (
+                                normalizedLabel.includes(trackLabel) ||
+                                trackLabel.includes(normalizedLabel)
+                            )
+                        );
+                    });
                 };
 
                 let panel = expandedPanel();
@@ -2132,9 +2147,13 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                 }
 
                 let panelLanguage = readPanelLanguage(panel);
-                let panelSelectedTrack = findPanelTrack(panelLanguage);
+                let panelTrackMatches = findPanelTrackCandidates(panelLanguage);
+                let panelSelectedTrack = panelTrackMatches.length === 1
+                    ? panelTrackMatches[0]
+                    : null;
                 const panelConfirmsRequestedTrack = () => Boolean(
                     panelLanguage &&
+                    panelTrackMatches.length === 1 &&
                     panelSelectedTrack &&
                     languageBase(panelSelectedTrack) === requestedLanguage &&
                     (
@@ -2156,7 +2175,10 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     await delay(250);
                     panel = expandedPanel() || panel;
                     panelLanguage = readPanelLanguage(panel);
-                    panelSelectedTrack = findPanelTrack(panelLanguage);
+                    panelTrackMatches = findPanelTrackCandidates(panelLanguage);
+                    panelSelectedTrack = panelTrackMatches.length === 1
+                        ? panelTrackMatches[0]
+                        : null;
                 }
 
                 const playerSelectedMatch = playerSelectedTrack &&
@@ -2200,6 +2222,16 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             requested_language: requestedLanguage,
                             requested_generated: requestedGenerated,
                             panel_track_label_match: Boolean(panelSelectedTrack),
+                            panel_track_match_count: panelTrackMatches.length,
+                            panel_track_match_ambiguous: panelTrackMatches.length > 1,
+                            panel_track_match_candidates: panelTrackMatches.slice(0, 12).map(
+                                (track) => ({
+                                    language_code: track.languageCode || null,
+                                    kind: track.kind || null,
+                                    vss_id: track.vssId || null,
+                                    label: captionText(track).slice(0, 120)
+                                })
+                            ),
                             player_selected_language_code:
                                 playerSelectedMatch?.languageCode || null,
                             player_selected_kind: playerSelectedMatch?.kind || null,
