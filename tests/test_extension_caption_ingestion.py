@@ -742,3 +742,45 @@ def test_exact_panel_variant_resolution_uses_full_track_inventory_and_rejects_am
     assert "panelConfirmsRequestedTrack()" in verification
     assert verification.index("panelConfirmsRequestedTrack()") < collection_start - verification_start
 
+@pytest.mark.unit
+def test_modern_transcript_panel_api_uses_exact_vss_id_and_verifies_server_selection():
+    background = BACKGROUND.read_text(encoding="utf-8")
+    panel_capture_start = background.index("const captureTranscriptFromPanel = async () =>")
+    api_start = background.index(
+        "const captureModernPanelViaGetPanel = async () =>",
+        panel_capture_start,
+    )
+    api_end = background.index(
+        "const findPanelTrackCandidates = (languageLabel) =>",
+        api_start,
+    )
+    api = background[api_start:api_end]
+
+    assert 'panelId: "PAmodern_transcript_view"' in api
+    assert '"/youtubei/v1/get_panel?prettyPrint=false"' in api
+    assert "INNERTUBE_CLIENT_VERSION" in api
+    assert "credentials: \"omit\"" in api
+    assert "encodeBytesField(6, encoder.encode(requestedTrack.vssId))" in api
+    assert "encodeBytesField(149," in api
+    assert "selectedTrackId !== requestedTrack.vssId" in api
+    assert "selectedVideoId !== expectedVideoId" in api
+    assert "timedMarkersListSyncEntity" in api
+    assert "timedSyncDataList" in api
+    assert "macroMarkersPanelItemViewModel" in api
+    assert "Math.floor(startMs / 1000) !== seekSeconds" in api
+    assert "seenIndexes.size !== expectedIndexes.size" in api
+    assert 'source: "youtube_transcript_panel"' in api
+    assert "clientVersion = \"2.20261020.01.00\"" not in api
+
+    # Exact panel API capture runs before the legacy DOM fallback and preserves
+    # the original 95% timeline and transcript-size limits.
+    invocation = background.index(
+        "const modernPanelCapture = await captureModernPanelViaGetPanel();",
+        panel_capture_start,
+    )
+    panel_dom_fallback = background.index("let panel = expandedPanel();", invocation)
+    assert invocation < panel_dom_fallback
+    assert "if (modernPanelCapture.stop)" in background[invocation:panel_dom_fallback]
+    assert "finalCoverage < 0.95" in api
+    assert "totalCharacters > 1500000" in api
+
