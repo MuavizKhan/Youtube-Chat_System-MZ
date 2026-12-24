@@ -1616,17 +1616,16 @@ def run_automated_intake(
                                     if timeline_class == "long"
                                     else []
                                 ),
-                                "search_urls": [
-                                    build_youtube_search_url(
-                                        query,
-                                        medium_only=(timeline_class == "medium"),
-                                    ),
-                                    *(
-                                        [build_youtube_search_url(query, long_only=True)]
-                                        if timeline_class in {"medium", "long"}
-                                        else []
-                                    ),
-                                ],
+                                "search_urls": (
+                                    [
+                                        build_youtube_search_url(query, medium_only=True),
+                                        build_youtube_search_url(query, long_only=True),
+                                    ]
+                                    if timeline_class == "medium"
+                                    else [build_youtube_search_url(query, long_only=True)]
+                                    if timeline_class == "long"
+                                    else [build_youtube_search_url(query)]
+                                ),
                                 "error": str(error)[:1000],
                             }
                         )
