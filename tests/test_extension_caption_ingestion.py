@@ -512,7 +512,17 @@ def test_po_token_gated_web_track_falls_back_to_exact_ios_innertube_timedtext_tr
     assert "Try the alternate exact-track client after any unsuccessful" in main_world_capture
     assert "if (requirePoToken) {" in main_world_capture
     assert "fallbackDiagnostic" in main_world_capture
-    assert "params:" not in main_world_capture
+    # The IOS timed-text fallback must not reuse or construct WEB get_panel/player params.
+    # The modern transcript-panel route has its own explicit, exact-vssId params contract.
+    fallback_start = main_world_capture.index(
+        "const fetchInnertubeTimedTextFallback = async (track) =>"
+    )
+    fallback_end = main_world_capture.index(
+        "// The native transcript panel is a separate, explicitly audited route.",
+        fallback_start,
+    )
+    ios_fallback = main_world_capture[fallback_start:fallback_end]
+    assert "params:" not in ios_fallback
     assert 'source: "youtube_player_timedtext"' in main_world_capture
 
 
@@ -761,7 +771,7 @@ def test_modern_transcript_panel_api_uses_exact_vss_id_and_verifies_server_selec
     assert "INNERTUBE_CLIENT_VERSION" in api
     assert "credentials: \"omit\"" in api
     assert "encodeBytesField(6, encoder.encode(requestedTrack.vssId))" in api
-    assert "encodeBytesField(149," in api
+    assert re.search(r"encodeBytesField\\(\\s*149,", api)
     assert "selectedTrackId !== requestedTrack.vssId" in api
     assert "selectedVideoId !== expectedVideoId" in api
     assert "timedMarkersListSyncEntity" in api
@@ -783,4 +793,37 @@ def test_modern_transcript_panel_api_uses_exact_vss_id_and_verifies_server_selec
     assert "if (modernPanelCapture.stop)" in background[invocation:panel_dom_fallback]
     assert "finalCoverage < 0.95" in api
     assert "totalCharacters > 1500000" in api
+
+@pytest.mark.unit
+def test_modern_panel_params_are_scoped_to_exact_vssid_get_panel_request():
+    background = BACKGROUND.read_text(encoding="utf-8")
+    panel_capture_start = background.index("const captureTranscriptFromPanel = async () =>")
+    api_start = background.index(
+        "const captureModernPanelViaGetPanel = async () =>",
+        panel_capture_start,
+    )
+    api_end = background.index(
+        "const findPanelTrackCandidates = (languageLabel) =>",
+        api_start,
+    )
+    modern_api = background[api_start:api_end]
+
+    assert re.search(r"encodeBytesField\\(\\s*149,", modern_api)
+    assert "encodeBytesField(6, encoder.encode(requestedTrack.vssId))" in modern_api
+    assert 'panelId: "PAmodern_transcript_view"' in modern_api
+    assert "params: encodedParams" in modern_api
+
+    capture_start = background.index("async function fetchBrowserTranscriptFromTab(")
+    main_world_start = background.index('world: "MAIN"', capture_start)
+    main_world_end = background.index("    const mainFrameResult =", main_world_start)
+    main_world = background[main_world_start:main_world_end]
+    fallback_start = main_world.index(
+        "const fetchInnertubeTimedTextFallback = async (track) =>"
+    )
+    fallback_end = main_world.index(
+        "// The native transcript panel is a separate, explicitly audited route.",
+        fallback_start,
+    )
+    ios_fallback = main_world[fallback_start:fallback_end]
+    assert "params:" not in ios_fallback
 
