@@ -100,7 +100,7 @@ def test_domain_evidence_prefers_unique_title_match_over_incidental_description_
 
 def test_domain_evidence_uses_description_only_when_unambiguous():
     evidence = intake.infer_content_domain_evidence(
-        "برنامج عن الحضارة",
+        "برنامج وثائقي طويل",
         "A detailed history of ancient civilizations and their cultural legacy.",
     )
 
