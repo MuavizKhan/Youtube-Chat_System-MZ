@@ -895,29 +895,33 @@ def test_modern_panel_missing_track_echo_requires_exact_player_witness_and_expli
     assert 'fallback: "strict_dom"' in video_missing
     assert "stop: true" not in video_missing
 
-    # With no selected-track echo, only a uniquely resolved player track and
-    # exact player timed-text content witness can authorize modern panel rows.
-    assert "const selectedTrackMetadataProven = uniqueResolvedTracks.length === 1" in api
+    # An echoed continuation VSSID is not panel-owned track proof. Metadata can
+    # bypass the witness only when exactly one panel-owned language/kind record
+    # maps to the exact requested player-track VSSID.
+    assert "const selectedTrackMetadataProven = (" in api
+    assert "selectedTrackEvidence.length === 1" in api
+    assert "uniqueMetadataResolvedTracks[0].vssId === requestedTrack.vssId" in api
+    assert "const continuationResolvedTracks" not in api
     assert "!selectedTrackMetadataProven" in api
     assert "!panelTrackWitness || !panelWitnessEligible" in api
     assert 'reason: "modern_panel_track_selection_unverifiable"' in api
     assert 'exact_player_track_witness_available: Boolean(' in api
-    assert "selectedTrackEvidence.length > 0 && uniqueResolvedTracks.length === 0" in api
+    assert "uniqueMetadataResolvedTracks.length !== 1" in api
 
     # A conflicting continuation identity remains terminal.
     continuation_mismatch_start = api.index(
         "if (selectedTrackId && selectedTrackId !== requestedTrack.vssId)"
     )
     continuation_mismatch_end = api.index(
-        "if (uniqueResolvedTracks.length > 1)", continuation_mismatch_start
+        "if (selectedTrackEvidence.length > 0 &&", continuation_mismatch_start
     )
     continuation_mismatch = api[continuation_mismatch_start:continuation_mismatch_end]
     assert "stop: true" in continuation_mismatch
     assert 'code: "TRANSCRIPT_PANEL_TRACK_MISMATCH"' in continuation_mismatch
     track_mismatch_start = api.index(
-        "if (resolvedSelectedTrack.vssId !== requestedTrack.vssId)"
+        "if (selectedTrackEvidence.length > 0 &&\n                        !selectedTrackMetadataProven)"
     )
-    track_mismatch_end = api.index("if (selectedTrackMetadataProven)", track_mismatch_start)
+    track_mismatch_end = api.index("if (!selectedTrackMetadataProven &&", track_mismatch_start)
     track_mismatch = api[track_mismatch_start:track_mismatch_end]
     assert "stop: true" in track_mismatch
     assert 'code: "TRANSCRIPT_PANEL_TRACK_MISMATCH"' in track_mismatch
