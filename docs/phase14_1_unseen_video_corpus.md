@@ -804,3 +804,39 @@ The timed-text interceptor remains its separately versioned r8 build.
 **Live verification is still required.** Reload the extension and rerun the
 single-slot panel probes before resuming bulk intake. A code/test pass is not
 evidence of a successful live YouTube capture or a completed 30/30 corpus.
+
+
+### r32 modern-panel timestamp-marker discrimination (2026-12-25; extension 1.5.24)
+
+The r31 full intake report exposed a deterministic parser defect: actual
+`transcriptSegmentViewModel` objects had non-empty `simpleText` fields, but
+also carried `style = TIMELINE_VIEW_STYLE_MODERN_INLINE_TIMESTAMPS` and a
+`timestamp` equal to the enclosing item's timestamp. r31 treated that metadata
+combination alone as proof that the complete fragment was timestamp-only and
+discarded the transcript. The report showed 147 such `TRANSCRIPT_PANEL_INCOMPLETE`
+failures in the full intake; each example had non-empty `simpleText`, zero
+recognized fragments and a timestamp-only counter exactly twice the row count
+(the second increment came from counting the empty row as another timestamp).
+
+r32 skips a timestamp-only fragment only when transcript text is absent, the
+timestamp/style pair matches, an accessibility hint is present, and every
+object key belongs to the timestamp-marker metadata allowlist. A populated
+`simpleText` is always retained as transcript content. Empty transcript rows
+are counted separately from skipped timestamp fragments. Tests now use the
+same style/timestamp/accessibility/text field combination observed in the live
+reports, plus a separate timestamp-marker fixture.
+
+The exact video/track identity checks, exact player-witness comparison,
+99.5% ordered five-gram coverage, first/last timestamp tolerances, 95%
+panel-timeline coverage, transcript limits, route provenance, corpus matrix,
+namespace, embedding model, chunking, index fingerprints, idempotent reuse,
+and retrieval/generation freeze remain unchanged.
+
+Extension version: `1.5.24`; background build:
+`phase14-1-modern-panel-timestamp-marker-guard-20261225-r32`.
+The timed-text interceptor remains independently versioned at r8.
+
+**Live verification is required before bulk intake resumes.** The targeted
+Arabic generated/manual panel probes must now show non-zero recognized
+transcript fragments, valid timeline coverage and successful witness or
+independent track proof. Keep PR #200 draft until 30/30 acceptance passes.

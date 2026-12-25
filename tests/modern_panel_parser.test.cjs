@@ -4,7 +4,13 @@ const {parseModernPanelTranscript}=require("../chrome-extension/modern_panel_par
 function row(timestamp,text,seek){return {macroMarkersPanelItemViewModel:{item:{timelineItemViewModel:{
  timestamp:{simpleText:timestamp},
  ...(seek===undefined?{}:{onTap:{innertubeCommand:{watchEndpoint:{startTimeSeconds:seek}}}}),
- contentItems:[{transcriptSegmentViewModel:{simpleText:text}}]
+ contentItems:[{transcriptSegmentViewModel:{
+  simpleText:text,style:"TIMELINE_VIEW_STYLE_MODERN_INLINE_TIMESTAMPS",timestamp,
+  timestampA11yLabel:timestamp,timestampUtf16Length:timestamp.length,
+  textUtf16Length:text.length,
+  accessibilityHint:"Double tap to skip to this point in the video.",
+  darkThemeColorPalette:{},lightThemeColorPalette:{}
+ }}]
 }}}};}
 function response() {
     return {
@@ -88,7 +94,7 @@ test("extracts transcript text from populated fallback text containers",()=>{
  third.runs=[{text:"Conclu"},{text:"sion."}];
  const parsed=parseModernPanelTranscript(d,context());
  assert.deepEqual(parsed.snippets.map(x=>x.text),["Intro.","Main discussion.","Conclusion."]);
- assert.equal(parsed.browser_diagnostic.panel_parser,"service_worker_modern_panel_parser_v2");
+ assert.equal(parsed.browser_diagnostic.panel_parser,"service_worker_modern_panel_parser_v3");
 });
 
 test("reports bounded structural diagnostics without leaking transcript text when no text can be extracted",()=>{
@@ -114,6 +120,46 @@ test("reports bounded structural diagnostics without leaking transcript text whe
   assert.ok(Array.isArray(diagnostic.sample_segment_shapes));
   assert.ok(!JSON.stringify(diagnostic).includes("PRIVATE_TRANSCRIPT_SENTINEL"));
   assert.ok(!JSON.stringify(diagnostic).includes("Main discussion."));
+  return true;
+ });
+});
+
+test("does not discard transcript simpleText when timestamp style and timestamp metadata are also present",()=>{
+ const parsed=parseModernPanelTranscript(response(),context());
+ assert.deepEqual(parsed.snippets.map(x=>x.text),["Intro.","Main discussion.","Conclusion."]);
+ assert.equal(parsed.browser_diagnostic.recognized_text_fragment_count,3);
+ assert.equal(parsed.browser_diagnostic.timestamp_only_items_skipped,0);
+});
+
+test("skips only an isolated timestamp marker beside actual transcript text",()=>{
+ const d=response();
+ const first=d.content.engagementPanelSectionListRenderer.content.sectionListRenderer.contents[1]
+  .itemSectionRenderer.contents[0].macroMarkersPanelItemViewModel.item.timelineItemViewModel;
+ first.contentItems.push({transcriptSegmentViewModel:{
+  style:"TIMELINE_VIEW_STYLE_MODERN_INLINE_TIMESTAMPS",timestamp:"0:00",
+  timestampA11yLabel:"0:00",timestampUtf16Length:4,
+  accessibilityHint:"Double tap to skip to this point in the video.",
+  darkThemeColorPalette:{},lightThemeColorPalette:{}
+ }});
+ const parsed=parseModernPanelTranscript(d,context());
+ assert.equal(parsed.snippets[0].text,"Intro.");
+ assert.equal(parsed.browser_diagnostic.timestamp_only_items_skipped,1);
+ assert.equal(parsed.browser_diagnostic.recognized_text_fragment_count,3);
+});
+
+test("does not mislabel unknown empty fragments as timestamp-only markers",()=>{
+ const d=response();
+ const rows=d.content.engagementPanelSectionListRenderer.content.sectionListRenderer.contents[1].itemSectionRenderer.contents;
+ for(const item of rows){
+  const part=item.macroMarkersPanelItemViewModel.item.timelineItemViewModel.contentItems[0].transcriptSegmentViewModel;
+  part.simpleText="";
+  part.debugMarker=true;
+ }
+ assert.throws(()=>parseModernPanelTranscript(d,context()),error=>{
+  assert.equal(error.errorCode,"TRANSCRIPT_PANEL_INCOMPLETE");
+  assert.equal(error.browserDiagnostic.timestamp_only_fragment_count,0);
+  assert.equal(error.browserDiagnostic.empty_text_fragment_count,3);
+  assert.equal(error.browserDiagnostic.empty_transcript_item_count,3);
   return true;
  });
 });

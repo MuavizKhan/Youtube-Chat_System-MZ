@@ -20,7 +20,7 @@ importScripts("modern_panel_parser.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-modern-panel-text-extraction-and-diagnostics-20261225-r31";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-modern-panel-timestamp-marker-guard-20261225-r32";
 const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
