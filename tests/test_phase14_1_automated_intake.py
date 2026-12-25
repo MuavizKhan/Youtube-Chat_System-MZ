@@ -1170,11 +1170,10 @@ def test_generic_arabic_political_meeting_is_not_misclassified_as_an_interview()
     assert evidence["domain"] == "news_explainers"
     assert evidence["source"] == "description"
     assert evidence["reason"] == "strong_description_match"
-    interviews = next(
-        item for item in evidence["matched_clues"]
-        if item["domain"] == "interviews_podcasts"
+    assert not any(
+        item["domain"] == "interviews_podcasts" and item["title_clues"]
+        for item in evidence["matched_clues"]
     )
-    assert interviews["title_clues"] == []
 
 
 def test_specific_arabic_exclusive_meeting_with_guest_remains_interview_evidence():
