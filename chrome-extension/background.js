@@ -2475,15 +2475,22 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             }
                         };
                     }
-                    if (selectedTrackEvidence.length > 0 &&
-                        uniqueMetadataResolvedTracks.length !== 1) {
+                    if (
+                        selectedTrackEvidence.length > 1 ||
+                        (
+                            selectedTrackEvidence.length === 1 &&
+                            uniqueMetadataResolvedTracks.length !== 1
+                        )
+                    ) {
                         return {
                             attempted: true, ok: false,
                             diagnostic: {
-                                reason: uniqueMetadataResolvedTracks.length > 1
+                                reason: selectedTrackEvidence.length > 1 ||
+                                    uniqueMetadataResolvedTracks.length > 1
                                     ? "modern_panel_selected_track_evidence_ambiguous"
                                     : "modern_panel_selected_track_evidence_unresolvable",
                                 selected_track_evidence: selectedTrackEvidence,
+                                selected_track_evidence_count: selectedTrackEvidence.length,
                                 resolved_track_count: uniqueMetadataResolvedTracks.length,
                                 requested_track_vss_id: requestedTrack.vssId,
                                 fallback: "strict_dom"
@@ -2495,7 +2502,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         uniqueMetadataResolvedTracks.length === 1 &&
                         uniqueMetadataResolvedTracks[0].vssId === requestedTrack.vssId
                     );
-                    if (selectedTrackEvidence.length > 0 &&
+                    if (selectedTrackEvidence.length === 1 &&
                         !selectedTrackMetadataProven) {
                         return {
                             attempted: true, ok: false, stop: true,

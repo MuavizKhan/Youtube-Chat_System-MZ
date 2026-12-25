@@ -907,6 +907,9 @@ def test_modern_panel_missing_track_echo_requires_exact_player_witness_and_expli
     assert 'reason: "modern_panel_track_selection_unverifiable"' in api
     assert 'exact_player_track_witness_available: Boolean(' in api
     assert "uniqueMetadataResolvedTracks.length !== 1" in api
+    assert "selectedTrackEvidence.length > 1" in api
+    assert 'fallback: "strict_dom"' in api
+    assert "if (selectedTrackEvidence.length === 1 &&" in api
 
     # A conflicting continuation identity remains terminal.
     continuation_mismatch_start = api.index(
