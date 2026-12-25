@@ -811,7 +811,7 @@ def test_modern_transcript_panel_api_uses_native_params_and_verifies_response_tr
     assert "node.selected === true || node.isSelected === true" in api
     assert "const selectedTrackMetadataProven = (" in api
     assert "uniqueMetadataResolvedTracks[0].vssId === requestedTrack.vssId" in api
-    assert "track_witness: selectedTrackMetadataProven" in api
+    assert "track_witness:selectedTrackMetadataProven ? null : (panelTrackWitness || null)" in api
     assert "requestedTrack.languageCode" in api
     assert "selectedVideoId !== expectedVideoId" in api
     assert "selectedTrackEvidence.length === 1" in api
@@ -916,13 +916,14 @@ def test_modern_panel_missing_track_echo_requires_exact_player_witness_and_expli
         "if (selectedTrackId && selectedTrackId !== requestedTrack.vssId)"
     )
     continuation_mismatch_end = api.index(
-        "if (selectedTrackEvidence.length > 0 &&", continuation_mismatch_start
+        "if (\n                        selectedTrackEvidence.length > 1 ||",
+        continuation_mismatch_start
     )
     continuation_mismatch = api[continuation_mismatch_start:continuation_mismatch_end]
     assert "stop: true" in continuation_mismatch
     assert 'code: "TRANSCRIPT_PANEL_TRACK_MISMATCH"' in continuation_mismatch
     track_mismatch_start = api.index(
-        "if (selectedTrackEvidence.length > 0 &&\n                        !selectedTrackMetadataProven)"
+        "if (selectedTrackEvidence.length === 1 &&\n                        !selectedTrackMetadataProven)"
     )
     track_mismatch_end = api.index("if (!selectedTrackMetadataProven &&", track_mismatch_start)
     track_mismatch = api[track_mismatch_start:track_mismatch_end]
@@ -934,7 +935,7 @@ def test_modern_panel_missing_track_echo_requires_exact_player_witness_and_expli
     witness_loop = background.index("const attempts = panelRouteRequested")
     panel_invocation = background.index("const panelCapture = await captureTranscriptFromPanel();")
     assert witness_loop < panel_invocation
-    assert "track_witness: selectedTrackMetadataProven" in api
+    assert "track_witness:selectedTrackMetadataProven ? null : (panelTrackWitness || null)" in api
     validation_start = background.index("const trackWitness = capture.track_witness || null;")
     validation_end = background.index("// Apply the same indexing limits after either parser", validation_start)
     outer_validation = background[validation_start:validation_end]
