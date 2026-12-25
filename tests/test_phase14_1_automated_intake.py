@@ -1022,8 +1022,8 @@ def test_discover_candidates_scrolls_for_more_results_and_deduplicates():
     assert "document.querySelector(selector)" in page.wait_function_expression
     assert "no results found" in page.wait_function_expression
     # Both the legacy renderer and 2026 lockup cards must remain discoverable.
-    assert "a#video-title[href]" in page.wait_selector
-    assert "yt-lockup-view-model a[href*='/watch?v=']" in page.wait_selector
+    assert "a#video-title[href]" in intake.SEARCH_RESULT_LINK_SELECTOR
+    assert "yt-lockup-view-model a[href*='/watch?v=']" in intake.SEARCH_RESULT_LINK_SELECTOR
     assert "a.ytLockupMetadataViewModelTitle[href]" in page.locator_selector
     assert "a[href*='/watch?v=']" in page.locator_selector
 
