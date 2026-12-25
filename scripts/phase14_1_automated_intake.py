@@ -246,7 +246,10 @@ DOMAIN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             r"podcast|interview|conversation|fireside|"
             r"साक्षात्कार|बातचीत|पॉडकास्ट|"
-            r"مقابلة|بودكاست|حوار|لقاء",
+            r"مقابلة|بودكاست|حوار|"
+            + ARABIC_WORD_BOUNDARY_LEFT
+            + r"لقاء\s+(?:خاص|حصري)\s+مع"
+            + ARABIC_WORD_BOUNDARY_RIGHT,
             re.IGNORECASE,
         ),
     ),

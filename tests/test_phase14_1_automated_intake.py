@@ -1160,3 +1160,29 @@ def test_verify_extension_service_worker_build_accepts_the_current_checkout(tmp_
         "background_build_id": "phase14-1-innertube-ios-timedtext-20261219-r8",
     }
 
+
+def test_generic_arabic_political_meeting_is_not_misclassified_as_an_interview():
+    evidence = intake.infer_content_domain_evidence(
+        "أميركا وإسرائيل بعد لقاء مارالاغو.. ما الذي تغير في حسابات المنطقة؟ | #ستوديو_وان_مع_فضيلة",
+        "تقرير إخباري عن الرئيس الأميركي وتطورات المنطقة.",
+    )
+
+    assert evidence["domain"] == "news_explainers"
+    assert evidence["source"] == "description"
+    assert evidence["reason"] == "strong_description_match"
+    interviews = next(
+        item for item in evidence["matched_clues"]
+        if item["domain"] == "interviews_podcasts"
+    )
+    assert interviews["title_clues"] == []
+
+
+def test_specific_arabic_exclusive_meeting_with_guest_remains_interview_evidence():
+    evidence = intake.infer_content_domain_evidence(
+        "لقاء حصري مع الكاتب والباحث",
+        "",
+    )
+
+    assert evidence["domain"] == "interviews_podcasts"
+    assert evidence["source"] == "title"
+    assert evidence["reason"] == "unique_title_match"

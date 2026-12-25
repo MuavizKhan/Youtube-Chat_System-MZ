@@ -840,3 +840,24 @@ The timed-text interceptor remains independently versioned at r8.
 Arabic generated/manual panel probes must now show non-zero recognized
 transcript fragments, valid timeline coverage and successful witness or
 independent track proof. Keep PR #200 draft until 30/30 acceptance passes.
+
+
+### r33 Arabic domain-evidence precision for the generic word "لقاء" (2026-12-25)
+
+The r31 live U14-29 intake showed a false title-domain classification:
+the title "أميركا وإسرائيل بعد لقاء مارالاغو..." was classified as
+`interviews_podcasts` solely because the word `لقاء` occurred in the phrase
+"after the Mar-a-Lago meeting". Its player description had strong
+current-affairs/news markers, but a generic title match took precedence.
+
+r33 removes bare `لقاء` as sufficient interview/podcast evidence. It still
+recognizes more explicit constructions such as `لقاء حصري مع` and
+`لقاء خاص مع`, while the existing `مقابلة`, `حوار`, and `بودكاست` clues
+remain. Regression tests cover both the reported political-meeting title and
+a specific exclusive interview title. Ambiguous or unsupported classifications
+still fail closed; the requested slot does not affect the classifier.
+
+This is a metadata-classification precision fix only. It does not relax the
+domain matrix, candidate/video validation, language/track requirements,
+timeline bands, channel limits, route quotas, transcript proof, indexing,
+embedding/chunking, or final acceptance gates.
