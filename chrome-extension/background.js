@@ -19,7 +19,7 @@ importScripts("config.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-ordered-panel-witness-alignment-20261225-r28";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-panel-timing-rounding-and-search-fallback-20261225-r29";
 const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
@@ -2621,6 +2621,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         };
                         const result = [];
                         const seenIndexes = new Set();
+                        let timingMismatch = null;
                         let previousIndex = -1;
                         let previousStart = -1;
                         const contents = sectionList?.contents;
@@ -2666,10 +2667,32 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                                     startMs === null ||
                                     endMs === null ||
                                     endMs < startMs ||
-                                    seekSeconds === null ||
-                                    Math.floor(startMs / 1000) !== seekSeconds
+                                    seekSeconds === null
                                 ) {
-                                    throw new Error("Modern transcript timing does not match its seek command.");
+                                    timingMismatch = {
+                                        item_index: index,
+                                        video_time_ms: startMs,
+                                        end_time_ms: endMs,
+                                        seek_start_time_seconds: seekSeconds,
+                                        reason: "missing_or_invalid_timing_value"
+                                    };
+                                    throw new Error("Modern transcript timing values are missing or invalid.");
+                                }
+                                // The transcript timing entity retains millisecond
+                                // precision, while the item's seek command is integer
+                                // seconds. Permit only that sub-second representation
+                                // difference; larger deltas can indicate a bad timing
+                                // reference or item-to-timing index association.
+                                const seekDeltaMs = startMs - seekSeconds * 1000;
+                                if (Math.abs(seekDeltaMs) >= 1000) {
+                                    timingMismatch = {
+                                        item_index: index,
+                                        video_time_ms: startMs,
+                                        seek_start_time_seconds: seekSeconds,
+                                        delta_ms: seekDeltaMs,
+                                        reason: "seek_timing_delta_at_least_one_second"
+                                    };
+                                    throw new Error("Modern transcript timing differs from its seek command by at least one second.");
                                 }
                                 const text = parts.map((part) =>
                                     typeof part.simpleText === "string"
@@ -2719,7 +2742,8 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                                 error: String(error?.message || error)
                                     .replace(/\s+/g, " ").slice(0, 180),
                                 selected_video_id: selectedVideoId,
-                                selected_track_vss_id: selectedTrackId
+                                selected_track_vss_id: selectedTrackId,
+                                timing_mismatch: timingMismatch
                             }
                         };
                     }

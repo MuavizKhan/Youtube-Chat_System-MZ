@@ -69,9 +69,10 @@ def test_arabic_medium_news_query_targets_ten_to_thirty_minute_news_not_lessons(
         "medium",
     )
 
-    assert "تحليل إخباري" in query
-    assert "تقرير إخباري" in query
-    assert "مدة 15 إلى 25 دقيقة" in query
+    assert "أخبار اليوم" in query
+    assert "تحليل سياسي" in query
+    assert "نشرة إخبارية" in query
+    assert "مدة" not in query
     assert "درس" not in query
     assert "محاضرة" not in query
 
@@ -257,6 +258,30 @@ def test_medium_candidates_merge_three_to_twenty_and_over_twenty_searches(monkey
     assert [item["video_id"] for item in candidates] == [
         "medium_bucket", "duplicate_id", "over_twenty"
     ]
+
+
+
+def test_medium_candidates_continue_to_second_bucket_when_first_bucket_errors(monkeypatch):
+    calls = []
+
+    def fake_discover(_page, _query, _limit, *, long_only=False, medium_only=False):
+        calls.append((medium_only, long_only))
+        if medium_only:
+            raise RuntimeError("YouTube reported no results in the 3-20 minute bucket")
+        if long_only:
+            return [{
+                "video_id": "over_twenty",
+                "video_url": "https://www.youtube.com/watch?v=over_twenty",
+            }]
+        return []
+
+    monkeypatch.setattr(intake, "discover_candidates", fake_discover)
+    candidates = intake.discover_candidates_for_timeline(
+        object(), "Arabic news", 100, "medium"
+    )
+
+    assert calls == [(True, False), (False, True)]
+    assert [item["video_id"] for item in candidates] == ["over_twenty"]
 
 
 @pytest.mark.parametrize(

@@ -802,7 +802,9 @@ def test_modern_transcript_panel_api_uses_native_params_and_verifies_response_tr
     assert "timedMarkersListSyncEntity" in api
     assert "timedSyncDataList" in api
     assert "macroMarkersPanelItemViewModel" in api
-    assert "Math.floor(startMs / 1000) !== seekSeconds" in api
+    assert "Math.abs(seekDeltaMs) >= 1000" in api
+    assert "timing_mismatch: timingMismatch" in api
+    assert "seek_timing_delta_at_least_one_second" in api
     assert "seenIndexes.size !== expectedIndexes.size" in api
     assert 'source: "youtube_transcript_panel"' in api
     assert 'clientVersion = "2.20261020.01.00"' not in api

@@ -121,7 +121,7 @@ TIMELINE_SEARCH_QUERY_OVERRIDES: dict[tuple[str, str, str], str] = {
         "ar",
         "news_explainers",
         "medium",
-    ): "تحليل إخباري باللغة العربية تقرير إخباري عربي برنامج أخبار تغطية أحداث مدة 15 إلى 25 دقيقة",
+    ): "أخبار اليوم تحليل سياسي نشرة إخبارية عربية تغطية الأحداث",
     (
         "ar",
         "news_explainers",
@@ -991,20 +991,38 @@ def discover_candidates_for_timeline(
 
     candidates: list[dict[str, str]] = []
     seen: set[str] = set()
+    bucket_errors: list[str] = []
     for mode in modes:
-        rows = discover_candidates(
-            page,
-            query,
-            limit,
-            medium_only=(mode == "medium"),
-            long_only=(mode == "long"),
-        )
+        mode_label = {
+            "medium": "3_to_20_minutes",
+            "long": "over_20_minutes",
+            "none": "unfiltered",
+        }[mode]
+        try:
+            rows = discover_candidates(
+                page,
+                query,
+                limit,
+                medium_only=(mode == "medium"),
+                long_only=(mode == "long"),
+            )
+        except Exception as error:
+            # A no-results page for one bucket must not suppress the other
+            # bucket. In particular, medium corpus slots span both filters.
+            bucket_errors.append(f"{mode_label}: {str(error)[:300]}")
+            continue
         for candidate in rows:
             video_id = candidate["video_id"]
             if video_id in seen:
                 continue
             seen.add(video_id)
             candidates.append(candidate)
+
+    if not candidates and bucket_errors:
+        raise RuntimeError(
+            "YouTube candidate discovery produced no candidates; "
+            + " | ".join(bucket_errors)
+        )
     return candidates
 
 
