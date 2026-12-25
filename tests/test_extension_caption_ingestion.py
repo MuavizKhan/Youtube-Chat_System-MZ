@@ -809,8 +809,8 @@ def test_modern_transcript_panel_api_uses_native_params_and_verifies_response_tr
     assert "selectedLanguageCode" in api
     assert "selectedTrackKind" in api
     assert "node.selected === true || node.isSelected === true" in api
-    assert "const selectedTrackMetadataProven = uniqueResolvedTracks.length === 1" in api
-    assert "resolvedSelectedTrack.vssId !== requestedTrack.vssId" in api
+    assert "const selectedTrackMetadataProven = (" in api
+    assert "uniqueMetadataResolvedTracks[0].vssId === requestedTrack.vssId" in api
     assert "track_witness: selectedTrackMetadataProven" in api
     assert "requestedTrack.languageCode" in api
     assert "selectedVideoId !== expectedVideoId" in api
