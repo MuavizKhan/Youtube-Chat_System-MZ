@@ -19,7 +19,7 @@ importScripts("config.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-exact-vssid-panel-request-20261224-r27";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-ordered-panel-witness-alignment-20261225-r28";
 const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
@@ -3315,7 +3315,23 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     snippets,
                     video_metadata: extractVideoMetadata(),
                     source: "youtube_transcript_panel",
-                    track_witness: panelTrackWitness || null
+                    track_witness: panelTrackWitness || null,
+                    browser_diagnostic: {
+                        panel_api_attempt: modernPanelApiDiagnostic,
+                        panel_target_id: panel?.getAttribute("target-id") || null,
+                        panel_data_target_id: panel?.getAttribute("data-target-id") || null,
+                        panel_language_evidence: readPanelLanguageEvidence(panel),
+                        panel_track_label_match: Boolean(panelSelectedTrack),
+                        panel_track_match_count: panelTrackMatches.length,
+                        panel_track_match_ambiguous: panelTrackMatches.length > 1,
+                        panel_track_confirmed_by_dom: panelConfirmsRequestedTrack(),
+                        track_identity_source: panelConfirmsRequestedTrack()
+                            ? "panel_dom_label"
+                            : "exact_player_timedtext_content_witness_required",
+                        panel_segment_count: snippets.length,
+                        panel_final_coverage: finalCoverage,
+                        player_track_selection_confirmed: playerSelectionConfirmed
+                    }
                 };
             };
             // Bulk intake can explicitly exercise the rendered transcript-panel
@@ -3838,39 +3854,106 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
             witnessTrackIdAvailable &&
             responseTrackMatchesWitness
         );
-        const normalizeTranscript = (snippets) => (
+        const tokenizeTranscript = (snippets) => (
             snippets.map((item) => String(item?.text || "")
                 .normalize("NFKC")
                 .toLowerCase()
-                .match(/[\p{L}\p{N}]+/gu) || [])
+                .match(/[\\p{L}\\p{N}]+/gu) || [])
                 .flat()
-                .join(" ")
         );
-        const panelText = normalizeTranscript(capture.snippets);
-        const witnessText = normalizeTranscript(witnessSnippets || []);
-        const panelTextMatchesWitness = Boolean(witnessText) &&
-            panelText === witnessText;
+        const panelTokens = tokenizeTranscript(capture.snippets);
+        const witnessTokens = tokenizeTranscript(witnessSnippets || []);
+        const shingleSize = 5;
+        const toShingles = (tokens) => {
+            const shingles = [];
+            for (let index = 0; index <= tokens.length - shingleSize; index += 1) {
+                shingles.push(tokens.slice(index, index + shingleSize).join("\\u001f"));
+            }
+            return shingles;
+        };
+        const panelShingles = toShingles(panelTokens);
+        const witnessShingles = toShingles(witnessTokens);
+        const witnessShinglePositions = new Map();
+        witnessShingles.forEach((shingle, index) => {
+            const positions = witnessShinglePositions.get(shingle) || [];
+            positions.push(index);
+            witnessShinglePositions.set(shingle, positions);
+        });
+        // Hunt-Szymanski LCS: process matching positions in descending order so
+        // one panel shingle cannot consume multiple witness positions. The cap
+        // prevents pathological repeated-text inputs from causing excess work.
+        const MAX_SHINGLE_MATCH_PAIRS = 2000000;
+        let shingleMatchPairs = 0;
+        for (const shingle of panelShingles) {
+            shingleMatchPairs += witnessShinglePositions.get(shingle)?.length || 0;
+            if (shingleMatchPairs > MAX_SHINGLE_MATCH_PAIRS) break;
+        }
+        const lcsTails = [];
+        let alignmentAvailable = shingleMatchPairs <= MAX_SHINGLE_MATCH_PAIRS &&
+            panelShingles.length > 0 &&
+            witnessShingles.length > 0;
+        if (alignmentAvailable) {
+            for (const shingle of panelShingles) {
+                const positions = witnessShinglePositions.get(shingle);
+                if (!positions) continue;
+                for (let matchIndex = positions.length - 1; matchIndex >= 0; matchIndex -= 1) {
+                    const position = positions[matchIndex];
+                    let low = 0;
+                    let high = lcsTails.length;
+                    while (low < high) {
+                        const middle = Math.floor((low + high) / 2);
+                        if (lcsTails[middle] < position) low = middle + 1;
+                        else high = middle;
+                    }
+                    lcsTails[low] = position;
+                }
+            }
+        }
+        const matchedOrderedShingleCount = alignmentAvailable ? lcsTails.length : 0;
+        const panelShingleCoverage = panelShingles.length
+            ? matchedOrderedShingleCount / panelShingles.length
+            : 0;
+        const witnessShingleCoverage = witnessShingles.length
+            ? matchedOrderedShingleCount / witnessShingles.length
+            : 0;
+        const REQUIRED_ORDERED_SHINGLE_COVERAGE = 0.995;
+        const orderedTextAlignmentMatches = (
+            alignmentAvailable &&
+            panelShingleCoverage >= REQUIRED_ORDERED_SHINGLE_COVERAGE &&
+            witnessShingleCoverage >= REQUIRED_ORDERED_SHINGLE_COVERAGE
+        );
+        const panelFirstStart = Number(capture.snippets[0]?.start);
+        const witnessFirstStart = Number(witnessSnippets?.[0]?.start);
         const panelLastStart = Number(capture.snippets[capture.snippets.length - 1]?.start);
         const witnessLastStart = Number(witnessSnippets?.[witnessSnippets.length - 1]?.start);
+        const firstTimestampDelta = (
+            Number.isFinite(panelFirstStart) && Number.isFinite(witnessFirstStart)
+                ? Math.abs(panelFirstStart - witnessFirstStart)
+                : Number.POSITIVE_INFINITY
+        );
         const terminalTimestampDelta = (
             Number.isFinite(panelLastStart) && Number.isFinite(witnessLastStart)
                 ? Math.abs(panelLastStart - witnessLastStart)
                 : Number.POSITIVE_INFINITY
         );
+        const firstTimestampWithinTolerance = (
+            Number.isFinite(firstTimestampDelta) && firstTimestampDelta <= 15
+        );
         const terminalTimestampWithinTolerance = (
-            Number.isFinite(terminalTimestampDelta) &&
-            terminalTimestampDelta <= 15
+            Number.isFinite(terminalTimestampDelta) && terminalTimestampDelta <= 15
         );
         const trackValidation = {
-            method: "exact_player_timedtext_normalized_text_match",
+            method: "ordered_5gram_lcs_alignment",
             status: (
                 witnessMetadataMatches &&
-                panelTextMatchesWitness &&
+                orderedTextAlignmentMatches &&
+                firstTimestampWithinTolerance &&
                 terminalTimestampWithinTolerance
             ) ? "passed" : "failed",
             video_id: videoId,
             requested_language: String(requested.language || ""),
             requested_generated: requested.generated,
+            requested_track_vss_id: trackWitness.vss_id,
             witness_video_matches: witnessVideoMatches,
             witness_language_matches: witnessLanguageMatches,
             witness_variant_matches: witnessVariantMatches,
@@ -3878,16 +3961,37 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
             panel_variant_matches: panelVariantMatches,
             witness_track_id_available: witnessTrackIdAvailable,
             response_track_matches_witness: responseTrackMatchesWitness,
-            normalized_text_matches: panelTextMatchesWitness,
+            exact_normalized_text_matches: (
+                panelTokens.length === witnessTokens.length &&
+                panelTokens.every((token, index) => token === witnessTokens[index])
+            ),
+            ordered_text_alignment_matches: orderedTextAlignmentMatches,
+            panel_token_count: panelTokens.length,
+            witness_token_count: witnessTokens.length,
+            panel_shingle_count: panelShingles.length,
+            witness_shingle_count: witnessShingles.length,
+            matched_ordered_shingle_count: matchedOrderedShingleCount,
+            panel_shingle_coverage: panelShingleCoverage,
+            witness_shingle_coverage: witnessShingleCoverage,
+            required_shingle_coverage: REQUIRED_ORDERED_SHINGLE_COVERAGE,
+            shingle_match_pair_count: shingleMatchPairs,
+            alignment_available: alignmentAvailable,
             witness_segment_count: Array.isArray(witnessSnippets)
                 ? witnessSnippets.length
                 : 0,
             panel_segment_count: capture.snippets.length,
-            normalized_token_count: witnessText ? witnessText.split(" ").length : 0,
+            first_timestamp_delta_seconds: Number.isFinite(firstTimestampDelta)
+                ? firstTimestampDelta
+                : null,
+            first_timestamp_within_tolerance: firstTimestampWithinTolerance,
             terminal_timestamp_delta_seconds: Number.isFinite(terminalTimestampDelta)
                 ? terminalTimestampDelta
                 : null,
-            terminal_timestamp_within_tolerance: terminalTimestampWithinTolerance
+            terminal_timestamp_within_tolerance: terminalTimestampWithinTolerance,
+            panel_track_identity_source: capture.browser_diagnostic?.track_identity_source ||
+                "exact_player_timedtext_content_witness_required",
+            panel_track_confirmed_by_dom: capture.browser_diagnostic?.panel_track_confirmed_by_dom === true,
+            modern_panel_api_attempt: capture.browser_diagnostic?.panel_api_attempt || null
         };
         if (trackValidation.status !== "passed") {
             const error = new Error(

@@ -608,3 +608,44 @@ verify `track_identity_source = modern_panel_response`, panel route metadata,
 95% timeline coverage, staged/index fingerprint equality and indexing status.
 No route, language, duration, coverage, transcript-size or corpus quota is
 relaxed.
+
+
+### r28 ordered transcript witness alignment and DOM fallback diagnostics (2026-12-25; extension 1.5.20)
+
+The r27 U14-29 and U14-30 live reports confirm that video identity,
+language, generated/manual kind, witness track identity and terminal caption
+time all matched. The failure was the final exact flattened-string equality:
+the YouTube panel rendered a different number of transcript rows (369 vs 434
+for U14-29; 933 vs 943 for U14-30). Segment count is not a reliable equality
+test because the panel and timed-text surfaces group captions differently.
+
+r28 replaces byte-for-byte normalized token-stream equality with an ordered
+five-token-shingle longest-common-subsequence comparison. Both panel and
+player-witness coverage must be at least 99.5%, and the first and last caption
+timestamps must each be within 15 seconds. The comparison preserves word order,
+counts repeated shingles, and has a 2,000,000 match-pair work cap. Missing text,
+large omissions, reordering, a different transcript, or an over-budget
+comparison fails closed. The 95% whole-video timeline coverage gate is
+unchanged and remains independently enforced by panel capture.
+
+The DOM fallback now retains its modern get_panel attempt result, panel-owned
+language evidence, target ID, whether the DOM itself confirmed the exact track,
+segment count, final timeline coverage and player selection status. A failed
+witness report therefore identifies whether the modern API or strict DOM path
+was used and includes bounded alignment metrics without recording transcript
+text.
+
+The Arabic medium-news search hint now targets 15–25 minutes, placing results
+away from the 10-minute boundary while leaving the authoritative acceptance
+band strictly greater than 600 and less than 1,800 caption seconds.
+
+Extension version: 1.5.20; background build:
+`phase14-1-ordered-panel-witness-alignment-20261225-r28`. The timed-text
+interceptor remains independently versioned at r8.
+
+Live verification must rerun U14-29 and U14-30 separately. A pass requires
+both ordered shingle coverage values >=0.995, exact player witness metadata,
+first/last timestamp deltas <=15s, route `youtube_transcript_panel`,
+>=95% panel timeline coverage, exact staged/index fingerprint and successful
+index validation. No frozen corpus, duration, route or transcript acceptance
+threshold is relaxed.

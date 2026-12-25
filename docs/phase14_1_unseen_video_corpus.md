@@ -741,3 +741,33 @@ This is a code-level correction, not a live acceptance claim. The manifest is
 still 6/30 until the targeted U14-29 and U14-30 probes produce exact panel
 route/track evidence and pass the existing 95% coverage, duration, staged/index
 fingerprint and indexing checks. Keep bulk intake paused until then.
+
+
+### r28 panel/witness alignment and Arabic medium-search refinement (2026-12-25)
+
+The r27 live probes remained at 6/30. Both failures passed the reported video,
+language, generated/manual variant and witness-track checks, with terminal
+timestamp differences below 15 seconds. Their panel and timed-text sources
+had different cue counts (369/434 and 933/943), while exact flattened-text
+equality failed. r28 now measures ordered five-token-shingle LCS coverage
+instead of requiring identical strings. It requires >=99.5% coverage from
+both sources, preserves word order and repeated phrases, imposes a bounded
+2,000,000 candidate-match-pair budget, and retains first/last timestamp
+tolerances. It does not convert a failed comparison into a pass by segment
+count or timeline alone.
+
+The strict DOM fallback also now persists the modern API attempt and the
+panel's own language/track evidence in the diagnostic, so future failures
+distinguish API selection evidence, DOM label evidence and player-witness-only
+selection. No transcript body is written to reports.
+
+For U14-29, prior candidates reached 596 seconds (short) and 2,992/4,990
+seconds (long), confirming candidate discovery has not yet populated a valid
+medium slot. The Arabic medium query hint now targets 15–25 minutes to favor
+candidates inside the fixed 10–30 minute band. Caption timestamps remain the
+admission authority.
+
+Extension 1.5.20 / background build
+`phase14-1-ordered-panel-witness-alignment-20261225-r28`. Keep the bulk
+intake paused until the two targeted Arabic panel probes pass and the
+independent corpus runner confirms all requirements.

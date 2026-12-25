@@ -71,7 +71,7 @@ def test_arabic_medium_news_query_targets_ten_to_thirty_minute_news_not_lessons(
 
     assert "تحليل إخباري" in query
     assert "تقرير إخباري" in query
-    assert "من 10 إلى 30 دقيقة" in query
+    assert "مدة 15 إلى 25 دقيقة" in query
     assert "درس" not in query
     assert "محاضرة" not in query
 
