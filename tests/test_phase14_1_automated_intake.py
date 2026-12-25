@@ -942,6 +942,13 @@ def test_discover_candidates_scrolls_for_more_results_and_deduplicates():
         def __init__(self, page):
             self.page = page
 
+        def count(self):
+            return len(
+                self.page.result_batches[
+                    min(self.page.scroll_count, len(self.page.result_batches) - 1)
+                ]
+            )
+
         def evaluate_all(self, _script):
             return self.page.result_batches[
                 min(self.page.scroll_count, len(self.page.result_batches) - 1)
