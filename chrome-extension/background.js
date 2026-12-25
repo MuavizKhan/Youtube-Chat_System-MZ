@@ -3858,7 +3858,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
             snippets.map((item) => String(item?.text || "")
                 .normalize("NFKC")
                 .toLowerCase()
-                .match(/[\\p{L}\\p{N}]+/gu) || [])
+                .match(/[\p{L}\p{N}]+/gu) || [])
                 .flat()
         );
         const panelTokens = tokenizeTranscript(capture.snippets);
@@ -3867,7 +3867,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
         const toShingles = (tokens) => {
             const shingles = [];
             for (let index = 0; index <= tokens.length - shingleSize; index += 1) {
-                shingles.push(tokens.slice(index, index + shingleSize).join("\\u001f"));
+                shingles.push(tokens.slice(index, index + shingleSize).join("\u001f"));
             }
             return shingles;
         };
