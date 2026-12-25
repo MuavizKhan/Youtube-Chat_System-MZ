@@ -924,7 +924,8 @@ def test_modern_panel_missing_track_echo_requires_exact_player_witness_and_expli
     assert "matched_ordered_shingle_count" in outer_validation
     assert 'error.errorCode = "TRANSCRIPT_PANEL_TRACK_MISMATCH"' in outer_validation
     assert "error.browserDiagnostic = {" in outer_validation
-    assert "normalized_text_matches: panelTextMatchesWitness" in outer_validation
+    assert "exact_normalized_text_matches" in outer_validation
+    assert "ordered_text_alignment_matches: orderedTextAlignmentMatches" in outer_validation
     assert "terminal_timestamp_within_tolerance" in outer_validation
     assert "panel_api_attempt: modernPanelApiDiagnostic" in background
     assert "panel_track_confirmed_by_dom: panelConfirmsRequestedTrack()" in background
