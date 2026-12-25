@@ -48,6 +48,21 @@ def test_backend_exposes_a_separate_browser_caption_ingestion_route():
 
 
 
+@pytest.mark.unit
+def test_modern_panel_response_is_parsed_in_worker_from_item_timestamps():
+    background=BACKGROUND.read_text(encoding="utf-8")
+    parser=(ROOT/"chrome-extension"/"modern_panel_parser.js").read_text(encoding="utf-8")
+    assert 'importScripts("modern_panel_parser.js")' in background
+    assert "modern_panel_response:responseData" in background
+    assert "parseModernPanelTranscript(panelResponse,panelContext)" in background
+    assert "timings[index]" not in background
+    assert "timelineItemViewModel.timestamp" in parser
+    assert "timelineChapterViewModel" in parser
+    assert "TIMELINE_VIEW_STYLE_MODERN_INLINE_TIMESTAMPS" in parser
+    assert "required_coverage" in parser
+    assert "TRANSCRIPT_PANEL_INCOMPLETE" in parser
+
+
 def test_extension_reconnects_open_youtube_tabs_after_reload():
     background = BACKGROUND.read_text(encoding="utf-8")
     content = (ROOT / "chrome-extension" / "content.js").read_text(encoding="utf-8")
@@ -799,13 +814,10 @@ def test_modern_transcript_panel_api_uses_native_params_and_verifies_response_tr
     assert "track_witness: selectedTrackMetadataProven" in api
     assert "requestedTrack.languageCode" in api
     assert "selectedVideoId !== expectedVideoId" in api
-    assert "timedMarkersListSyncEntity" in api
-    assert "timedSyncDataList" in api
-    assert "macroMarkersPanelItemViewModel" in api
-    assert "Math.abs(seekDeltaMs) >= 1000" in api
-    assert "timing_mismatch: timingMismatch" in api
-    assert "seek_timing_delta_at_least_one_second" in api
-    assert "seenIndexes.size !== expectedIndexes.size" in api
+    assert "selectedTrackEvidence.length === 1" in api
+    assert "uniqueMetadataResolvedTracks[0].vssId === requestedTrack.vssId" in api
+    assert "modern_panel_response:responseData" in api
+    assert "pending_modern_panel_parse:true" in api
     assert 'source: "youtube_transcript_panel"' in api
     assert 'clientVersion = "2.20261020.01.00"' not in api
 
@@ -824,8 +836,8 @@ def test_modern_transcript_panel_api_uses_native_params_and_verifies_response_tr
     dom_fallback = background.index("if (!panel) {", invocation)
     assert invocation < dom_fallback
     assert "if (modernPanelCapture.stop)" in background[invocation:dom_fallback]
-    assert "finalCoverage < 0.95" in api
-    assert "totalCharacters > 1500000" in api
+    assert "pending_modern_panel_parse:true" in api
+    assert "parseModernPanelTranscript(panelResponse,panelContext)" in background
 
 
 @pytest.mark.unit

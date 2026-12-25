@@ -74,6 +74,11 @@ def test_arabic_medium_news_query_targets_ten_to_thirty_minute_news_not_lessons(
     assert "نشرة إخبارية" in query
     assert "مدة" not in query
     assert "درس" not in query
+    queries=intake.build_candidate_search_queries("ar","news_explainers","medium")
+    assert queries[0]==query
+    assert "أخبار عربية" in queries
+    assert "نشرة إخبارية عربية" in queries
+    assert len(queries)==len(set(queries))
     assert "محاضرة" not in query
 
 
@@ -282,6 +287,23 @@ def test_medium_candidates_continue_to_second_bucket_when_first_bucket_errors(mo
 
     assert calls == [(True, False), (False, True)]
     assert [item["video_id"] for item in candidates] == ["over_twenty"]
+
+
+
+def test_discovery_query_plan_continues_after_empty_queries_and_deduplicates(monkeypatch):
+    calls=[]
+    def fake(_page,query,_limit,timeline_class):
+        calls.append((query,timeline_class))
+        if query=="empty": return []
+        return [
+            {"video_id":"candidate01","video_url":"https://www.youtube.com/watch?v=candidate01"},
+            {"video_id":"candidate02","video_url":"https://www.youtube.com/watch?v=candidate02"},
+        ]
+    monkeypatch.setattr(intake,"discover_candidates_for_timeline",fake)
+    candidates,attempts=intake.discover_candidates_for_queries(object(),["empty","first","second"],3,"medium")
+    assert [x["video_id"] for x in candidates]==["candidate01","candidate02"]
+    assert len(calls)==3
+    assert [x["status"] for x in attempts]==["empty","results","results"]
 
 
 @pytest.mark.parametrize(

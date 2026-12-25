@@ -49,9 +49,13 @@ jobs:
         run: |
           node --check chrome-extension/config.js
           node --check chrome-extension/background.js
+          node --check chrome-extension/modern_panel_parser.js
           node --check chrome-extension/content.js
           node --check chrome-extension/capture_request_bootstrap.js
           node --check chrome-extension/timedtext_interceptor.js
+
+      - name: Test modern transcript panel parser
+        run: node --test tests/modern_panel_parser.test.cjs
 
       - name: Run automated tests
         run: python -m pytest

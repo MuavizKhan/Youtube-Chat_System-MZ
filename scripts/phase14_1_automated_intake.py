@@ -134,6 +134,16 @@ TIMELINE_SEARCH_QUERY_OVERRIDES: dict[tuple[str, str, str], str] = {
     ): "وثائقي تاريخي كامل عن الحضارات العربية تاريخ الثقافة والفنون أفلام وثائقية أكثر من 30 دقيقة",
 }
 
+SEARCH_QUERY_VARIANTS: dict[tuple[str,str,str],tuple[str,...]] = {
+    ("ar","news_explainers","medium"):(
+        "أخبار عربية","نشرة إخبارية عربية","تحليل سياسي عربي","تقرير إخباري عربي"
+    ),
+    ("ar","culture_history_arts","long"):(
+        "وثائقي تاريخي عربي","تاريخ الحضارات العربية","وثائقي عن التاريخ العربي"
+    ),
+}
+
+
 TIMELINE_SEARCH_HINTS: dict[str, dict[str, str]] = {
     "short": {
         "en": "quick short tutorial under 10 minutes",
@@ -178,6 +188,19 @@ def build_candidate_search_query(
         (language, domain, timeline_class)
     )
     return override if override else f"{base_query} {hint}"
+
+
+
+def build_candidate_search_queries(language: str, domain: str, timeline_class: str) -> list[str]:
+    """Return independent discovery phrases; none of them define admission."""
+    primary=build_candidate_search_query(language,domain,timeline_class)
+    variants=SEARCH_QUERY_VARIANTS.get((language,domain,timeline_class),())
+    base=SEARCH_QUERIES.get((language,domain),"")
+    result=[]
+    for query in (primary,*variants,base):
+        cleaned=re.sub(r"\s+"," ",str(query or "")).strip()
+        if cleaned and cleaned not in result: result.append(cleaned)
+    return result
 
 
 def build_youtube_search_url(
@@ -901,22 +924,28 @@ def discover_candidates(
     page.goto(search_url, wait_until="domcontentloaded", timeout=45000)
     _dismiss_consent(page)
     try:
-        page.wait_for_selector(
-            SEARCH_RESULT_LINK_SELECTOR,
-            state="attached",
+        page.wait_for_function(
+            """selector => Boolean(document.querySelector(selector)) ||
+                /no results found|no results/i.test(String(document.body?.innerText || ""))""",
+            arg=SEARCH_RESULT_LINK_SELECTOR,
             timeout=25000,
         )
     except Exception as error:
-        diagnostic = _search_page_diagnostic(page)
+        diagnostic=_search_page_diagnostic(page)
+        if diagnostic.get("no_results"): return []
         raise RuntimeError(
-            "YouTube search results did not expose a recognized video link within "
-            "25 seconds. Page diagnostic: "
-            + json.dumps(diagnostic, ensure_ascii=False, sort_keys=True)
-            + "; original wait error: "
-            + str(error)[:300]
+            "YouTube search results did not expose a candidate link or an explicit empty state. "
+            + json.dumps(diagnostic,ensure_ascii=False,sort_keys=True)
+            + "; original wait error: "+str(error)[:300]
         ) from error
-
-    locator = page.locator(SEARCH_RESULT_LINK_SELECTOR)
+    locator=page.locator(SEARCH_RESULT_LINK_SELECTOR)
+    if locator.count()==0:
+        diagnostic=_search_page_diagnostic(page)
+        if diagnostic.get("no_results"): return []
+        raise RuntimeError(
+            "YouTube reported neither recognized links nor an explicit empty state. "
+            +json.dumps(diagnostic,ensure_ascii=False,sort_keys=True)
+        )
     candidates: list[dict[str, str]] = []
     seen: set[str] = set()
     stagnant_rounds = 0
@@ -1024,6 +1053,31 @@ def discover_candidates_for_timeline(
             + " | ".join(bucket_errors)
         )
     return candidates
+
+
+
+def discover_candidates_for_queries(page: Any, queries: list[str], limit: int, timeline_class: str
+) -> tuple[list[dict[str,str]],list[dict[str,Any]]]:
+    """Continue through independent search phrases after empty/error responses."""
+    if not queries: raise ValueError("At least one candidate discovery query is required.")
+    per_query_limit=max(10,math.ceil(limit/len(queries)))
+    candidates=[];seen=set();attempts=[]
+    for query in queries:
+        if len(candidates)>=limit: break
+        try:
+            rows=discover_candidates_for_timeline(page,query,per_query_limit,timeline_class)
+        except Exception as error:
+            attempts.append({"query":query,"candidate_count":0,"status":"error","error":str(error)[:500]})
+            continue
+        added=0
+        for candidate in rows:
+            video_id=candidate["video_id"]
+            if video_id in seen: continue
+            seen.add(video_id);candidate["discovery_query"]=query;candidates.append(candidate);added+=1
+            if len(candidates)>=limit: break
+        attempts.append({"query":query,"candidate_count":len(rows),"unique_candidates_added":added,
+            "status":"results" if rows else "empty"})
+    return candidates[:limit],attempts
 
 
 def read_player_info(page: Any, expected_video_id: str) -> dict[str, Any]:
@@ -1565,6 +1619,7 @@ def run_automated_intake(
         if isinstance(case, dict) and case.get("candidate_status") == "accepted"
     }
     candidate_cache: dict[tuple[str, str, str], list[dict[str, str]]] = {}
+    candidate_discovery_attempts: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     info_cache: dict[str, dict[str, Any]] = {}
     attempt_log: list[dict[str, Any]] = []
     slot_failures: list[str] = []
@@ -1640,50 +1695,23 @@ def run_automated_intake(
                 slot_excluded_ids = explicit_excluded_video_ids | prior_excluded_ids
                 if query_key not in candidate_cache:
                     try:
-                        query = build_candidate_search_query(
-                            language,
-                            domain,
-                            timeline_class,
-                        )
+                        queries=build_candidate_search_queries(language,domain,timeline_class)
                     except ValueError as error:
-                        slot_failures.append(
-                            f"{slot['case_id']}: {error}"
-                        )
+                        slot_failures.append(f"{slot['case_id']}: {error}")
                         continue
-                    try:
-                        candidate_cache[query_key] = discover_candidates_for_timeline(
-                            page,
-                            query,
-                            max_results_per_search,
-                            timeline_class,
-                        )
-                    except Exception as error:
-                        candidate_cache[query_key] = []
-                        attempt_log.append(
-                            {
-                                "case_id": slot["case_id"],
-                                "stage": "discovery",
-                                "query": query,
-                                "duration_filters_applied": (
-                                    ["3_to_20_minutes", "over_20_minutes"]
-                                    if timeline_class == "medium"
-                                    else ["over_20_minutes"]
-                                    if timeline_class == "long"
-                                    else []
-                                ),
-                                "search_urls": (
-                                    [
-                                        build_youtube_search_url(query, medium_only=True),
-                                        build_youtube_search_url(query, long_only=True),
-                                    ]
-                                    if timeline_class == "medium"
-                                    else [build_youtube_search_url(query, long_only=True)]
-                                    if timeline_class == "long"
-                                    else [build_youtube_search_url(query)]
-                                ),
-                                "error": str(error)[:1000],
-                            }
-                        )
+                    candidate_cache[query_key],candidate_discovery_attempts[query_key]=(
+                        discover_candidates_for_queries(page,queries,max_results_per_search,timeline_class)
+                    )
+                    if not candidate_cache[query_key]:
+                        attempt_log.append({
+                            "case_id":slot["case_id"],"stage":"discovery","query_plan":queries,
+                            "duration_filters_applied":(
+                                ["3_to_20_minutes","over_20_minutes"] if timeline_class=="medium"
+                                else ["over_20_minutes"] if timeline_class=="long" else []
+                            ),
+                            "query_attempts":candidate_discovery_attempts[query_key],
+                            "reason":"No candidates returned across the complete query plan."
+                        })
 
                 accepted = False
                 capture_attempts_for_slot = 0
@@ -2125,6 +2153,11 @@ def run_automated_intake(
                     for language in ("en", "hi", "ar")
                 },
                 "slot_failures": slot_failures,
+                "candidate_discovery": [
+                    {"language":key[0],"content_domain":key[1],"timeline_class":key[2],
+                     "query_attempts":value,"unique_candidate_count":len(candidate_cache.get(key,[]))}
+                    for key,value in sorted(candidate_discovery_attempts.items())
+                ],
                 "attempt_log": attempt_log,
                 "acceptance_manifest_ready": (
                     manifest["manifest_status"] == "ready_for_acceptance"

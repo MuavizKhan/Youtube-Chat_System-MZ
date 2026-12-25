@@ -13,13 +13,14 @@
  */
 
 importScripts("config.js");
+importScripts("modern_panel_parser.js");
 
 // ============================================================
 // CONFIGURATION
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-panel-timing-rounding-and-search-fallback-20261225-r29";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-query-ladder-and-modern-panel-parser-20261225-r30";
 const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
@@ -2454,28 +2455,14 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             (track.kind === "asr") === generated
                         );
                     });
-                    const continuationResolvedTracks = selectedTrackId
-                        ? captionTracks.filter((track) =>
-                            track.vssId === selectedTrackId
-                        )
-                        : [];
-                    const resolvedSelectedTracks = [
-                        ...metadataResolvedTracks,
-                        ...continuationResolvedTracks
-                    ];
-                    const uniqueResolvedTracks = Array.from(
-                        new Map(
-                            resolvedSelectedTracks.map((track) => [
-                                String(track.vssId || ""),
-                                track
-                            ])
-                        ).values()
+                    const uniqueMetadataResolvedTracks = Array.from(
+                        new Map(metadataResolvedTracks.map((track) => [
+                            String(track.vssId || ""), track
+                        ])).values()
                     );
                     if (selectedTrackId && selectedTrackId !== requestedTrack.vssId) {
                         return {
-                            attempted: true,
-                            ok: false,
-                            stop: true,
+                            attempted: true, ok: false, stop: true,
                             code: "TRANSCRIPT_PANEL_TRACK_MISMATCH",
                             message: "The modern transcript panel continuation identified a different caption track.",
                             browser_diagnostic: {
@@ -2488,39 +2475,45 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             }
                         };
                     }
-                    if (uniqueResolvedTracks.length > 1) {
+                    if (selectedTrackEvidence.length > 0 &&
+                        uniqueMetadataResolvedTracks.length !== 1) {
                         return {
-                            attempted: true,
-                            ok: false,
+                            attempted: true, ok: false,
                             diagnostic: {
-                                reason: "modern_panel_selected_track_evidence_ambiguous",
+                                reason: uniqueMetadataResolvedTracks.length > 1
+                                    ? "modern_panel_selected_track_evidence_ambiguous"
+                                    : "modern_panel_selected_track_evidence_unresolvable",
                                 selected_track_evidence: selectedTrackEvidence,
-                                resolved_track_count: uniqueResolvedTracks.length,
+                                resolved_track_count: uniqueMetadataResolvedTracks.length,
                                 requested_track_vss_id: requestedTrack.vssId,
                                 fallback: "strict_dom"
                             }
                         };
                     }
-                    if (selectedTrackEvidence.length > 0 && uniqueResolvedTracks.length === 0) {
+                    const selectedTrackMetadataProven = (
+                        selectedTrackEvidence.length === 1 &&
+                        uniqueMetadataResolvedTracks.length === 1 &&
+                        uniqueMetadataResolvedTracks[0].vssId === requestedTrack.vssId
+                    );
+                    if (selectedTrackEvidence.length > 0 &&
+                        !selectedTrackMetadataProven) {
                         return {
-                            attempted: true,
-                            ok: false,
-                            diagnostic: {
-                                reason: "modern_panel_selected_track_evidence_unresolvable",
+                            attempted: true, ok: false, stop: true,
+                            code: "TRANSCRIPT_PANEL_TRACK_MISMATCH",
+                            message: "The modern transcript panel's own selected language/variant evidence does not match the requested player track.",
+                            browser_diagnostic: {
+                                reason: "modern_panel_selected_track_mismatch",
                                 selected_track_evidence: selectedTrackEvidence,
                                 requested_track_vss_id: requestedTrack.vssId,
-                                fallback: "strict_dom"
+                                requested_language: requestedLanguage,
+                                requested_generated: requestedGenerated
                             }
                         };
                     }
-                    const selectedTrackMetadataProven = uniqueResolvedTracks.length === 1;
-                    if (
-                        !selectedTrackMetadataProven &&
-                        (!panelTrackWitness || !panelWitnessEligible)
-                    ) {
+                    if (!selectedTrackMetadataProven &&
+                        (!panelTrackWitness || !panelWitnessEligible)) {
                         return {
-                            attempted: true,
-                            ok: false,
+                            attempted: true, ok: false,
                             diagnostic: {
                                 reason: "modern_panel_track_selection_unverifiable",
                                 selected_video_id: selectedVideoId,
@@ -2542,290 +2535,52 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                             }
                         };
                     }
-                    const resolvedSelectedTrack = selectedTrackMetadataProven
-                        ? uniqueResolvedTracks[0]
-                        : requestedTrack;
-                    if (resolvedSelectedTrack.vssId !== requestedTrack.vssId) {
-                        return {
-                            attempted: true,
-                            ok: false,
-                            stop: true,
-                            code: "TRANSCRIPT_PANEL_TRACK_MISMATCH",
-                            message: "The modern transcript panel selected a different language or generated/manual caption variant.",
-                            browser_diagnostic: {
-                                reason: "modern_panel_selected_track_mismatch",
-                                selected_track_vss_id: resolvedSelectedTrack.vssId || null,
-                                selected_track_evidence: selectedTrackEvidence,
-                                requested_track_vss_id: requestedTrack.vssId,
-                                requested_language: requestedLanguage,
-                                requested_generated: requestedGenerated
-                            }
-                        };
-                    }
-                    if (selectedTrackMetadataProven) {
-                        selectedTrackId = resolvedSelectedTrack.vssId;
-                    }
 
-                    let parsedSegments;
-                    try {
-                        const panel = responseData?.content?.engagementPanelSectionListRenderer;
-                        const sectionList = panel?.content?.sectionListRenderer;
-                        const onShowCommands = Array.isArray(panel?.onShowCommands)
-                            ? panel.onShowCommands
-                            : [];
-                        const timingReferences = Array.from(new Set(
-                            onShowCommands.map((command) =>
-                                command?.updateTimedMarkersSyncObserverCommand
-                                    ?.timedSyncEntityKey
-                            ).filter((key) => typeof key === "string" && key)
-                        ));
-                        if (timingReferences.length !== 1) {
-                            throw new Error("Modern transcript timing reference is missing or ambiguous.");
-                        }
-                        const mutations = responseData?.frameworkUpdates
-                            ?.entityBatchUpdate?.mutations;
-                        if (!Array.isArray(mutations)) {
-                            throw new Error("Modern transcript timing updates are missing.");
-                        }
-                        const timingEntities = mutations.map((mutation) =>
-                            mutation?.payload?.timedMarkersListSyncEntity
-                        ).filter((entity) =>
-                            entity && entity.key === timingReferences[0]
-                        );
-                        if (timingEntities.length !== 1) {
-                            throw new Error("Modern transcript timing entity is missing or ambiguous.");
-                        }
-                        const timingSections = timingEntities[0]?.timedListData?.sections;
-                        if (!Array.isArray(timingSections)) {
-                            throw new Error("Modern transcript timing sections are invalid.");
-                        }
-                        const timings = timingSections.flatMap((section) =>
-                            Array.isArray(section?.timedSyncDataList)
-                                ? section.timedSyncDataList
-                                : []
-                        );
-                        if (!timings.length || timings.length > 150000) {
-                            throw new Error("Modern transcript timing count is outside limits.");
-                        }
-                        const parseNonnegativeInteger = (value) => {
-                            if (typeof value === "number" &&
-                                Number.isSafeInteger(value) && value >= 0) {
-                                return value;
-                            }
-                            if (typeof value === "string" &&
-                                /^[0-9]+$/.test(value)) {
-                                const parsed = Number(value);
-                                return Number.isSafeInteger(parsed) ? parsed : null;
-                            }
-                            return null;
-                        };
-                        const result = [];
-                        const seenIndexes = new Set();
-                        let timingMismatch = null;
-                        let previousIndex = -1;
-                        let previousStart = -1;
-                        const contents = sectionList?.contents;
-                        if (!Array.isArray(contents) || !contents.length) {
-                            throw new Error("Modern transcript section list is empty.");
-                        }
-                        for (const section of contents) {
-                            const wrappers = section?.itemSectionRenderer?.contents;
-                            if (!Array.isArray(wrappers)) {
-                                throw new Error("Unknown modern transcript section structure.");
-                            }
-                            for (const wrapper of wrappers) {
-                                const item = wrapper?.macroMarkersPanelItemViewModel;
-                                if (!item) {
-                                    throw new Error("Unknown modern transcript item structure.");
-                                }
-                                const index = parseNonnegativeInteger(item.index);
-                                if (
-                                    index === null ||
-                                    index >= timings.length ||
-                                    index <= previousIndex
-                                ) {
-                                    throw new Error("Modern transcript item index is invalid or unordered.");
-                                }
-                                previousIndex = index;
-                                const contentItems = item.item?.timelineItemViewModel?.contentItems;
-                                if (!Array.isArray(contentItems) || !contentItems.length) {
-                                    throw new Error("Modern transcript content items are missing.");
-                                }
-                                const parts = contentItems.map((view) =>
-                                    view?.transcriptSegmentViewModel
-                                ).filter(Boolean);
-                                if (!parts.length || parts.length !== contentItems.length) {
-                                    throw new Error("Modern transcript contains an unknown content item.");
-                                }
-                                const timing = timings[index];
-                                const startMs = parseNonnegativeInteger(timing?.videoTimeMs);
-                                const endMs = parseNonnegativeInteger(timing?.endTimeMs);
-                                const seekSeconds = parseNonnegativeInteger(
-                                    item.onTap?.innertubeCommand?.watchEndpoint?.startTimeSeconds
-                                );
-                                if (
-                                    startMs === null ||
-                                    endMs === null ||
-                                    endMs < startMs ||
-                                    seekSeconds === null
-                                ) {
-                                    timingMismatch = {
-                                        item_index: index,
-                                        video_time_ms: startMs,
-                                        end_time_ms: endMs,
-                                        seek_start_time_seconds: seekSeconds,
-                                        reason: "missing_or_invalid_timing_value"
-                                    };
-                                    throw new Error("Modern transcript timing values are missing or invalid.");
-                                }
-                                // The transcript timing entity retains millisecond
-                                // precision, while the item's seek command is integer
-                                // seconds. Permit only that sub-second representation
-                                // difference; larger deltas can indicate a bad timing
-                                // reference or item-to-timing index association.
-                                const seekDeltaMs = startMs - seekSeconds * 1000;
-                                if (Math.abs(seekDeltaMs) >= 1000) {
-                                    timingMismatch = {
-                                        item_index: index,
-                                        video_time_ms: startMs,
-                                        seek_start_time_seconds: seekSeconds,
-                                        delta_ms: seekDeltaMs,
-                                        reason: "seek_timing_delta_at_least_one_second"
-                                    };
-                                    throw new Error("Modern transcript timing differs from its seek command by at least one second.");
-                                }
-                                const text = parts.map((part) =>
-                                    typeof part.simpleText === "string"
-                                        ? part.simpleText
-                                        : ""
-                                ).join("\n");
-                                if (!text.trim()) {
-                                    throw new Error("Modern transcript segment text is empty.");
-                                }
-                                if (startMs / 1000 < previousStart) {
-                                    throw new Error("Modern transcript timestamps are out of order.");
-                                }
-                                previousStart = startMs / 1000;
-                                seenIndexes.add(index);
-                                result.push({
-                                    text,
-                                    start: startMs / 1000,
-                                    duration: (endMs - startMs) / 1000
-                                });
-                                if (result.length > 100000) {
-                                    throw new Error("Modern transcript segment count exceeds limits.");
-                                }
-                            }
-                        }
-                        const expectedIndexes = new Set(
-                            timings.map((timing, index) =>
-                                timing && timing.endTimeMs !== undefined &&
-                                timing.endTimeMs !== null
-                                    ? index
-                                    : null
-                            ).filter((index) => index !== null)
-                        );
-                        if (
-                            !result.length ||
-                            seenIndexes.size !== expectedIndexes.size ||
-                            Array.from(expectedIndexes).some((index) => !seenIndexes.has(index))
-                        ) {
-                            throw new Error("Modern transcript panel response is incomplete.");
-                        }
-                        parsedSegments = result;
-                    } catch (error) {
-                        return {
-                            attempted: true,
-                            ok: false,
-                            diagnostic: {
-                                reason: "modern_panel_segment_parse_failed",
-                                error: String(error?.message || error)
-                                    .replace(/\s+/g, " ").slice(0, 180),
-                                selected_video_id: selectedVideoId,
-                                selected_track_vss_id: selectedTrackId,
-                                timing_mismatch: timingMismatch
-                            }
-                        };
-                    }
-
-                    const videoDurationSeconds = Number(
-                        playerResponse?.videoDetails?.lengthSeconds || 0
-                    );
+                    const videoDurationSeconds = Number(playerResponse?.videoDetails?.lengthSeconds || 0);
                     if (!Number.isFinite(videoDurationSeconds) || videoDurationSeconds <= 0) {
-                        return {
-                            attempted: true,
-                            ok: false,
-                            diagnostic: {
-                                reason: "modern_panel_video_duration_unknown",
-                                selected_video_id: selectedVideoId,
-                                selected_track_vss_id: selectedTrackId
-                            }
-                        };
-                    }
-                    const finalSegment = parsedSegments[parsedSegments.length - 1];
-                    const finalCoverage = finalSegment
-                        ? finalSegment.start / videoDurationSeconds
-                        : 0;
-                    if (finalCoverage < 0.95) {
-                        return {
-                            attempted: true,
-                            ok: false,
-                            diagnostic: {
-                                reason: "modern_panel_timeline_incomplete",
-                                selected_video_id: selectedVideoId,
-                                selected_track_vss_id: selectedTrackId,
-                                final_coverage: finalCoverage,
-                                required_coverage: 0.95
-                            }
-                        };
-                    }
-                    const totalCharacters = parsedSegments.reduce(
-                        (total, segment) => total + segment.text.length,
-                        0
-                    );
-                    if (
-                        parsedSegments.length > 100000 ||
-                        totalCharacters > 1500000
-                    ) {
-                        return {
-                            attempted: true,
-                            ok: false,
-                            code: "CAPTION_LIMIT_EXCEEDED",
-                            stop: true,
-                            message: "This video's modern transcript panel response exceeds the current indexing limit.",
-                            browser_diagnostic: {
-                                reason: "modern_panel_caption_limit_exceeded",
-                                segment_count: parsedSegments.length,
-                                total_characters: totalCharacters
-                            }
-                        };
+                        return {attempted:true,ok:false,diagnostic:{
+                            reason:"modern_panel_video_duration_unknown",
+                            selected_video_id:selectedVideoId,
+                            selected_track_vss_id:selectedTrackId || null
+                        }};
                     }
                     return {
-                        attempted: true,
-                        ok: true,
-                        capture: {
-                            ok: true,
-                            video_id: expectedVideoId,
-                            language: captionText(requestedTrack),
-                            language_code: requestedTrack.languageCode,
-                            is_generated: requestedTrack.kind === "asr",
-                            snippets: parsedSegments,
-                            video_metadata: extractVideoMetadata(),
-                            source: "youtube_transcript_panel",
-                            track_witness: selectedTrackMetadataProven
-                                ? null
-                                : (panelTrackWitness || null),
-                            browser_diagnostic: {
-                                panel_api: "youtubei/v1/get_panel",
-                                selected_video_id: selectedVideoId,
-                                selected_track_vss_id: selectedTrackId || null,
-                                selected_track_evidence: selectedTrackEvidence,
-                                track_identity_source: selectedTrackMetadataProven
+                        attempted:true,
+                        ok:true,
+                        capture:{
+                            ok:true,video_id:expectedVideoId,
+                            language:captionText(requestedTrack),
+                            language_code:requestedTrack.languageCode,
+                            is_generated:requestedTrack.kind==="asr",
+                            snippets:[],
+                            pending_modern_panel_parse:true,
+                            modern_panel_response:responseData,
+                            modern_panel_parse_context:{
+                                expected_video_id:expectedVideoId,
+                                selected_video_id:selectedVideoId,
+                                selected_track_vss_id:selectedTrackId || null,
+                                selected_track_evidence:selectedTrackEvidence,
+                                selected_track_metadata_proven:selectedTrackMetadataProven,
+                                requested_track:{
+                                    language_code:requestedTrack.languageCode,
+                                    kind:requestedTrack.kind || "",
+                                    vss_id:requestedTrack.vssId
+                                },
+                                video_duration_seconds:videoDurationSeconds
+                            },
+                            video_metadata:extractVideoMetadata(),
+                            source:"youtube_transcript_panel",
+                            track_witness:selectedTrackMetadataProven ? null : (panelTrackWitness || null),
+                            browser_diagnostic:{
+                                panel_api:"youtubei/v1/get_panel",
+                                selected_video_id:selectedVideoId,
+                                selected_track_vss_id:selectedTrackId || null,
+                                selected_track_evidence:selectedTrackEvidence,
+                                track_identity_source:selectedTrackMetadataProven
                                     ? "modern_panel_response"
                                     : "exact_player_timedtext_content_witness_required",
-                                player_selection_confirmed: playerSelectionConfirmed,
-                                segment_count: parsedSegments.length,
-                                final_coverage: finalCoverage
+                                player_selection_confirmed:playerSelectionConfirmed,
+                                parser_pending:true
                             }
                         }
                     };
@@ -3811,6 +3566,33 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
         const error = new Error("The browser returned captions for a different YouTube video.");
         error.errorCode = "BROWSER_VIDEO_ID_MISMATCH";
         throw error;
+    }
+
+    if (capture.pending_modern_panel_parse === true) {
+        const panelResponse = capture.modern_panel_response;
+        const panelContext = capture.modern_panel_parse_context;
+        delete capture.modern_panel_response;
+        delete capture.modern_panel_parse_context;
+        delete capture.pending_modern_panel_parse;
+        try {
+            const parsedPanel = globalThis.YouTubeAIModernPanelParser
+                .parseModernPanelTranscript(panelResponse,panelContext);
+            capture.snippets = parsedPanel.snippets;
+            capture.browser_diagnostic = {
+                ...(capture.browser_diagnostic || {}),
+                ...parsedPanel.browser_diagnostic
+            };
+        } catch (error) {
+            const failure = new Error(
+                "The modern transcript panel response could not be parsed as a complete timestamped transcript."
+            );
+            failure.errorCode = error?.errorCode || "TRANSCRIPT_PANEL_PARSE_FAILED";
+            failure.browserDiagnostic = {
+                ...(capture.browser_diagnostic || {}),
+                ...(error?.browserDiagnostic || {})
+            };
+            throw failure;
+        }
     }
 
     // The player timed-text body is an ephemeral verification witness only.
