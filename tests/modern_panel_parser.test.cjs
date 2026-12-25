@@ -6,10 +6,40 @@ function row(timestamp,text,seek){return {macroMarkersPanelItemViewModel:{item:{
  ...(seek===undefined?{}:{onTap:{innertubeCommand:{watchEndpoint:{startTimeSeconds:seek}}}}),
  contentItems:[{transcriptSegmentViewModel:{simpleText:text}}]
 }}}};}
-function response(){return {content:{engagementPanelSectionListRenderer:{content:{sectionListRenderer:{contents:[
- {itemSectionRenderer:{header:{macroMarkersPanelItemViewModel:{item:{timelineChapterViewModel:{title:"Opening"}}}}}},
- {itemSectionRenderer:{contents:[row("0:00","Intro.",0),row("15:00","Main discussion.",900),row("31:40","Conclusion.",1900)]}}
-]}}}};}
+function response() {
+    return {
+        content: {
+            engagementPanelSectionListRenderer: {
+                content: {
+                    sectionListRenderer: {
+                        contents: [
+                            {
+                                itemSectionRenderer: {
+                                    header: {
+                                        macroMarkersPanelItemViewModel: {
+                                            item: {
+                                                timelineChapterViewModel: { title: "Opening" }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            {
+                                itemSectionRenderer: {
+                                    contents: [
+                                        row("0:00", "Intro.", 0),
+                                        row("15:00", "Main discussion.", 900),
+                                        row("31:40", "Conclusion.", 1900)
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+        }
+    };
+}
 function context(overrides={}){return {expected_video_id:"AbCdEfGhIjK",selected_video_id:"AbCdEfGhIjK",
  selected_track_vss_id:".ar",selected_track_evidence:[],selected_track_metadata_proven:false,
  requested_track:{language_code:"ar",kind:"standard",vss_id:".ar"},video_duration_seconds:2000,...overrides};}
