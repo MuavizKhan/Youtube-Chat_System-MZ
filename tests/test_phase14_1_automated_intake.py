@@ -983,6 +983,14 @@ def test_discover_candidates_scrolls_for_more_results_and_deduplicates():
             self.wait_selector = selector
             return None
 
+        def wait_for_function(self, expression, *, arg=None, timeout=None):
+            # Model Playwright's wait: this fixture already exposes a result
+            # batch, so the result-link predicate is satisfied immediately.
+            self.wait_function_expression = expression
+            self.wait_function_arg = arg
+            self.wait_function_timeout = timeout
+            return None
+
         def locator(self, selector):
             self.locator_selector = selector
             return FakeLocator(self)
@@ -1002,6 +1010,10 @@ def test_discover_candidates_scrolls_for_more_results_and_deduplicates():
         "wxyzABCDEFG",
     ]
     assert page.scroll_count == 1
+    assert page.wait_function_arg == intake.SEARCH_RESULT_LINK_SELECTOR
+    assert page.wait_function_timeout == 25000
+    assert "document.querySelector(selector)" in page.wait_function_expression
+    assert "no results found" in page.wait_function_expression
     # Both the legacy renderer and 2026 lockup cards must remain discoverable.
     assert "a#video-title[href]" in page.wait_selector
     assert "yt-lockup-view-model a[href*='/watch?v=']" in page.wait_selector
