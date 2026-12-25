@@ -818,7 +818,7 @@ def test_modern_transcript_panel_api_uses_native_params_and_verifies_response_tr
     assert "uniqueMetadataResolvedTracks[0].vssId === requestedTrack.vssId" in api
     assert "modern_panel_response:responseData" in api
     assert "pending_modern_panel_parse:true" in api
-    assert re.search(r'source\\s*:\\s*"youtube_transcript_panel"', api)
+    assert re.search(r'source\s*:\s*"youtube_transcript_panel"', api)
     assert 'clientVersion = "2.20261020.01.00"' not in api
 
     # The requested player track is selected before get_panel is requested.
@@ -953,5 +953,5 @@ def test_modern_panel_missing_track_echo_requires_exact_player_witness_and_expli
     assert "panel_track_confirmed_by_dom: panelConfirmsRequestedTrack()" in background
     assert "panel_track_identity_source" in outer_validation
     assert r".match(/[\p{L}\p{N}]+/gu)" in background
-    assert re.search(r'source\\s*:\\s*"youtube_transcript_panel"', api)
+    assert re.search(r'source\s*:\s*"youtube_transcript_panel"', api)
     assert 'acquisition_method: capture.source || "youtube_player_timedtext"' in background
