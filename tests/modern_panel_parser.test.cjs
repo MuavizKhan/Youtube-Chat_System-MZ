@@ -73,3 +73,47 @@ test("accepts panel-owned language and kind proof",()=>{
  const p=parseModernPanelTranscript(response(),context({selected_track_evidence:e,selected_track_metadata_proven:true}));
  assert.equal(p.browser_diagnostic.track_identity_source,"modern_panel_selected_language_and_kind");
 });
+
+test("extracts transcript text from populated fallback text containers",()=>{
+ const d=response();
+ const rows=d.content.engagementPanelSectionListRenderer.content.sectionListRenderer.contents[1].itemSectionRenderer.contents;
+ const first=rows[0].macroMarkersPanelItemViewModel.item.timelineItemViewModel.contentItems[0].transcriptSegmentViewModel;
+ first.simpleText="";
+ first.content={runs:[{text:"Intro."}]};
+ const second=rows[1].macroMarkersPanelItemViewModel.item.timelineItemViewModel.contentItems[0].transcriptSegmentViewModel;
+ delete second.simpleText;
+ second.text={simpleText:"Main discussion."};
+ const third=rows[2].macroMarkersPanelItemViewModel.item.timelineItemViewModel.contentItems[0].transcriptSegmentViewModel;
+ delete third.simpleText;
+ third.runs=[{text:"Conclu"},{text:"sion."}];
+ const parsed=parseModernPanelTranscript(d,context());
+ assert.deepEqual(parsed.snippets.map(x=>x.text),["Intro.","Main discussion.","Conclusion."]);
+ assert.equal(parsed.browser_diagnostic.panel_parser,"service_worker_modern_panel_parser_v2");
+});
+
+test("reports bounded structural diagnostics without leaking transcript text when no text can be extracted",()=>{
+ const d=response();
+ const rows=d.content.engagementPanelSectionListRenderer.content.sectionListRenderer.contents[1].itemSectionRenderer.contents;
+ for(const row of rows){
+  const part=row.macroMarkersPanelItemViewModel.item.timelineItemViewModel.contentItems[0].transcriptSegmentViewModel;
+  part.simpleText="";
+  part.content={runs:[{text:""}]};
+  part.text={simpleText:""};
+  part.debugText="PRIVATE_TRANSCRIPT_SENTINEL";
+ }
+ assert.throws(()=>parseModernPanelTranscript(d,context()),error=>{
+  assert.equal(error.errorCode,"TRANSCRIPT_PANEL_INCOMPLETE");
+  const diagnostic=error.browserDiagnostic;
+  assert.equal(diagnostic.reason,"modern_panel_no_usable_transcript_text");
+  assert.equal(diagnostic.section_count,2);
+  assert.equal(diagnostic.row_count,3);
+  assert.equal(diagnostic.timeline_item_count,3);
+  assert.equal(diagnostic.content_item_count,3);
+  assert.equal(diagnostic.recognized_text_fragment_count,0);
+  assert.equal(diagnostic.empty_text_fragment_count,3);
+  assert.ok(Array.isArray(diagnostic.sample_segment_shapes));
+  assert.ok(!JSON.stringify(diagnostic).includes("PRIVATE_TRANSCRIPT_SENTINEL"));
+  assert.ok(!JSON.stringify(diagnostic).includes("Main discussion."));
+  return true;
+ });
+});

@@ -20,7 +20,7 @@ importScripts("modern_panel_parser.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-query-ladder-and-modern-panel-parser-20261225-r30";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-modern-panel-text-extraction-and-diagnostics-20261225-r31";
 const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
@@ -3596,6 +3596,9 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
             failure.errorCode = error?.errorCode || "TRANSCRIPT_PANEL_PARSE_FAILED";
             failure.browserDiagnostic = {
                 ...(capture.browser_diagnostic || {}),
+                parser_error_code: error?.errorCode || "TRANSCRIPT_PANEL_PARSE_FAILED",
+                parser_error_message: String(error?.message || "Modern panel parsing failed.")
+                    .replace(/\s+/g, " ").slice(0, 180),
                 ...(error?.browserDiagnostic || {})
             };
             throw failure;

@@ -4,16 +4,40 @@ const MAX_SEGMENTS=100000,MAX_CHARACTERS=1500000;
 function fail(code,message,diagnostic={}) {
  const error=new Error(message);error.errorCode=code;error.browserDiagnostic=diagnostic;throw error;
 }
-function textOf(value) {
+function textOf(value,depth=0) {
  if(typeof value==="string")return value.trim();
- if(!value||typeof value!=="object")return "";
- if(typeof value.simpleText==="string")return value.simpleText.trim();
- if(typeof value.content==="string")return value.content.trim();
+ if(!value||typeof value!=="object"||depth>6)return "";
+ // YouTube has emitted simpleText, content and text containers across
+ // renderer generations. An empty simpleText must not mask a populated sibling.
+ for(const key of ["simpleText","content","text"]) {
+  if(!Object.prototype.hasOwnProperty.call(value,key))continue;
+  const candidate=textOf(value[key],depth+1);
+  if(candidate)return candidate;
+ }
  if(Array.isArray(value.runs)) {
-  const pieces=value.runs.map(run=>run&&run.text);
+  const pieces=value.runs.map(run=>{
+   if(typeof run?.text==="string")return run.text;
+   return textOf(run?.text,depth+1);
+  });
   if(pieces.every(x=>typeof x==="string"))return pieces.join("").trim();
  }
  return "";
+}
+function keysOf(value) {
+ return value&&typeof value==="object"&&!Array.isArray(value)
+  ?Object.keys(value).sort().slice(0,20):[];
+}
+function shapeOf(value) {
+ if(value===null)return {type:"null"};
+ if(Array.isArray(value))return {type:"array",length:value.length};
+ if(typeof value==="string")return {type:"string",length:value.length,non_empty:value.trim().length>0};
+ if(typeof value==="object")return {type:"object",keys:keysOf(value)};
+ return {type:typeof value};
+}
+function fieldShapesOf(value) {
+ return ["simpleText","content","text","runs","timestamp","style","accessibilityHint"]
+  .filter(key=>Object.prototype.hasOwnProperty.call(value||{},key))
+  .map(field=>({field,shape:shapeOf(value[field])}));
 }
 function clock(value) {
  const m=textOf(value).match(/^(\d+):([0-5]\d)(?::([0-5]\d))?$/);
@@ -60,10 +84,15 @@ function parseModernPanelTranscript(response,context) {
  const duration=Number(context.video_duration_seconds||0);
  if(!Number.isFinite(duration)||duration<=0)fail("TRANSCRIPT_PANEL_DURATION_UNKNOWN","Player duration is unavailable for panel coverage verification.");
  const snippets=[];let prev=-1,chars=0,chapters=0,timestampOnly=0,maxSeekDelta=0;
+ let itemSectionCount=0,rowCount=0,timelineItemCount=0,contentItemCount=0;
+ let transcriptFragmentCount=0,recognizedTextFragmentCount=0,emptyTextFragmentCount=0;
+ const sampleTimelineShapes=[],sampleSegmentShapes=[];
  for(let si=0;si<list.contents.length;si++) {
   const wrapper=list.contents[si]&&list.contents[si].itemSectionRenderer;
   if(!wrapper||typeof wrapper!=="object")fail("TRANSCRIPT_PANEL_PARSE_FAILED","Modern panel contains an unknown section.",{section_index:si});
+  itemSectionCount++;
   const rows=Array.isArray(wrapper.contents)?wrapper.contents:[];
+  rowCount+=rows.length;
   const header=wrapper.header&&wrapper.header.macroMarkersPanelItemViewModel&&wrapper.header.macroMarkersPanelItemViewModel.item;
   if(rows.length===0&&header&&header.timelineChapterViewModel){chapters++;continue;}
   if(!Array.isArray(wrapper.contents))fail("TRANSCRIPT_PANEL_PARSE_FAILED","Modern panel section items are missing.",{section_index:si});
@@ -74,6 +103,10 @@ function parseModernPanelTranscript(response,context) {
    if(item.timelineChapterViewModel){chapters++;continue;}
    const timeline=item.timelineItemViewModel;
    if(!timeline||typeof timeline!=="object")fail("TRANSCRIPT_PANEL_PARSE_FAILED","Modern item has no timeline model.",{section_index:si,item_index:ri});
+   timelineItemCount++;
+   if(sampleTimelineShapes.length<3)sampleTimelineShapes.push({
+    keys:keysOf(timeline),timestamp_shape:shapeOf(timeline.timestamp)
+   });
    const label=textOf(timeline.timestamp),start=clock(label);
    if(start===null||start<prev)fail("TRANSCRIPT_PANEL_PARSE_FAILED","Item-owned timestamp is invalid or out of order.",{section_index:si,item_index:ri,start_seconds:start,previous_start_seconds:prev});
    const endpoint=timeline.onTap&&timeline.onTap.innertubeCommand&&timeline.onTap.innertubeCommand.watchEndpoint;
@@ -87,13 +120,19 @@ function parseModernPanelTranscript(response,context) {
    }
    if(!Array.isArray(timeline.contentItems)||timeline.contentItems.length===0)fail("TRANSCRIPT_PANEL_PARSE_FAILED","Modern item contains no text fragments.",{section_index:si,item_index:ri});
    const parts=[];
+   contentItemCount+=timeline.contentItems.length;
    for(const child of timeline.contentItems) {
     const part=child&&child.transcriptSegmentViewModel;
     if(!part||typeof part!=="object")fail("TRANSCRIPT_PANEL_PARSE_FAILED","Unknown transcript content fragment.",{section_index:si,item_index:ri});
-    const value=textOf(part.simpleText!==undefined?part.simpleText:(part.content!==undefined?part.content:part));
+    transcriptFragmentCount++;
+    if(sampleSegmentShapes.length<3)sampleSegmentShapes.push({
+     wrapper_keys:keysOf(child),segment_keys:keysOf(part),field_shapes:fieldShapesOf(part)
+    });
+    const value=textOf(part);
     const inline=textOf(part.timestamp);
     if((part.style==="TIMELINE_VIEW_STYLE_MODERN_INLINE_TIMESTAMPS"&&inline===label)||value===label){timestampOnly++;continue;}
-    if(value)parts.push(value);
+    if(value){parts.push(value);recognizedTextFragmentCount++;}
+    else emptyTextFragmentCount++;
    }
    const text=parts.join(" ").replace(/\s+/g," ").trim();
    if(!text){timestampOnly++;continue;}
@@ -104,11 +143,21 @@ function parseModernPanelTranscript(response,context) {
    prev=start;
   }
  }
- if(!snippets.length)fail("TRANSCRIPT_PANEL_INCOMPLETE","Modern panel returned no timestamped transcript text.");
+ if(!snippets.length)fail("TRANSCRIPT_PANEL_INCOMPLETE","Modern panel returned no timestamped transcript text.",{
+  reason:"modern_panel_no_usable_transcript_text",
+  section_count:list.contents.length,item_section_count:itemSectionCount,row_count:rowCount,
+  chapter_headers_skipped:chapters,timeline_item_count:timelineItemCount,
+  content_item_count:contentItemCount,transcript_fragment_count:transcriptFragmentCount,
+  recognized_text_fragment_count:recognizedTextFragmentCount,
+  empty_text_fragment_count:emptyTextFragmentCount,
+  timestamp_only_fragment_count:timestampOnly,
+  sample_timeline_shapes:sampleTimelineShapes,
+  sample_segment_shapes:sampleSegmentShapes
+ });
  const coverage=snippets[snippets.length-1].start/duration;
  if(coverage<0.95)fail("TRANSCRIPT_PANEL_INCOMPLETE","Modern panel transcript covers less than 95% of player timeline.",{final_coverage:coverage,required_coverage:0.95,segment_count:snippets.length});
  return {snippets,browser_diagnostic:{
-  panel_parser:"service_worker_modern_panel_parser_v1",
+  panel_parser:"service_worker_modern_panel_parser_v2",
   timestamp_source:"timelineItemViewModel.timestamp",
   seek_timestamp_cross_check:"within_1_second_when_present",
   selected_video_id:selected,
@@ -117,6 +166,10 @@ function parseModernPanelTranscript(response,context) {
   selected_track_metadata_proven:metadataProven,
   segment_count:snippets.length,chapter_headers_skipped:chapters,
   timestamp_only_items_skipped:timestampOnly,maximum_seek_delta_seconds:maxSeekDelta,
+  section_count:list.contents.length,item_section_count:itemSectionCount,row_count:rowCount,
+  timeline_item_count:timelineItemCount,content_item_count:contentItemCount,
+  transcript_fragment_count:transcriptFragmentCount,
+  recognized_text_fragment_count:recognizedTextFragmentCount,
   final_coverage:coverage,required_coverage:0.95
  }};
 }

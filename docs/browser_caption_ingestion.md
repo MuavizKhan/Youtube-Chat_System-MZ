@@ -649,3 +649,36 @@ first/last timestamp deltas <=15s, route `youtube_transcript_panel`,
 >=95% panel timeline coverage, exact staged/index fingerprint and successful
 index validation. No frozen corpus, duration, route or transcript acceptance
 threshold is relaxed.
+
+### r31 modern-panel text extraction and redacted parser diagnostics (2026-12-25; extension 1.5.23)
+
+The r30 live intake captured modern `get_panel` responses and passed them to the
+worker parser, but repeated panel attempts ended with
+`TRANSCRIPT_PANEL_INCOMPLETE` and no usable timestamped text. The earlier
+empty-transcript branch emitted no parser diagnostics, and the worker replaced
+the parser's message with a generic error, so the intake report could not
+distinguish an empty transcript section from an unrecognized text container.
+
+r31 makes the parser try `simpleText`, `content`, and `text` independently,
+including nested rendered-text and `runs` containers. A blank `simpleText`
+no longer masks a populated sibling representation. Extraction remains limited
+to the transcript-segment model; the parser does not scrape arbitrary response
+text. If no timestamped text is found, the diagnostic now records only section,
+row, timeline-item and fragment counts plus bounded object-key/value-shape
+samples. Caption values are never copied into diagnostics. The service worker
+also preserves the parser error code and static message with that diagnostic.
+
+No video/track identity, panel provenance, exact player-witness match,
+99.5% ordered five-gram witness, 95% timeline coverage, transcript-size,
+language/track, route, domain, channel, style, namespace, model, chunking,
+index fingerprint, reuse/hash or 30-case corpus rule is changed. The existing
+panel response still must independently prove its exact track or pass the
+transient player-witness comparison before any transcript is staged.
+
+Extension version: `1.5.23`; background build:
+`phase14-1-modern-panel-text-extraction-and-diagnostics-20261225-r31`.
+The timed-text interceptor remains its separately versioned r8 build.
+
+**Live verification is still required.** Reload the extension and rerun the
+single-slot panel probes before resuming bulk intake. A code/test pass is not
+evidence of a successful live YouTube capture or a completed 30/30 corpus.
