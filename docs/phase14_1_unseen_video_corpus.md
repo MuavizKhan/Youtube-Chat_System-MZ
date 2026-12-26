@@ -1034,7 +1034,7 @@ The first full CI run surfaced three narrowly scoped issues in the new Arabic
 classifier tests. Arabic token boundaries now distinguish Arabic letters from
 Arabic-block punctuation, so an Arabic question mark after a sales phrase
 does not invalidate the phrase boundary. The science lexicon also recognizes
-the definite-article form \`الذكاء الاصطناعي\` in addition to \`ذكاء اصطناعي\`.
+the definite-article form `الذكاء الاصطناعي` in addition to `ذكاء اصطناعي`.
 Tests now correctly treat an absent education clue as absent evidence rather
 than expecting a synthetic matched-clue record.
 
@@ -1042,3 +1042,25 @@ These changes preserve fail-closed behavior when a title contains both a
 specific sales subject and an explicit science/technology subject. They do not
 change caption, route, duration, timeline, channel, track, indexing, or
 acceptance requirements.
+
+
+### Subtitles/CC-prefiltered manual-track discovery (2026-12-26)
+
+The subsequent 27/30 intake report produced 108 Hindi and 150 Arabic unique
+candidates, but all 71 inspected language-present caption inventories exposed
+only generated `asr` tracks; the other four inspected candidates exposed no
+requested-language track. Textual query variants alone were therefore not
+filtering the candidate pool toward manually captioned videos.
+
+Manual-track searches now apply YouTube's native Subtitles/CC feature filter.
+For medium slots, the search combines that feature filter with each native
+duration bucket; short slots use Subtitles/CC alone. This is strictly a
+discovery prefilter: the player must still expose the requested language with
+`kind` absent/empty, and the caption timestamps must still satisfy the exact
+slot timeline. A CC search result is never accepted without player-side proof.
+
+Generated-track searches do not use the Subtitles/CC filter and retain their
+existing duration discovery behavior. Each candidate-discovery report entry
+and each query attempt now records whether the CC filter was applied. No corpus
+quotas, track identity checks, route coverage, timeline thresholds, transcript
+witness thresholds, or indexing/retrieval/generation safeguards have changed.

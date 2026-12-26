@@ -84,6 +84,11 @@ DURATION_FILTER_TAIL_TOLERANCE_SECONDS = 10
 # '=' padding to be double-escaped in the final search URL.
 YOUTUBE_MEDIUM_DURATION_FILTER = "EgIYAw%3D%3D"
 YOUTUBE_LONG_DURATION_FILTER = "EgIYAg%3D%3D"
+# YouTube's Subtitles/CC feature filter. Combined tokens apply both the
+# duration bucket and Subtitles/CC in one native search filter.
+YOUTUBE_SUBTITLES_FILTER = "EgIoAQ%3D%3D"
+YOUTUBE_MEDIUM_SUBTITLES_FILTER = "EgQYAygB%3D%3D"
+YOUTUBE_LONG_SUBTITLES_FILTER = "EgQYAigB%3D%3D"
 # Only the new r11 code is a stable "no UI" result. The r10
 # NO_TRANSCRIPT_PANEL classification was ambiguous because its sole-expanded-
 # panel fallback could mistake unrelated panels for the transcript.
@@ -302,17 +307,26 @@ def build_youtube_search_url(
     *,
     long_only: bool = False,
     medium_only: bool = False,
+    subtitles_only: bool = False,
 ) -> str:
-    """Build a YouTube search URL with an optional native duration hint.
+    """Build a YouTube search URL with optional duration and caption filters.
 
-    YouTube currently exposes 3-20 minute and over-20-minute filters. Medium
-    corpus slots query both buckets because the acceptance band is 10-30
-    minutes. The active player and caption timestamps remain authoritative.
+    Manual-track discovery uses YouTube's Subtitles/CC feature filter. For
+    medium corpus slots it is combined with each native duration bucket; the
+    active player still decides exact language and manual/generated kind, and
+    caption timestamps remain authoritative for timeline acceptance.
     """
     if long_only and medium_only:
         raise ValueError("A YouTube search cannot request two duration filters at once.")
     parameters = {"search_query": query, "hl": "en"}
-    if long_only:
+    if subtitles_only:
+        if long_only:
+            parameters["sp"] = YOUTUBE_LONG_SUBTITLES_FILTER
+        elif medium_only:
+            parameters["sp"] = YOUTUBE_MEDIUM_SUBTITLES_FILTER
+        else:
+            parameters["sp"] = YOUTUBE_SUBTITLES_FILTER
+    elif long_only:
         parameters["sp"] = YOUTUBE_LONG_DURATION_FILTER
     elif medium_only:
         parameters["sp"] = YOUTUBE_MEDIUM_DURATION_FILTER
@@ -1173,11 +1187,13 @@ def discover_candidates(
     *,
     long_only: bool = False,
     medium_only: bool = False,
+    subtitles_only: bool = False,
 ) -> list[dict[str, str]]:
     search_url = build_youtube_search_url(
         query,
         long_only=long_only,
         medium_only=medium_only,
+        subtitles_only=subtitles_only,
     )
     page.goto(search_url, wait_until="domcontentloaded", timeout=45000)
     _dismiss_consent(page)
@@ -1259,6 +1275,8 @@ def discover_candidates_for_timeline(
     query: str,
     limit: int,
     timeline_class: str,
+    *,
+    subtitles_only: bool = False,
 ) -> list[dict[str, str]]:
     """Merge native duration buckets that can contain a timeline slot.
 
@@ -1292,6 +1310,7 @@ def discover_candidates_for_timeline(
                 limit,
                 medium_only=(mode == "medium"),
                 long_only=(mode == "long"),
+                subtitles_only=subtitles_only,
             )
         except Exception as error:
             # A no-results page for one bucket must not suppress the other
@@ -1321,6 +1340,7 @@ def discover_candidates_for_queries(
     timeline_class: str,
     *,
     diversify_queries: bool = False,
+    subtitles_only: bool = False,
 ) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     """Continue independent searches; optionally round-robin their unique results."""
     if not queries: raise ValueError("At least one candidate discovery query is required.")
@@ -1337,9 +1357,14 @@ def discover_candidates_for_queries(
         if not diversify_queries and len(candidates) >= limit:
             break
         try:
-            rows = discover_candidates_for_timeline(
-                page, query, per_query_limit, timeline_class
-            )
+            if subtitles_only:
+                rows = discover_candidates_for_timeline(
+                    page, query, per_query_limit, timeline_class, subtitles_only=True
+                )
+            else:
+                rows = discover_candidates_for_timeline(
+                    page, query, per_query_limit, timeline_class
+                )
         except Exception as error:
             attempts.append({
                 "query": query,
@@ -1369,6 +1394,7 @@ def discover_candidates_for_queries(
             "query": query,
             "candidate_count": len(rows),
             "unique_candidates_added": added,
+            "subtitles_cc_filter": subtitles_only,
             "status": "results" if rows else "empty",
         })
     if diversify_queries:
@@ -2017,6 +2043,7 @@ def run_automated_intake(
                             max_results_per_search,
                             timeline_class,
                             diversify_queries=not expected_generated,
+                            subtitles_only=not expected_generated,
                         )
                     )
                     if not candidate_cache[query_key]:
@@ -2525,6 +2552,7 @@ def run_automated_intake(
                 "candidate_discovery": [
                     {"language":key[0],"content_domain":key[1],"timeline_class":key[2],
                      "caption_track_variant":"generated" if key[3] else "manual",
+                     "subtitles_cc_filter":not key[3],
                      "query_attempts":value,"unique_candidate_count":len(candidate_cache.get(key,[]))}
                     for key,value in sorted(candidate_discovery_attempts.items())
                 ],

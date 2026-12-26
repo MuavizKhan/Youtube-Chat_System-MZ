@@ -231,11 +231,21 @@ def test_youtube_search_url_uses_current_double_encoded_duration_filters():
     long_url = intake.build_youtube_search_url("Arabic full news", long_only=True)
     medium_url = intake.build_youtube_search_url("Arabic medium news", medium_only=True)
     unfiltered_url = intake.build_youtube_search_url("Arabic news")
+    subtitles_url = intake.build_youtube_search_url("Hindi interview", subtitles_only=True)
+    medium_subtitles_url = intake.build_youtube_search_url(
+        "Arabic business", medium_only=True, subtitles_only=True
+    )
+    long_subtitles_url = intake.build_youtube_search_url(
+        "Arabic business", long_only=True, subtitles_only=True
+    )
 
     assert "sp=EgIYAg%253D%253D" in long_url
     assert parse_qs(urlparse(long_url).query)["sp"] == ["EgIYAg%3D%3D"]
     assert "sp=EgIYAw%253D%253D" in medium_url
     assert parse_qs(urlparse(medium_url).query)["sp"] == ["EgIYAw%3D%3D"]
+    assert parse_qs(urlparse(subtitles_url).query)["sp"] == ["EgIoAQ%3D%3D"]
+    assert parse_qs(urlparse(medium_subtitles_url).query)["sp"] == ["EgQYAygB%3D%3D"]
+    assert parse_qs(urlparse(long_subtitles_url).query)["sp"] == ["EgQYAigB%3D%3D"]
     assert "sp" not in parse_qs(urlparse(unfiltered_url).query)
     assert parse_qs(urlparse(long_url).query)["search_query"] == ["Arabic full news"]
 
@@ -243,8 +253,10 @@ def test_youtube_search_url_uses_current_double_encoded_duration_filters():
 def test_medium_candidates_merge_three_to_twenty_and_over_twenty_searches(monkeypatch):
     calls = []
 
-    def fake_discover(_page, _query, _limit, *, long_only=False, medium_only=False):
-        calls.append((medium_only, long_only))
+    def fake_discover(
+        _page, _query, _limit, *, long_only=False, medium_only=False, subtitles_only=False
+    ):
+        calls.append((medium_only, long_only, subtitles_only))
         if medium_only:
             return [
                 {"video_id": "medium_bucket", "video_url": "https://www.youtube.com/watch?v=medium_bucket"},
@@ -259,7 +271,7 @@ def test_medium_candidates_merge_three_to_twenty_and_over_twenty_searches(monkey
 
     monkeypatch.setattr(intake, "discover_candidates", fake_discover)
     candidates = intake.discover_candidates_for_timeline(object(), "Arabic news", 100, "medium")
-    assert calls == [(True, False), (False, True)]
+    assert calls == [(True, False, False), (False, True, False)]
     assert [item["video_id"] for item in candidates] == [
         "medium_bucket", "duplicate_id", "over_twenty"
     ]
@@ -269,8 +281,10 @@ def test_medium_candidates_merge_three_to_twenty_and_over_twenty_searches(monkey
 def test_medium_candidates_continue_to_second_bucket_when_first_bucket_errors(monkeypatch):
     calls = []
 
-    def fake_discover(_page, _query, _limit, *, long_only=False, medium_only=False):
-        calls.append((medium_only, long_only))
+    def fake_discover(
+        _page, _query, _limit, *, long_only=False, medium_only=False, subtitles_only=False
+    ):
+        calls.append((medium_only, long_only, subtitles_only))
         if medium_only:
             raise RuntimeError("YouTube reported no results in the 3-20 minute bucket")
         if long_only:
@@ -285,7 +299,7 @@ def test_medium_candidates_continue_to_second_bucket_when_first_bucket_errors(mo
         object(), "Arabic news", 100, "medium"
     )
 
-    assert calls == [(True, False), (False, True)]
+    assert calls == [(True, False, False), (False, True, False)]
     assert [item["video_id"] for item in candidates] == ["over_twenty"]
 
 
@@ -314,12 +328,14 @@ def test_non_medium_timeline_discovery_uses_only_its_duration_mode(
     monkeypatch, timeline_class, expected_calls
 ):
     calls = []
-    def fake_discover(_page, _query, _limit, *, long_only=False, medium_only=False):
-        calls.append((medium_only, long_only))
+    def fake_discover(
+        _page, _query, _limit, *, long_only=False, medium_only=False, subtitles_only=False
+    ):
+        calls.append((medium_only, long_only, subtitles_only))
         return []
     monkeypatch.setattr(intake, "discover_candidates", fake_discover)
     assert intake.discover_candidates_for_timeline(object(), "query", 10, timeline_class) == []
-    assert calls == expected_calls
+    assert calls == [(medium, long, False) for medium, long in expected_calls]
 
 @pytest.mark.parametrize(
     ("value", "expected"),
@@ -1534,3 +1550,54 @@ def test_manual_caption_search_variants_are_added_only_for_manual_slots():
     assert "العلوم الإدارية وإدارة الأعمال باللغة العربية مع ترجمة نصية" in arabic_manual
     assert not any("उपशीर्षक" in query or "captions" in query for query in hindi_generated)
     assert not any("ترجمة" in query or "تسميات توضيحية" in query for query in arabic_generated)
+
+
+def test_manual_timeline_search_applies_subtitles_cc_filter_to_both_medium_buckets(monkeypatch):
+    calls = []
+
+    def fake_discover(
+        _page,
+        _query,
+        _limit,
+        *,
+        long_only=False,
+        medium_only=False,
+        subtitles_only=False,
+    ):
+        calls.append((medium_only, long_only, subtitles_only))
+        return []
+
+    monkeypatch.setattr(intake, "discover_candidates", fake_discover)
+    intake.discover_candidates_for_timeline(
+        object(),
+        "Arabic business",
+        20,
+        "medium",
+        subtitles_only=True,
+    )
+    assert calls == [(True, False, True), (False, True, True)]
+
+
+def test_manual_query_discovery_forwards_subtitles_filter_only_when_requested(monkeypatch):
+    calls = []
+
+    def fake_timeline(_page, query, _limit, timeline_class, *, subtitles_only=False):
+        calls.append((query, timeline_class, subtitles_only))
+        return [{
+            "video_id": "A0000000001",
+            "video_url": "https://www.youtube.com/watch?v=A0000000001",
+        }]
+
+    monkeypatch.setattr(intake, "discover_candidates_for_timeline", fake_timeline)
+    candidates, attempts = intake.discover_candidates_for_queries(
+        object(),
+        ["Hindi interview"],
+        1,
+        "short",
+        diversify_queries=True,
+        subtitles_only=True,
+    )
+
+    assert calls == [("Hindi interview", "short", True)]
+    assert candidates[0]["video_id"] == "A0000000001"
+    assert attempts[0]["subtitles_cc_filter"] is True
