@@ -1638,7 +1638,7 @@ def test_arabic_sales_history_subject_is_not_treated_as_a_superlative_modifier()
         ),
         (
             "TEDxNJIT - Donald Doane - The Science of Sales",
-            "unique_title_match",
+            "specific_business_title_match",
         ),
     ],
 )
