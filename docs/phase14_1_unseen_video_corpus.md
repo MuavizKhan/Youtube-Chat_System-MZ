@@ -983,3 +983,46 @@ evidence.
 This correction changes only metadata-domain evidence ranking. It does not
 change query construction, caption verification, track variant, timeline,
 route, channel, style, index, or corpus acceptance requirements.
+
+
+### Manual-track recovery and Arabic business-title correction (2026-12-26)
+
+The 27/30 intake run left three manual-caption slots: Hindi short interview
+(U14-14) and Arabic medium business/workplace (U14-22 and U14-28). The report
+showed that many candidates exposed only generated \`asr\` tracks, while the
+manual-track requirement remained exact. Candidate search now adds a small,
+language/domain/timeline-specific set of caption/subtitle discovery phrases
+only for manual-track slots. These terms are ranking hints; the runner still
+requires the exact requested-language track with \`kind\` absent or empty.
+Generated tracks are never accepted as manual.
+
+Manual-slot search uses round-robin collection across the query variants, so
+one broad query cannot consume the candidate limit before targeted phrases
+are tried. Candidate-pool cache identity includes the expected track variant,
+preventing generated-track searches from reusing a manual-track candidate pool
+or vice versa. The report records the variant used for each discovery pool.
+Failed player inspections remain run-scoped and retryable in a later process.
+
+Arabic title evidence is more phrase-aware for sales and administrative
+business content. It recognizes \`فن البيع\`, \`المبيعات\`, sales roles and
+management, and \`العلوم الإدارية\` as specific business-topic evidence.
+The culture lexicon no longer reads \`فن البيع\` or English \`Art of Selling\`
+as an arts topic; the science lexicon excludes administrative-science phrases
+while preserving ordinary science titles. Arabic education clues require
+whole lexical tokens, preventing the verb \`تدرس\` inside a business title
+from matching the standalone lesson clue \`درس\`.
+
+The Hindi short-interview query plan now includes more focused Hindi
+short-interview and guest-conversation phrases, alongside manual-caption
+discovery terms. Genuine competing title evidence continues to fail closed.
+Role labels and generic channel-description boilerplate are not promoted to
+domain evidence.
+
+These changes affect only candidate discovery and metadata-domain
+classification. The 30-case language/domain/track/timeline matrix, manual vs
+generated track checks, route quotas, transcript-panel coverage, ordered
+five-token witness threshold, channel and style requirements, embedding
+configuration, namespace, chunking, indexing safeguards, and frozen
+retrieval/generation behavior remain unchanged. Live intake and independent
+30/30 acceptance are still required; PR #200 must remain draft until both
+pass.

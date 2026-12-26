@@ -1423,3 +1423,111 @@ def test_founder_interview_with_explicit_business_subject_is_business_domain():
     )
     assert evidence["domain"] == "business_workplace"
     assert evidence["reason"] == "specific_business_title_match"
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        (
+            "The Art of Selling | فن البيع مع صلاح أبو المجد",
+            "business_workplace",
+        ),
+        (
+            "المبيعات_ Sales Part 2 || أربيا بيزنس للعلوم الادارية || الدكتور إبراهيم أبوالسعود",
+            "business_workplace",
+        ),
+        (
+            "المبيعات_ Sales Part 1 || أربيا بيزنس للعلوم الادارية || الدكتور إبراهيم أبوالسعود",
+            "business_workplace",
+        ),
+        (
+            "كيف تدرس السوق والمنافسين لتنمية مبيعاتك - مع عمر معتز General Manager For NymCard #145",
+            "business_workplace",
+        ),
+        (
+            "هل مدير المبيعات يبيع بنفسه للعملاء المهمين؟ | عيادة الشركات",
+            "business_workplace",
+        ),
+        (
+            "مندوب المبيعات مش مجرد بائع | الحلقة الأولى من كورس مندوب المبيعات",
+            "business_workplace",
+        ),
+        (
+            "هل انتهى عصر رجل المبيعات؟",
+            "business_workplace",
+        ),
+    ],
+)
+def test_arabic_sales_and_administrative_science_titles_are_business_domain(title, expected):
+    evidence = intake.infer_content_domain_evidence(title, "")
+    assert evidence["domain"] == expected
+    assert evidence["source"] == "title"
+    assert evidence["reason"] == "specific_business_title_match"
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("فن الرسم والتصوير", "culture_history_arts"),
+        ("العلوم الطبيعية في العالم", "science_technology"),
+        ("تعلم الإكسل من البداية إلى الاحتراف", "education_tutorials"),
+    ],
+)
+def test_arabic_domain_lexicon_keeps_non_business_controls(title, expected):
+    evidence = intake.infer_content_domain_evidence(title, "")
+    assert evidence["domain"] == expected
+    assert evidence["source"] == "title"
+
+
+def test_arabic_study_verb_does_not_create_education_clue_inside_business_title():
+    title = "كيف تدرس السوق والمنافسين لتنمية مبيعاتك"
+    evidence = intake.infer_content_domain_evidence(title, "")
+    assert evidence["domain"] == "business_workplace"
+    education = next(
+        item for item in evidence["matched_clues"]
+        if item["domain"] == "education_tutorials"
+    )
+    assert education["title_clues"] == []
+
+
+def test_sales_and_ai_title_keeps_competing_science_evidence_ambiguous():
+    evidence = intake.infer_content_domain_evidence(
+        "هل انتهى عصر رجل المبيعات؟ | كيف غير الذكاء الاصطناعي والجيل Z قواعد البيع القديمة",
+        "",
+    )
+    assert evidence["domain"] is None
+    assert evidence["reason"] == "ambiguous_title_matches"
+
+
+def test_manual_caption_search_variants_are_added_only_for_manual_slots():
+    hindi_manual = intake.build_candidate_search_queries(
+        "hi",
+        "interviews_podcasts",
+        "short",
+        expected_generated=False,
+    )
+    arabic_manual = intake.build_candidate_search_queries(
+        "ar",
+        "business_workplace",
+        "medium",
+        expected_generated=False,
+    )
+    hindi_generated = intake.build_candidate_search_queries(
+        "hi",
+        "interviews_podcasts",
+        "short",
+        expected_generated=True,
+    )
+    arabic_generated = intake.build_candidate_search_queries(
+        "ar",
+        "business_workplace",
+        "medium",
+        expected_generated=True,
+    )
+
+    assert "हिंदी साक्षात्कार उपशीर्षक 10 मिनट" in hindi_manual
+    assert "हिंदी विशेष बातचीत लघु इंटरव्यू हिंदी captions" in hindi_manual
+    assert "إدارة المبيعات والتسويق بالعربية مع ترجمة عربية 10 إلى 30 دقيقة" in arabic_manual
+    assert "العلوم الإدارية وإدارة الأعمال باللغة العربية مع ترجمة نصية" in arabic_manual
+    assert not any("उपशीर्षक" in query or "captions" in query for query in hindi_generated)
+    assert not any("ترجمة" in query or "تسميات توضيحية" in query for query in arabic_generated)

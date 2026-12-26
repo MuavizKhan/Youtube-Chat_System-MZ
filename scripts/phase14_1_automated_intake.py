@@ -148,6 +148,9 @@ SEARCH_QUERY_VARIANTS: dict[tuple[str,str,str],tuple[str,...]] = {
     ("hi","interviews_podcasts","short"): (
         "Hindi short guest interview बातचीत साक्षात्कार पूरा इंटरव्यू",
         "Hindi expert interview short episode podcast बातचीत",
+        "हिंदी में विशेष बातचीत साक्षात्कार 10 मिनट",
+        "हिंदी लघु साक्षात्कार लेखक कलाकार खिलाड़ी से बातचीत",
+        "Hindi short interview with guest Hindi conversation interview clip",
     ),
     ("hi","interviews_podcasts","long"): (
         "Hindi full episode interview podcast guest बातचीत पूरा इंटरव्यू 30 मिनट",
@@ -180,6 +183,22 @@ SEARCH_QUERY_VARIANTS: dict[tuple[str,str,str],tuple[str,...]] = {
         "وثائقي تاريخي عربي ساعة كاملة",
     ),
 }
+
+# Publisher-uploaded tracks are required for these Phase 14.1 slot profiles.
+# These search phrases are discovery hints only; player track identity is authoritative.
+MANUAL_TRACK_SEARCH_QUERY_VARIANTS: dict[tuple[str, str, str], tuple[str, ...]] = {
+    ("hi", "interviews_podcasts", "short"): (
+        "हिंदी साक्षात्कार उपशीर्षक 10 मिनट",
+        "हिंदी विशेष बातचीत लघु इंटरव्यू हिंदी captions",
+        "लेखक कलाकार खिलाड़ी से छोटी हिंदी बातचीत साक्षात्कार",
+    ),
+    ("ar", "business_workplace", "medium"): (
+        "إدارة المبيعات والتسويق بالعربية مع ترجمة عربية 10 إلى 30 دقيقة",
+        "الموارد البشرية وإدارة الشركات بالعربية تسميات توضيحية",
+        "العلوم الإدارية وإدارة الأعمال باللغة العربية مع ترجمة نصية",
+    ),
+}
+
 
 
 # Non-education slots should not inherit lesson/tutorial vocabulary from the
@@ -256,13 +275,23 @@ def build_candidate_search_query(
 
 
 
-def build_candidate_search_queries(language: str, domain: str, timeline_class: str) -> list[str]:
+def build_candidate_search_queries(
+    language: str,
+    domain: str,
+    timeline_class: str,
+    *,
+    expected_generated: bool | None = None,
+) -> list[str]:
     """Return independent discovery phrases; none of them define admission."""
     primary=build_candidate_search_query(language,domain,timeline_class)
     variants=SEARCH_QUERY_VARIANTS.get((language,domain,timeline_class),())
+    manual_variants=(
+        MANUAL_TRACK_SEARCH_QUERY_VARIANTS.get((language,domain,timeline_class),())
+        if expected_generated is False else ()
+    )
     base=SEARCH_QUERIES.get((language,domain),"")
     result=[]
-    for query in (primary,*variants,base):
+    for query in (primary,*variants,*manual_variants,base):
         cleaned=re.sub(r"\s+"," ",str(query or "")).strip()
         if cleaned and cleaned not in result: result.append(cleaned)
     return result
@@ -335,16 +364,19 @@ DOMAIN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"science|technology|\btech\b|artificial intelligence|\bAI\b|"
             r"physics|chemistry|biology|space|computer|programming|"
             r"विज्ञान|तकनीक|टेक्नोलॉजी|कंप्यूटर|अंतरिक्ष|"
-            r"علوم|تكنولوجيا|تقنية|ذكاء اصطناعي|فيزياء|كيمياء",
+            r"تكنولوجيا|تقنية|ذكاء اصطناعي|فيزياء|كيمياء|"
+            + ARABIC_WORD_BOUNDARY_LEFT
+            + r"(?:و|ب|ل|ك)?(?:ال)?علوم(?!\s+(?:الإدارية|الادارية|إدارية|ادارية|الإدارة|الادارة))"
+            + ARABIC_WORD_BOUNDARY_RIGHT,
             re.IGNORECASE,
         ),
     ),
     (
         "business_workplace",
         re.compile(
-            r"business|workplace|career|economy|finance|entrepreneur|startup|market|"
+            r"business|workplace|career|economy|finance|entrepreneur|startup|market|sales|selling|"
             r"व्यापार|व्यवसाय|करियर|अर्थव्यवस्था|वित्त|नौकरी|स्टार्टअप|"
-            r"الأعمال|اقتصاد|وظائف|ريادة|سوق|شركة|"
+            r"الأعمال|اقتصاد|وظائف|ريادة|سوق|شركة|المبيعات|مبيعات|البيع|"
             + ARABIC_WORD_BOUNDARY_LEFT
             + r"(?:المال|أموال|مالية|مال(?:ية|يات|ه|ها|هم)?)"
             + ARABIC_WORD_BOUNDARY_RIGHT,
@@ -354,12 +386,12 @@ DOMAIN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "culture_history_arts",
         re.compile(
-            r"\bhistory\b|\bhistorical\b|\bculture\b|\barts?\b|"
+            r"\bhistory\b|\bhistorical\b|\bculture\b|\bart\b(?!\s+of\s+(?:selling|sales)\b)|\barts\b|"
             r"\bmusic\b|\bliterature\b|\bfilm\b|\bcinema\b|"
             r"\bdocumentary\b|\bcivilization\b|\bancient\b|\bbiography\b|"
             r"इतिहास|संस्कृति|कला|संगीत|साहित्य|फिल्म|सभ्यता|"
             + ARABIC_WORD_BOUNDARY_LEFT
-            + r"(?:تاريخ|تاريخي|تاريخية|التاريخ|التاريخي|التاريخية|ثقافة|ثقافي|ثقافية|الثقافة|الثقافي|الثقافية|فنون|فن|الفنون|الفن|موسيقى|الموسيقى|أدب|الأدب|سينما|السينما|حضارات|حضارة|الحضارات|الحضارة|وثائقي|وثائقية|الوثائقي|الوثائقية|الأندلس|الاندلس|أندلس|اندلس|الممالك\s+(?:المنسية|القديمة)|ممالك\s+(?:العرب|العربية القديمة)|سبأ|كندة|الحيرة|بلاد\s+الحجاز|تاريخ\s+الحجاز|حضارتهم|حضارتنا|حضارتها)"
+            + r"(?:تاريخ|تاريخي|تاريخية|التاريخ|التاريخي|التاريخية|ثقافة|ثقافي|ثقافية|الثقافة|الثقافي|الثقافية|فنون|الفنون|(?:ال)?فن(?!\s+البيع)|موسيقى|الموسيقى|أدب|الأدب|سينما|السينما|حضارات|حضارة|الحضارات|الحضارة|وثائقي|وثائقية|الوثائقي|الوثائقية|الأندلس|الاندلس|أندلس|اندلس|الممالك\s+(?:المنسية|القديمة)|ممالك\s+(?:العرب|العربية القديمة)|سبأ|كندة|الحيرة|بلاد\s+الحجاز|تاريخ\s+الحجاز|حضارتهم|حضارتنا|حضارتها)"
             + ARABIC_WORD_BOUNDARY_RIGHT,
             re.IGNORECASE,
         ),
@@ -369,7 +401,9 @@ DOMAIN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             r"tutorial|course|lesson|lecture|class|learn|how to|explained|"
             r"शिक्षा|पाठ|सीखें|ट्यूटोरियल|कोर्स|कक्षा|"
-            r"تعليم|درس|تعلم|دورة|شرح|محاضرة",
+            + ARABIC_WORD_BOUNDARY_LEFT
+            + r"(?:و|ب|ل|ك)?(?:ال)?(?:تعليم|درس|دروس|تعلم|تتعلم|يتعلم|نتعلم|دورة|دورات|شرح|محاضرة|محاضرات)"
+            + ARABIC_WORD_BOUNDARY_RIGHT,
             re.IGNORECASE,
         ),
     ),
@@ -401,13 +435,16 @@ SPECIFIC_BUSINESS_TITLE_PATTERN = re.compile(
     r"business\s+meetings?|salary|salaries|management|"
     r"clients?\s+at\s+work|new\s+job|job\s+skills?|"
     r"employment|corporate(?:\s+communication)?|office\s+communication|"
-    r"professional\s+communication|sales\s+negotiation|"
+    r"professional\s+communication|sales\s+negotiation|sales|selling|"
     r"human\s+resources|business\s+leadership)\b|"
     r"कार्यस्थल|नौकरी|रोजगार|वेतन|प्रबंधन|व्यवसाय|व्यापार|कार्यालय|"
     r"कॉर्पोरेट|बिक्री|कर्मचारी|"
     + ARABIC_WORD_BOUNDARY_LEFT
-    + r"(?:سوق\s+العمل|البحث\s+عن\s+عمل|إدارة\s+(?:الأعمال|الشركات)|"
-    r"ريادة\s+الأعمال|الموارد\s+البشرية|مهارات\s+البيع|"
+    + r"(?:فن\s+البيع|المبيعات|مبيعات(?:ك|ه|ها|هم)?|مدير\s+المبيعات|مندوب\s+المبيعات|رجل\s+المبيعات|"
+    r"إدارة\s+المبيعات|ادارة\s+المبيعات|تنمية\s+المبيعات|زيادة\s+المبيعات|مهارات\s+البيع|"
+    r"للعلوم\s+(?:الإدارية|الادارية)|(?:ال)?علوم\s+(?:الإدارية|الادارية)|"
+    r"سوق\s+العمل|البحث\s+عن\s+عمل|إدارة\s+(?:الأعمال|الشركات)|"
+    r"ريادة\s+الأعمال|الموارد\s+البشرية|"
     r"سلاسل\s+الإمداد|(?:القطاع\s+)?اللوجستي(?:ة)?|"
     r"وظيفة|وظائف|التوظيف|المدراء\s+الماليين|مدير\s+مالي|مديرة\s+مالية|"
     r"المال|اقتصاد(?:ي|ية)?|بزنس|الأعمال)"
@@ -1880,8 +1917,8 @@ def run_automated_intake(
         for case in cases
         if isinstance(case, dict) and case.get("candidate_status") == "accepted"
     }
-    candidate_cache: dict[tuple[str, str, str], list[dict[str, str]]] = {}
-    candidate_discovery_attempts: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    candidate_cache: dict[tuple[str, str, str, bool], list[dict[str, str]]] = {}
+    candidate_discovery_attempts: dict[tuple[str, str, str, bool], list[dict[str, Any]]] = {}
     info_cache: dict[str, dict[str, Any]] = {}
     # Run-scoped negative cache: failed player inspections are retried in the
     # next process, but not repeated for a shared candidate pool in this run.
@@ -1947,7 +1984,8 @@ def run_automated_intake(
                 language = slot["expected_language_code"]
                 domain = slot["content_domain"]
                 timeline_class = str(slot["expected_timeline_class"])
-                query_key = (language, domain, timeline_class)
+                expected_generated = slot["expected_generated"] is True
+                query_key = (language, domain, timeline_class, expected_generated)
                 slot_capture_method = required_capture_method(language, route_counts)
                 prior_excluded_ids = load_prior_candidate_exclusions(
                     REPORT_DIRECTORY,
@@ -1960,7 +1998,12 @@ def run_automated_intake(
                 slot_excluded_ids = explicit_excluded_video_ids | prior_excluded_ids
                 if query_key not in candidate_cache:
                     try:
-                        queries=build_candidate_search_queries(language,domain,timeline_class)
+                        queries=build_candidate_search_queries(
+                            language,
+                            domain,
+                            timeline_class,
+                            expected_generated=expected_generated,
+                        )
                     except ValueError as error:
                         slot_failures.append(f"{slot['case_id']}: {error}")
                         continue
@@ -1970,7 +2013,7 @@ def run_automated_intake(
                             queries,
                             max_results_per_search,
                             timeline_class,
-                            diversify_queries=query_key == ("ar", "culture_history_arts", "long"),
+                            diversify_queries=not expected_generated,
                         )
                     )
                     if not candidate_cache[query_key]:
@@ -2478,6 +2521,7 @@ def run_automated_intake(
                 ),
                 "candidate_discovery": [
                     {"language":key[0],"content_domain":key[1],"timeline_class":key[2],
+                     "caption_track_variant":"generated" if key[3] else "manual",
                      "query_attempts":value,"unique_candidate_count":len(candidate_cache.get(key,[]))}
                     for key,value in sorted(candidate_discovery_attempts.items())
                 ],
