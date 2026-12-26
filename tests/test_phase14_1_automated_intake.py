@@ -1624,6 +1624,53 @@ def test_arabic_sales_history_subject_is_not_treated_as_a_superlative_modifier()
     )
 
 
+
+@pytest.mark.parametrize(
+    ("title", "expected_reason"),
+    [
+        (
+            "The Art of Marketing — for Good | Raja Rajamannar | TED",
+            "unique_title_match",
+        ),
+        (
+            "How Great Leaders Inspire Action | Simon Sinek | TED",
+            "specific_business_title_match",
+        ),
+        (
+            "TEDxNJIT - Donald Doane - The Science of Sales",
+            "unique_title_match",
+        ),
+    ],
+)
+def test_reported_english_business_talk_titles_resolve_to_business_domain(
+    title,
+    expected_reason,
+):
+    evidence = intake.infer_content_domain_evidence(
+        title,
+        "TED publishes talks across science, culture, education and business.",
+    )
+    assert evidence["domain"] == "business_workplace"
+    assert evidence["source"] == "title"
+    assert evidence["reason"] == expected_reason
+
+
+@pytest.mark.parametrize(
+    ("title", "expected_domain"),
+    [
+        ("The Art of Painting | TED", "culture_history_arts"),
+        ("The Science of Climate Change | TED", "science_technology"),
+    ],
+)
+def test_contextual_art_and_science_exceptions_keep_non_business_controls(
+    title,
+    expected_domain,
+):
+    evidence = intake.infer_content_domain_evidence(title, "")
+    assert evidence["domain"] == expected_domain
+    assert evidence["source"] == "title"
+
+
 def test_arabic_manual_discovery_includes_targeted_medium_business_topics():
     queries = intake.build_candidate_search_queries(
         "ar",
