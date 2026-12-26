@@ -139,7 +139,16 @@ SEARCH_QUERY_VARIANTS: dict[tuple[str,str,str],tuple[str,...]] = {
         "أخبار عربية","نشرة إخبارية عربية","تحليل سياسي عربي","تقرير إخباري عربي"
     ),
     ("ar","culture_history_arts","long"):(
-        "وثائقي تاريخي عربي","تاريخ الحضارات العربية","وثائقي عن التاريخ العربي"
+        "وثائقي تاريخي عربي",
+        "تاريخ الحضارات العربية",
+        "وثائقي عن التاريخ العربي",
+        "وثائقي عن نشأة بلاد الحجاز",
+        "وثائقي تاريخي عن الممالك العربية القديمة",
+        "فيلم وثائقي عن تاريخ الأندلس كامل",
+        "سلسلة وثائقية عن التاريخ العربي حلقة كاملة",
+        "وثائقي عن تاريخ مصر والعالم العربي",
+        "وثائقي تاريخي عربي 45 دقيقة",
+        "وثائقي تاريخي عربي ساعة كاملة",
     ),
 }
 
@@ -294,7 +303,7 @@ DOMAIN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"\bdocumentary\b|\bcivilization\b|\bancient\b|\bbiography\b|"
             r"इतिहास|संस्कृति|कला|संगीत|साहित्य|फिल्म|सभ्यता|"
             + ARABIC_WORD_BOUNDARY_LEFT
-            + r"(?:تاريخ|تاريخي|تاريخية|التاريخ|التاريخي|التاريخية|ثقافة|ثقافي|ثقافية|الثقافة|الثقافي|الثقافية|فنون|فن|الفنون|الفن|موسيقى|الموسيقى|أدب|الأدب|سينما|السينما|حضارات|حضارة|الحضارات|الحضارة|وثائقي|وثائقية|الوثائقي|الوثائقية)"
+            + r"(?:تاريخ|تاريخي|تاريخية|التاريخ|التاريخي|التاريخية|ثقافة|ثقافي|ثقافية|الثقافة|الثقافي|الثقافية|فنون|فن|الفنون|الفن|موسيقى|الموسيقى|أدب|الأدب|سينما|السينما|حضارات|حضارة|الحضارات|الحضارة|وثائقي|وثائقية|الوثائقي|الوثائقية|الأندلس|الاندلس|أندلس|اندلس|الممالك|ممالك|سبأ|كندة|الحيرة|الحجاز|حضارتهم|حضارتنا|حضارتها)"
             + ARABIC_WORD_BOUNDARY_RIGHT,
             re.IGNORECASE,
         ),
@@ -542,20 +551,103 @@ def caption_track_label(track: dict[str, Any]) -> str:
     return str(track.get("languageCode") or "Unknown")
 
 
+def caption_track_matches_variant(
+    track: dict[str, Any],
+    *,
+    generated: bool,
+) -> bool:
+    """Match the explicit YouTube generated marker or absent/empty manual kind."""
+    kind = str(track.get("kind") or "").strip().lower()
+    return kind == ("asr" if generated else "")
+
+
+def find_requested_track_candidates(
+    tracks: list[dict[str, Any]],
+    *,
+    language: str,
+    generated: bool,
+) -> list[dict[str, Any]]:
+    """Return all matching tracks, preferring exact language-code matches."""
+    matches = [
+        track for track in tracks
+        if isinstance(track, dict)
+        and language_base(track.get("languageCode")) == language
+        and caption_track_matches_variant(track, generated=generated)
+    ]
+    exact_matches = [
+        track for track in matches
+        if str(track.get("languageCode") or "").strip().lower() == language
+    ]
+    return exact_matches or matches
+
+
 def find_requested_track(
     tracks: list[dict[str, Any]],
     *,
     language: str,
     generated: bool,
+    require_base_url: bool = False,
 ) -> dict[str, Any] | None:
-    """Return only a player track whose language and generated flag both match."""
-    for track in tracks:
-        if language_base(track.get("languageCode")) != language:
-            continue
-        if (track.get("kind") == "asr") is not generated:
-            continue
-        return track
-    return None
+    """Return one unambiguous track with a VSS ID and, when needed, timed-text URL."""
+    candidates = find_requested_track_candidates(
+        tracks, language=language, generated=generated
+    )
+    candidates = [
+        track for track in candidates
+        if str(track.get("vssId") or "").strip()
+    ]
+    if require_base_url:
+        candidates = [
+            track for track in candidates
+            if track.get("has_base_url") is True
+        ]
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def summarize_caption_track_inventory(
+    tracks: list[dict[str, Any]],
+    *,
+    language: str,
+    generated: bool,
+) -> dict[str, Any]:
+    """Return safe player track facts without caption URLs, PO tokens or transcript text."""
+    valid_tracks = [track for track in tracks if isinstance(track, dict)]
+    language_tracks = [
+        track for track in valid_tracks
+        if language_base(track.get("languageCode")) == language
+    ]
+    variant_tracks = [
+        track for track in language_tracks
+        if caption_track_matches_variant(track, generated=generated)
+    ]
+    exact_variant_tracks = [
+        track for track in variant_tracks
+        if str(track.get("languageCode") or "").strip().lower() == language
+    ]
+    preferred = exact_variant_tracks or variant_tracks
+    return {
+        "available_track_count": len(valid_tracks),
+        "available_track_language_counts": dict(sorted(Counter(
+            language_base(track.get("languageCode")) or "unknown"
+            for track in valid_tracks
+        ).items())),
+        "requested_language_track_count": len(language_tracks),
+        "requested_variant_track_count": len(variant_tracks),
+        "exact_language_variant_track_count": len(exact_variant_tracks),
+        "preferred_track_candidate_count": len(preferred),
+        "usable_vss_id_count": sum(bool(str(track.get("vssId") or "").strip()) for track in preferred),
+        "usable_timedtext_url_count": sum(track.get("has_base_url") is True for track in preferred),
+        "requested_language_tracks": [
+            {
+                "language_code": track.get("languageCode") or None,
+                "kind": track.get("kind") or "",
+                "vss_id": track.get("vssId") or None,
+                "label": caption_track_label(track)[:100],
+                "has_base_url": track.get("has_base_url") is True,
+            }
+            for track in language_tracks[:12]
+        ],
+    }
 
 
 def classify_timeline(span_seconds: float) -> str:
@@ -1822,20 +1914,45 @@ def run_automated_intake(
                         )
                         continue
 
-                    track = find_requested_track(
-                        info.get("caption_tracks", []),
+                    caption_tracks = info.get("caption_tracks", [])
+                    track_candidates = find_requested_track_candidates(
+                        caption_tracks,
                         language=language,
                         generated=slot["expected_generated"],
                     )
+                    track_diagnostic = summarize_caption_track_inventory(
+                        caption_tracks,
+                        language=language,
+                        generated=slot["expected_generated"],
+                    )
+                    track = find_requested_track(
+                        caption_tracks,
+                        language=language,
+                        generated=slot["expected_generated"],
+                        require_base_url=requested_method == "youtube_player_timedtext",
+                    )
                     if track is None:
-                        attempt_log.append(
-                            {
-                                "case_id": slot["case_id"],
-                                "video_id": video_id,
-                                "stage": "caption_filter",
-                                "reason": "The active player did not expose the requested language/track variant.",
-                            }
-                        )
+                        if track_diagnostic["requested_language_track_count"] == 0:
+                            rejection_reason = f"The active player did not expose the requested language {language!r}."
+                        elif track_diagnostic["requested_variant_track_count"] == 0:
+                            rejection_reason = "The player exposed the language but not the requested generated/manual variant."
+                        elif track_diagnostic["preferred_track_candidate_count"] > 1:
+                            rejection_reason = "Multiple tracks matched the requested language/variant; refusing arbitrary selection."
+                        elif track_diagnostic["usable_vss_id_count"] == 0:
+                            rejection_reason = "The matching track lacked an exact VSS ID required for track verification."
+                        elif requested_method == "youtube_player_timedtext" and track_diagnostic["usable_timedtext_url_count"] == 0:
+                            rejection_reason = "The matching track lacked a usable timed-text URL for the requested player route."
+                        else:
+                            rejection_reason = "The requested caption track could not be selected unambiguously."
+                        attempt_log.append({
+                            "case_id": slot["case_id"],
+                            "video_id": video_id,
+                            "stage": "caption_filter",
+                            "requested_language": language,
+                            "expected_generated": slot["expected_generated"],
+                            "caption_track_inventory": track_diagnostic,
+                            "reason": rejection_reason,
+                        })
                         continue
                     expected_generated_value = (
                         "true" if slot["expected_generated"] else "false"

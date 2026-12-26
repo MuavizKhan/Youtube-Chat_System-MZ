@@ -955,3 +955,25 @@ def test_modern_panel_missing_track_echo_requires_exact_player_witness_and_expli
     assert r".match(/[\p{L}\p{N}]+/gu)" in background
     assert re.search(r'source\s*:\s*"youtube_transcript_panel"', api)
     assert 'acquisition_method: capture.source || "youtube_player_timedtext"' in background
+
+@pytest.mark.unit
+def test_ios_version_lookup_runs_for_exact_language_capture_even_without_route_pin():
+    background = BACKGROUND.read_text(encoding="utf-8")
+    start = background.index('let iosClientVersion = "";')
+    end = background.index("const results = await chrome.scripting.executeScript({", start)
+    lookup_guard = background[start:end]
+    assert "if (capturePreferences?.language)" in lookup_guard
+    assert "capturePreferences?.acquisition_method" not in lookup_guard
+
+
+@pytest.mark.unit
+def test_exact_track_selection_rejects_unknown_manual_kind_and_ambiguous_candidates():
+    background = BACKGROUND.read_text(encoding="utf-8")
+    start = background.index("const requestedLanguage = String(")
+    end = background.index("const captionText = (track) =>", start)
+    selector = background[start:end]
+    assert "const trackMatchesVariant = (track, generated) =>" in selector
+    assert 'return generated ? kind === "asr" : kind === "";' in selector
+    assert "const trackHasExactIdentity = (track) =>" in selector
+    assert "REQUESTED_CAPTION_TRACK_AMBIGUOUS" in selector
+    assert "preferredEligibleTracks.length > 1" in selector

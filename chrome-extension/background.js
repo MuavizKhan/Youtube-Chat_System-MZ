@@ -20,7 +20,7 @@ importScripts("modern_panel_parser.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-modern-panel-timestamp-marker-guard-20261225-r32";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-caption-track-and-fallback-hardening-20261226-r33";
 const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
@@ -683,13 +683,10 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
 
     let iosClientVersion = "";
     let iosClientVersionLookupError = "";
-    if (
-        capturePreferences?.language &&
-        [
-            "youtube_player_timedtext",
-            "youtube_transcript_panel"
-        ].includes(capturePreferences?.acquisition_method)
-    ) {
+    // The route can be unpinned after its per-language quotas are met.
+    // Exact-language captures still need the IOS client context when the
+    // selected exp=xpe timed-text response is empty or unusable.
+    if (capturePreferences?.language) {
         try {
             iosClientVersion = await resolveCurrentIOSClientVersion();
         } catch (error) {
@@ -813,6 +810,16 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
             const languagePriority = ["en", "hi", "ur", "ar"];
             const languageBase = (track) =>
                 String(track.languageCode || "").toLowerCase().split("-")[0];
+            // YouTube marks generated tracks with kind:'asr'; publisher-uploaded
+            // tracks have an absent/empty kind. Unknown non-empty kinds are not
+            // silently classified as publisher-uploaded captions.
+            const trackMatchesVariant = (track, generated) => {
+                const kind = String(track?.kind || "").trim().toLowerCase();
+                return generated ? kind === "asr" : kind === "";
+            };
+            const trackHasExactIdentity = (track) => (
+                typeof track?.vssId === "string" && Boolean(track.vssId.trim())
+            );
             const requestedLanguage = String(
                 requestedCapturePreferences.language || ""
             ).trim().toLowerCase().split("-", 1)[0];
@@ -840,18 +847,48 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                 const languageMatches = !requestedLanguage ||
                     languageBase(track) === requestedLanguage;
                 const generatedMatches = requestedGenerated === null ||
-                    (track.kind === "asr") === requestedGenerated;
-                return languageMatches && generatedMatches;
+                    trackMatchesVariant(track, requestedGenerated);
+                const exactIdentityMatches = !requestedLanguage ||
+                    trackHasExactIdentity(track);
+                return languageMatches && generatedMatches && exactIdentityMatches;
             });
-            if (requestedLanguage && eligibleTracks.length === 0) {
+            const exactLanguageTracks = requestedLanguage
+                ? eligibleTracks.filter((track) =>
+                    String(track.languageCode || "").trim().toLowerCase() === requestedLanguage
+                )
+                : [];
+            const preferredEligibleTracks = exactLanguageTracks.length
+                ? exactLanguageTracks
+                : eligibleTracks;
+            if (requestedLanguage && preferredEligibleTracks.length === 0) {
                 return {
                     ok: false,
                     code: "REQUESTED_CAPTION_TRACK_NOT_FOUND",
-                    message: "The player does not expose the requested " +
-                        requestedLanguage + " caption track and variant."
+                    message: "The player does not expose a usable " + requestedLanguage +
+                        " caption track and variant with an exact VSS ID."
                 };
             }
-            const tracksForCapture = requestedLanguage ? eligibleTracks : captionTracks;
+            if (requestedLanguage && preferredEligibleTracks.length > 1) {
+                return {
+                    ok: false,
+                    code: "REQUESTED_CAPTION_TRACK_AMBIGUOUS",
+                    message: "The player exposes multiple tracks for the requested language and variant; refusing to choose one arbitrarily.",
+                    browser_diagnostic: {
+                        requested_language: requestedLanguage,
+                        requested_generated: requestedGenerated,
+                        exact_language_match_count: exactLanguageTracks.length,
+                        preferred_candidate_count: preferredEligibleTracks.length,
+                        candidates: preferredEligibleTracks.slice(0, 12).map((track) => ({
+                            language_code: track.languageCode || null,
+                            kind: track.kind || null,
+                            vss_id: track.vssId || null
+                        }))
+                    }
+                };
+            }
+            const tracksForCapture = requestedLanguage
+                ? preferredEligibleTracks
+                : captionTracks;
             const orderedTracks = [...tracksForCapture].sort((first, second) => {
                 const firstLanguage = languagePriority.indexOf(languageBase(first));
                 const secondLanguage = languagePriority.indexOf(languageBase(second));
@@ -2646,7 +2683,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                                     playerSelectedTrack = player.getOption("captions", "track");
                                     const sameVariantTrackCount = captionTracks.filter((candidate) =>
                                         languageBase(candidate) === requestedLanguage &&
-                                        (candidate.kind === "asr") === requestedGenerated
+                                        trackMatchesVariant(candidate, requestedGenerated)
                                     ).length;
                                     if (
                                         playerSelectedTrack &&
@@ -3133,7 +3170,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
             if (requestedPanelTrack) {
                 const sameVariantTracks = captionTracks.filter((candidate) =>
                     languageBase(candidate) === requestedLanguage &&
-                    (candidate.kind === "asr") === requestedGenerated
+                    trackMatchesVariant(candidate, requestedGenerated)
                 );
                 panelWitnessEligible = (
                     sameVariantTracks.length === 1 &&

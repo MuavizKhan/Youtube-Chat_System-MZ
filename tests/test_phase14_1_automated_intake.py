@@ -381,9 +381,9 @@ def test_find_requested_track_matches_language_and_variant(
     expected_kind,
 ):
     tracks = [
-        {"languageCode": "en-US", "kind": "asr", "vssId": "a.en"},
-        {"languageCode": "hi", "kind": "", "vssId": "a.hi"},
-        {"languageCode": "ar", "kind": "asr", "vssId": "a.ar"},
+        {"languageCode": "en-US", "kind": "asr", "vssId": "a.en", "has_base_url": True},
+        {"languageCode": "hi", "kind": "", "vssId": "a.hi", "has_base_url": True},
+        {"languageCode": "ar", "kind": "asr", "vssId": "a.ar", "has_base_url": True},
     ]
     selected = intake.find_requested_track(
         tracks,
@@ -1185,3 +1185,65 @@ def test_specific_arabic_exclusive_meeting_with_guest_remains_interview_evidence
     assert evidence["domain"] == "interviews_podcasts"
     assert evidence["source"] == "title"
     assert evidence["reason"] == "unique_title_match"
+
+def test_arabic_long_history_discovery_adds_specific_full_length_query_phrases():
+    queries = intake.build_candidate_search_queries("ar", "culture_history_arts", "long")
+    assert "وثائقي عن نشأة بلاد الحجاز" in queries
+    assert "فيلم وثائقي عن تاريخ الأندلس كامل" in queries
+    assert "وثائقي تاريخي عربي 45 دقيقة" in queries
+    assert "وثائقي تاريخي عربي ساعة كاملة" in queries
+    assert len(queries) == len(set(queries))
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "العرب قبل قريش: من حكم الجزيرة العربية؟ | الممالك المنسية من سبأ إلى كندة والحيرة",
+        "العرب في الأندلس.. ماذا بقي من حضارتهم في إسبانيا؟",
+    ],
+)
+def test_u14_30_arabic_historical_titles_are_culture_title_evidence(title):
+    evidence = intake.infer_content_domain_evidence(title, "علوم واقتصاد ودورة تعليمية في وصف القناة.")
+    assert evidence["domain"] == "culture_history_arts"
+    assert evidence["source"] == "title"
+    assert evidence["reason"] == "unique_title_match"
+
+
+def test_unknown_nonempty_caption_kind_is_not_treated_as_manual():
+    track = {"languageCode": "ar", "kind": "forced", "vssId": ".ar"}
+    assert intake.find_requested_track([track], language="ar", generated=False) is None
+
+
+def test_requested_track_selection_rejects_multiple_manual_tracks():
+    tracks = [
+        {"languageCode": "ar", "kind": "", "vssId": ".ar"},
+        {"languageCode": "ar", "kind": "", "vssId": ".ar.1"},
+    ]
+    assert intake.find_requested_track(tracks, language="ar", generated=False) is None
+
+
+@pytest.mark.parametrize(
+    "track",
+    [
+        {"languageCode": "ar", "kind": ""},
+        {"languageCode": "ar", "kind": "", "vssId": ".ar"},
+    ],
+)
+def test_player_route_requires_vssid_and_usable_timedtext_url(track):
+    track = {**track, "has_base_url": False}
+    assert intake.find_requested_track([track], language="ar", generated=False, require_base_url=True) is None
+
+
+def test_caption_track_diagnostic_omits_timedtext_urls_and_tokens():
+    tracks = [
+        {
+            "languageCode": "ar", "kind": "", "name": "Arabic", "vssId": ".ar",
+            "has_base_url": True, "baseUrl": "https://example.invalid/timedtext?token=secret"
+        }
+    ]
+    diagnostic = intake.summarize_caption_track_inventory(tracks, language="ar", generated=False)
+    assert diagnostic["usable_vss_id_count"] == 1
+    assert diagnostic["usable_timedtext_url_count"] == 1
+    assert ".ar" in json.dumps(diagnostic)
+    assert "baseUrl" not in json.dumps(diagnostic)
+    assert "secret" not in json.dumps(diagnostic)

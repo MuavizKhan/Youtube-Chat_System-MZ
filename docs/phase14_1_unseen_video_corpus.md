@@ -861,3 +861,49 @@ This is a metadata-classification precision fix only. It does not relax the
 domain matrix, candidate/video validation, language/track requirements,
 timeline bands, channel limits, route quotas, transcript proof, indexing,
 embedding/chunking, or final acceptance gates.
+
+### Arabic long-video discovery and exact track selection (2026-12-26; extension 1.5.25 / r33)
+
+The 2026-12-25 U14-30 intake report exposed three separate issues: Arabic
+long-history search returned many 20–30 minute candidates, two historical
+Arabic titles did not receive a culture/history title match, and caption-track
+rejections did not distinguish absent language, wrong variant, ambiguous
+tracks, or missing exact track identity.
+
+The r33 intake follow-up adds Arabic full-length documentary phrases covering
+the Hijaz, historic kingdoms, al-Andalus, complete documentary episodes, and
+45-minute/hour-long formats. Search filters and phrases remain discovery
+hints only. The player-duration prefilter remains an impossibility bound,
+and actual timeline classification still uses caption timestamps.
+
+The Arabic culture title lexicon now includes narrow terms found in U14-30
+false negatives: al-Andalus, kingdoms, Sheba, Kinda, al-Hira, the Hijaz, and
+selected possessive forms of civilization. Unique title evidence continues
+to outrank incidental channel-description text; ambiguous matches still fail closed.
+
+Exact track selection now distinguishes generated `kind: asr` from manual
+tracks whose kind is absent/empty. Unknown non-empty kinds are not treated
+as manual. It prefers an exact language-code match, requires a non-empty VSS
+ID, and rejects multiple remaining candidates rather than taking the first.
+The timed-text URL is required when the player timed-text route is explicitly
+requested; a modern panel route can still prove the exact VSS ID from its own
+response without a timed-text URL.
+
+Caption-filter diagnostics now include bounded track inventory facts
+(language, kind, VSS ID, label, and URL presence only). They never include
+baseUrl values, proof-of-origin tokens, or transcript text.
+
+Finally, the iOS client version is now resolved for every exact-language
+capture, even when the acquisition route is unpinned after its language has
+met both route quotas. This removes a route-state dependency from the
+existing exact-track IOS fallback.
+
+The 99.5% ordered five-gram witness, timestamp tolerances, 95% panel
+timeline coverage, exact identity checks, route quotas, corpus matrix,
+channel/style/domain limits, namespace, embedding model, chunking and
+index reuse/hash gates are unchanged. U14-29's approximately 12% witness
+alignment failure remains a hard rejection.
+
+Live verification is required on extension 1.5.25. The code/test changes
+do not themselves prove Arabic manual captions are available or complete
+the corpus. Keep PR #200 draft until 30/30 intake and independent acceptance pass.

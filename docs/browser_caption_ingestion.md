@@ -718,3 +718,33 @@ The timed-text interceptor remains independently versioned at r8.
 Arabic generated/manual panel probes must now show non-zero recognized
 transcript fragments, valid timeline coverage and successful witness or
 independent track proof. Keep PR #200 draft until 30/30 acceptance passes.
+
+### Route-unpinned IOS fallback and exact manual-track selection (2026-12-26; extension 1.5.25 / r33)
+
+A live U14-30 run reached the exp=xpe fallback with `acquisition_method`
+unset because Arabic had already met both per-language route quotas. The
+service worker previously resolved the iOS app version only when a route
+was explicitly pinned, leaving an exact-language capture without the
+client version required by the existing IOS timed-text fallback. The lookup
+now runs whenever exact capture preferences include a language, independent
+of whether the route is pinned.
+
+Exact language/variant selection now treats `kind: asr` as generated and
+absent/empty kind as publisher-uploaded; unknown non-empty kinds are not
+silently classified as manual. Exact language-code matches are preferred,
+a non-empty player VSS ID is required, and multiple remaining candidates
+are rejected. A timed-text URL is required for the direct player timed-text
+route; the modern panel may instead prove its exact VSS ID in its own response.
+
+The intake records safe track inventory diagnostics only: language, kind,
+VSS ID, label and URL-presence. It does not persist timed-text URLs, PO tokens
+or transcript bodies in reports.
+
+The modern panel remains fail-closed: if its response does not independently
+prove the exact selected track, the transient exact player timed-text witness
+must meet the existing >=99.5% ordered five-gram alignment and first/last
+timestamp checks. The panel's >=95% timeline coverage requirement is
+unchanged. No corpus, route, duration, language or transcript threshold changed.
+
+Extension version `1.5.25`; background build
+`phase14-1-caption-track-and-fallback-hardening-20261226-r33`.
