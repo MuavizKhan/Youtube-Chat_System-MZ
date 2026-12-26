@@ -1402,3 +1402,24 @@ def test_player_inspection_failure_cache_skips_only_within_the_current_run():
     assert intake.player_inspection_failure_for_candidate(
         "abcdefghijk", next_run_cache
     ) is None
+
+
+
+def test_role_only_guest_titles_do_not_override_interview_domain():
+    for title in (
+        "Podcast interview with founder",
+        "Podcast interview with CEO",
+        "Podcast interview with manager",
+    ):
+        evidence = intake.infer_content_domain_evidence(title, "")
+        assert evidence["domain"] == "interviews_podcasts"
+        assert evidence["reason"] == "unique_title_match"
+
+
+def test_founder_interview_with_explicit_business_subject_is_business_domain():
+    evidence = intake.infer_content_domain_evidence(
+        "Founder podcast discusses business leadership and sales strategy",
+        "",
+    )
+    assert evidence["domain"] == "business_workplace"
+    assert evidence["reason"] == "specific_business_title_match"

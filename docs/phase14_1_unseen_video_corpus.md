@@ -958,3 +958,28 @@ timeline-coverage gate, 99.5% ordered five-gram witness threshold, namespace,
 embedding model, chunking, fingerprint and index-reuse checks, and frozen
 retrieval/generation behavior are unchanged. Live intake and independent
 30/30 acceptance are still required to complete Phase 14.1.
+
+
+
+### Business-title classifier false-positive correction (2026-12-26)
+
+The first CI run for the discovery/inspection improvement caught one regression:
+"Podcast interview with founder" was classified as business/workplace solely
+because the title mentioned a founder. A guest's occupation or role alone is
+not evidence of the video's subject domain.
+
+The specific business-title override is now limited to explicit workplace,
+employment, management-topic, business-communication, and business-strategy
+phrases. Standalone founder, CEO, and manager role labels no longer trigger it.
+Arabic role evidence is similarly narrowed to explicit financial-manager
+phrases rather than generic manager nouns.
+
+Regression tests cover podcast interviews with a founder, CEO, or manager
+remaining in the interview domain, alongside a founder discussing explicit
+business leadership/sales topics remaining in the business domain. The
+ordinary domain classifier continues to fail closed on unresolved competing
+evidence.
+
+This correction changes only metadata-domain evidence ranking. It does not
+change query construction, caption verification, track variant, timeline,
+route, channel, style, index, or corpus acceptance requirements.

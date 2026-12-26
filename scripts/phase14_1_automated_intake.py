@@ -398,19 +398,18 @@ STRONG_DOMAIN_DESCRIPTION_PATTERNS: dict[str, re.Pattern[str]] = {
 # business-domain lexicon.
 SPECIFIC_BUSINESS_TITLE_PATTERN = re.compile(
     r"\b(?:business\s+english|workplace|working\s+day|at\s+work|"
-    r"business\s+meetings?|salary|salaries|manager|management|"
-    r"clients?\s+at\s+work|career|new\s+job|job\s+skills?|"
-    r"employment|corporate(?:\s+communication)?|office|"
+    r"business\s+meetings?|salary|salaries|management|"
+    r"clients?\s+at\s+work|new\s+job|job\s+skills?|"
+    r"employment|corporate(?:\s+communication)?|office\s+communication|"
     r"professional\s+communication|sales\s+negotiation|"
-    r"human\s+resources|CEO|chief\s+executive|managing\s+director|"
-    r"founder|business\s+leadership)\b|"
+    r"human\s+resources|business\s+leadership)\b|"
     r"कार्यस्थल|नौकरी|रोजगार|वेतन|प्रबंधन|व्यवसाय|व्यापार|कार्यालय|"
     r"कॉर्पोरेट|बिक्री|कर्मचारी|"
     + ARABIC_WORD_BOUNDARY_LEFT
     + r"(?:سوق\s+العمل|البحث\s+عن\s+عمل|إدارة\s+(?:الأعمال|الشركات)|"
     r"ريادة\s+الأعمال|الموارد\s+البشرية|مهارات\s+البيع|"
     r"سلاسل\s+الإمداد|(?:القطاع\s+)?اللوجستي(?:ة)?|"
-    r"وظيفة|وظائف|التوظيف|مدراء|المدراء|المديرين|المديرون|"
+    r"وظيفة|وظائف|التوظيف|المدراء\s+الماليين|مدير\s+مالي|مديرة\s+مالية|"
     r"المال|اقتصاد(?:ي|ية)?|بزنس|الأعمال)"
     + ARABIC_WORD_BOUNDARY_RIGHT,
     re.IGNORECASE,
