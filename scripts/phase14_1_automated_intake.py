@@ -201,6 +201,9 @@ MANUAL_TRACK_SEARCH_QUERY_VARIANTS: dict[tuple[str, str, str], tuple[str, ...]] 
         "إدارة المبيعات والتسويق بالعربية مع ترجمة عربية 10 إلى 30 دقيقة",
         "الموارد البشرية وإدارة الشركات بالعربية تسميات توضيحية",
         "العلوم الإدارية وإدارة الأعمال باللغة العربية مع ترجمة نصية",
+        "قوة الإدارة بالأهداف ثابت حجازي بالعربية ترجمة نصية 10 إلى 30 دقيقة",
+        "Selling is Serving Faiyaz Ahmed TEDx Arabic subtitles",
+        "TEDx Arabic sales leadership business workplace 10 to 30 minutes captions",
     ),
 }
 
@@ -459,6 +462,7 @@ SPECIFIC_BUSINESS_TITLE_PATTERN = re.compile(
     + ARABIC_WORD_BOUNDARY_LEFT
     + r"(?:فن\s+البيع|المبيعات|مبيعات(?:ك|ه|ها|هم)?|مدير\s+المبيعات|مندوب\s+المبيعات|رجل\s+المبيعات|"
     r"إدارة\s+المبيعات|ادارة\s+المبيعات|تنمية\s+المبيعات|زيادة\s+المبيعات|مهارات\s+البيع|"
+    r"إدارة\s+بالأهداف|الإدارة\s+بالأهداف|"
     r"للعلوم\s+(?:الإدارية|الادارية)|(?:ال)?علوم\s+(?:الإدارية|الادارية)|"
     r"سوق\s+العمل|البحث\s+عن\s+عمل|إدارة\s+(?:الأعمال|الشركات)|"
     r"ريادة\s+الأعمال|الموارد\s+البشرية|"
@@ -468,6 +472,19 @@ SPECIFIC_BUSINESS_TITLE_PATTERN = re.compile(
     + ARABIC_WORD_BOUNDARY_RIGHT,
     re.IGNORECASE,
 )
+
+
+# In "greatest seller in history", history is a superlative modifier,
+# not the video's subject. This narrow context lets specific business-title
+# evidence win without suppressing genuine history content.
+GENERIC_HISTORY_SUPERLATIVE_CONTEXT_PATTERN = re.compile(
+    r"\b(?:greatest|best|biggest|largest|most successful|most famous|top)\b.{0,60}\b(?:in|of)\s+history\b|"
+    + ARABIC_WORD_BOUNDARY_LEFT
+    + r"(?:أعظم|أفضل|أكبر|أقوى|أنجح|أشهر).{0,60}في\s+التاريخ"
+    + ARABIC_WORD_BOUNDARY_RIGHT,
+    re.IGNORECASE,
+)
+
 
 
 STYLE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -1063,6 +1080,18 @@ def infer_content_domain_evidence(
             })
 
     title_matches = [item for item in evidence if item["title_clues"]]
+    if GENERIC_HISTORY_SUPERLATIVE_CONTEXT_PATTERN.search(title_text):
+        title_matches = [
+            item for item in title_matches
+            if not (
+                item["domain"] == "culture_history_arts"
+                and item["title_clues"]
+                and all(
+                    clue.casefold() in {"history", "historical", "التاريخ"}
+                    for clue in item["title_clues"]
+                )
+            )
+        ]
     description_matches = [item for item in evidence if item["description_clues"]]
     strong_description_matches = [
         item for item in evidence if item["strong_description_clues"]

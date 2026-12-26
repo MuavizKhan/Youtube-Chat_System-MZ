@@ -1472,6 +1472,14 @@ def test_founder_interview_with_explicit_business_subject_is_business_domain():
             "هل انتهى عصر رجل المبيعات؟",
             "business_workplace",
         ),
+        (
+            "قوة الإدارة بالأهداف: ٧ قواعد لتحقيق نجاح مذهل في عملك ومشروعك - ثابت حجازي",
+            "business_workplace",
+        ),
+        (
+            "كيف تبيع أي شيء لأي إنسان: أسرار المبيعات من أعظم بائع في التاريخ",
+            "business_workplace",
+        ),
     ],
 )
 def test_arabic_sales_and_administrative_science_titles_are_business_domain(title, expected):
@@ -1601,3 +1609,27 @@ def test_manual_query_discovery_forwards_subtitles_filter_only_when_requested(mo
     assert calls == [("Hindi interview", "short", True)]
     assert candidates[0]["video_id"] == "A0000000001"
     assert attempts[0]["subtitles_cc_filter"] is True
+
+
+def test_arabic_sales_history_subject_is_not_treated_as_a_superlative_modifier():
+    evidence = intake.infer_content_domain_evidence(
+        "تاريخ المبيعات في الحضارة العربية",
+        "",
+    )
+    assert evidence["domain"] is None
+    assert evidence["reason"] == "ambiguous_title_matches"
+    assert any(
+        item["domain"] == "culture_history_arts" and item["title_clues"]
+        for item in evidence["matched_clues"]
+    )
+
+
+def test_arabic_manual_discovery_includes_targeted_medium_business_topics():
+    queries = intake.build_candidate_search_queries(
+        "ar",
+        "business_workplace",
+        "medium",
+    )
+    assert "قوة الإدارة بالأهداف ثابت حجازي بالعربية ترجمة نصية 10 إلى 30 دقيقة" in queries
+    assert "Selling is Serving Faiyaz Ahmed TEDx Arabic subtitles" in queries
+    assert len(queries) == len(set(queries))
