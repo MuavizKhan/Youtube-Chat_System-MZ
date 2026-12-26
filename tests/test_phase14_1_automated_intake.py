@@ -1310,3 +1310,95 @@ def test_arabic_long_history_discovery_queries_all_phrases_round_robin(monkeypat
 def test_generic_arabic_kingdoms_word_alone_does_not_force_culture_domain():
     evidence = intake.infer_content_domain_evidence("الممالك العربية اليوم.. ما الذي يحدث؟", "")
     assert evidence["domain"] is None
+
+
+
+def test_non_education_queries_use_neutral_timeline_hints():
+    cases = [
+        ("en", "business_workplace", "long", "30 minutes or longer"),
+        ("hi", "interviews_podcasts", "long", "30 मिनट या अधिक"),
+        ("ar", "business_workplace", "medium", "10 إلى 30 دقيقة"),
+    ]
+    for language, domain, timeline_class, expected_hint in cases:
+        query = intake.build_candidate_search_query(language, domain, timeline_class)
+        assert expected_hint in query
+        assert not any(
+            clue in query.lower()
+            for clue in ("lesson", "tutorial", "lecture")
+        )
+        assert not any(clue in query for clue in ("درس", "محاضرة", "ट्यूटोरियल"))
+
+
+def test_domain_specific_query_variants_cover_remaining_manual_slots():
+    expected = {
+        ("en", "business_workplace", "short"): (
+            "English workplace communication at work salary negotiation short format",
+        ),
+        ("en", "business_workplace", "long"): (
+            "English workplace training business management corporate strategy 30 minutes full length",
+        ),
+        ("hi", "interviews_podcasts", "short"): (
+            "Hindi short guest interview बातचीत साक्षात्कार पूरा इंटरव्यू",
+        ),
+        ("hi", "interviews_podcasts", "long"): (
+            "Hindi full episode interview podcast guest बातचीत पूरा इंटरव्यू 30 मिनट",
+        ),
+        ("hi", "culture_history_arts", "medium"): (
+            "Hindi history documentary civilization culture 15 minutes इतिहास सभ्यता",
+        ),
+        ("ar", "business_workplace", "medium"): (
+            "إدارة الأعمال باللغة العربية من 10 إلى 30 دقيقة",
+            "سوق العمل والتوظيف ومهارات البيع وإدارة الشركات",
+        ),
+    }
+    for key, phrases in expected.items():
+        queries = intake.build_candidate_search_queries(*key)
+        for phrase in phrases:
+            assert phrase in queries
+        assert len(queries) == len(set(queries))
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Business English for Starting a New Job | Real Workplace Conversations",
+        "Real Business English Conversations in Working Day | Business English Learning",
+        "Professional Business Meeting Conversations in 75 Minutes | Business English Learning",
+        "How to Talk About Salary at Work in English - Business English Learning",
+        "Level Up Your Business English for Management | Sound More Professional at Work | B2-C1 Podcast",
+        "How to Speak English in Business Meetings | From Joining the Meeting to Making a Decision",
+        "How to Talk to Clients at Work in English | Business English Speaking Practice",
+        "كيف تحصل على وظيفة وتتطوّر مهنيًا | بودكاست فنجان",
+        "واقع القطاع اللوجستي | بودكاست سقراط",
+        "عصر اقتصاد السبوبة مع صلاح ابو المجد مع البودكاسترز",
+        "الرحلة لتكون من بين افضل المدراء الماليين في الشرق الأوسط",
+        "بودكاست اتجاه الحلقة - 2 | تحديات البحث عن عمل: هل الشهادة تكفي؟",
+    ],
+)
+def test_specific_business_subject_title_outranks_generic_interview_format(title):
+    evidence = intake.infer_content_domain_evidence(title, "")
+    assert evidence["domain"] == "business_workplace"
+    assert evidence["source"] == "title"
+    assert evidence["reason"] == "specific_business_title_match"
+
+
+def test_interview_format_remains_interviews_domain_without_business_subject_evidence():
+    evidence = intake.infer_content_domain_evidence(
+        "Akhilesh Yadav EXCLUSIVE: interview with a public figure",
+        "Full podcast interview and conversation.",
+    )
+    assert evidence["domain"] == "interviews_podcasts"
+    assert evidence["reason"] == "unique_title_match"
+
+
+def test_player_inspection_failure_cache_skips_only_within_the_current_run():
+    current_run_cache = {"abcdefghijk": "Page.wait_for_function: Timeout"}
+    assert intake.player_inspection_failure_for_candidate(
+        "abcdefghijk", current_run_cache
+    ) == "Page.wait_for_function: Timeout"
+    # Each new intake process constructs an empty cache, so the same transient
+    # candidate is eligible for inspection again on the next run.
+    next_run_cache = {}
+    assert intake.player_inspection_failure_for_candidate(
+        "abcdefghijk", next_run_cache
+    ) is None

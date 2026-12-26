@@ -109,7 +109,7 @@ SEARCH_QUERIES: dict[tuple[str, str], str] = {
     ("ar", "education_tutorials"): "شرح تعليمي درس باللغة العربية",
     ("ar", "interviews_podcasts"): "مقابلة بودكاست حوار عربي",
     ("ar", "science_technology"): "شرح علوم تكنولوجيا علمي باللغة العربية",
-    ("ar", "business_workplace"): "الأعمال الاقتصاد الوظائف مقابلة نقاش عربي",
+    ("ar", "business_workplace"): "إدارة الأعمال الاقتصاد الوظائف سوق العمل التوظيف عربي",
     ("ar", "news_explainers"): "شرح إخباري تحليل أخبار باللغة العربية",
     ("ar", "culture_history_arts"): "تاريخ ثقافة فنون وثائقي عربي",
 }
@@ -135,6 +135,35 @@ TIMELINE_SEARCH_QUERY_OVERRIDES: dict[tuple[str, str, str], str] = {
 }
 
 SEARCH_QUERY_VARIANTS: dict[tuple[str,str,str],tuple[str,...]] = {
+    ("en","business_workplace","short"): (
+        "English workplace communication at work salary negotiation short format",
+        "English business meetings office communication under ten minutes",
+        "English professional communication manager client meetings short video",
+    ),
+    ("en","business_workplace","long"): (
+        "English workplace training business management corporate strategy 30 minutes full length",
+        "English business leadership sales management long form 45 minutes",
+        "English company management workplace communication full lecture 60 minutes",
+    ),
+    ("hi","interviews_podcasts","short"): (
+        "Hindi short guest interview बातचीत साक्षात्कार पूरा इंटरव्यू",
+        "Hindi expert interview short episode podcast बातचीत",
+    ),
+    ("hi","interviews_podcasts","long"): (
+        "Hindi full episode interview podcast guest बातचीत पूरा इंटरव्यू 30 मिनट",
+        "Hindi long form podcast full interview 45 minutes",
+        "Hindi complete interview episode 60 minutes guest discussion",
+    ),
+    ("hi","culture_history_arts","medium"): (
+        "Hindi history documentary civilization culture 15 minutes इतिहास सभ्यता",
+        "Hindi historical documentary 20 minutes Indian history culture",
+    ),
+    ("ar","business_workplace","medium"): (
+        "إدارة الأعمال باللغة العربية من 10 إلى 30 دقيقة",
+        "سوق العمل والتوظيف ومهارات البيع وإدارة الشركات",
+        "الموارد البشرية والإدارة والاقتصاد وريادة الأعمال",
+        "القطاع اللوجستي وسلاسل الإمداد باللغة العربية",
+    ),
     ("ar","news_explainers","medium"):(
         "أخبار عربية","نشرة إخبارية عربية","تحليل سياسي عربي","تقرير إخباري عربي"
     ),
@@ -150,6 +179,28 @@ SEARCH_QUERY_VARIANTS: dict[tuple[str,str,str],tuple[str,...]] = {
         "وثائقي تاريخي عربي 45 دقيقة",
         "وثائقي تاريخي عربي ساعة كاملة",
     ),
+}
+
+
+# Non-education slots should not inherit lesson/tutorial vocabulary from the
+# educational search strategy. These terms only shape discovery ranking; actual
+# player metadata and caption timestamps remain the admission authority.
+GENERAL_TIMELINE_SEARCH_HINTS: dict[str, dict[str, str]] = {
+    "short": {
+        "en": "under 10 minutes",
+        "hi": "10 मिनट से कम",
+        "ar": "أقل من 10 دقائق",
+    },
+    "medium": {
+        "en": "10 to 30 minutes",
+        "hi": "10 से 30 मिनट",
+        "ar": "10 إلى 30 دقيقة",
+    },
+    "long": {
+        "en": "30 minutes or longer full-length",
+        "hi": "30 मिनट या अधिक पूरा",
+        "ar": "30 دقيقة فأكثر كامل",
+    },
 }
 
 
@@ -187,7 +238,12 @@ def build_candidate_search_query(
         raise ValueError(
             f"No discovery query for language/domain {(language, domain)!r}."
         )
-    timeline_hints = TIMELINE_SEARCH_HINTS.get(timeline_class)
+    hint_catalog = (
+        TIMELINE_SEARCH_HINTS
+        if domain == "education_tutorials"
+        else GENERAL_TIMELINE_SEARCH_HINTS
+    )
+    timeline_hints = hint_catalog.get(timeline_class)
     hint = timeline_hints.get(language) if timeline_hints else None
     if not hint:
         raise ValueError(
@@ -334,6 +390,32 @@ STRONG_DOMAIN_DESCRIPTION_PATTERNS: dict[str, re.Pattern[str]] = {
         re.IGNORECASE,
     ),
 }
+
+
+# High-specificity workplace/business subject terms can disambiguate a video's
+# subject from a presentation format such as "podcast" or "conversation".
+# This is title-only evidence and is intentionally narrower than the general
+# business-domain lexicon.
+SPECIFIC_BUSINESS_TITLE_PATTERN = re.compile(
+    r"\b(?:business\s+english|workplace|working\s+day|at\s+work|"
+    r"business\s+meetings?|salary|salaries|manager|management|"
+    r"clients?\s+at\s+work|career|new\s+job|job\s+skills?|"
+    r"employment|corporate(?:\s+communication)?|office|"
+    r"professional\s+communication|sales\s+negotiation|"
+    r"human\s+resources|CEO|chief\s+executive|managing\s+director|"
+    r"founder|business\s+leadership)\b|"
+    r"कार्यस्थल|नौकरी|रोजगार|वेतन|प्रबंधन|व्यवसाय|व्यापार|कार्यालय|"
+    r"कॉर्पोरेट|बिक्री|कर्मचारी|"
+    + ARABIC_WORD_BOUNDARY_LEFT
+    + r"(?:سوق\s+العمل|البحث\s+عن\s+عمل|إدارة\s+(?:الأعمال|الشركات)|"
+    r"ريادة\s+الأعمال|الموارد\s+البشرية|مهارات\s+البيع|"
+    r"سلاسل\s+الإمداد|(?:القطاع\s+)?اللوجستي(?:ة)?|"
+    r"وظيفة|وظائف|التوظيف|مدراء|المدراء|المديرين|المديرون|"
+    r"المال|اقتصاد(?:ي|ية)?|بزنس|الأعمال)"
+    + ARABIC_WORD_BOUNDARY_RIGHT,
+    re.IGNORECASE,
+)
+
 
 STYLE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
@@ -755,6 +837,15 @@ def candidate_capture_prefilter(
     return None
 
 
+def player_inspection_failure_for_candidate(
+    video_id: str,
+    failure_cache: dict[str, str],
+) -> str | None:
+    """Return a same-run inspection failure; a fresh process starts with no cache."""
+    failure = failure_cache.get(video_id)
+    return str(failure)[:300] if failure else None
+
+
 def required_capture_method(
     language: str,
     route_counts: Counter[str],
@@ -923,8 +1014,27 @@ def infer_content_domain_evidence(
     strong_description_matches = [
         item for item in evidence if item["strong_description_clues"]
     ]
+    title_domains = {item["domain"] for item in title_matches}
+    specific_business_title = bool(
+        SPECIFIC_BUSINESS_TITLE_PATTERN.search(title_text)
+    )
+    business_title_is_resolvable = (
+        specific_business_title
+        and title_domains.issubset({
+            "business_workplace",
+            "interviews_podcasts",
+            "education_tutorials",
+        })
+    )
 
-    if len(title_matches) == 1:
+    # Topic-specific workplace/business title evidence outranks generic
+    # interview/podcast/education format terms. It cannot override competing
+    # explicit news, science, or culture/history title evidence.
+    if business_title_is_resolvable:
+        selected = "business_workplace"
+        source = "title"
+        reason = "specific_business_title_match"
+    elif len(title_matches) == 1:
         selected = title_matches[0]["domain"]
         source = "title"
         reason = "unique_title_match"
@@ -1774,6 +1884,9 @@ def run_automated_intake(
     candidate_cache: dict[tuple[str, str, str], list[dict[str, str]]] = {}
     candidate_discovery_attempts: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     info_cache: dict[str, dict[str, Any]] = {}
+    # Run-scoped negative cache: failed player inspections are retried in the
+    # next process, but not repeated for a shared candidate pool in this run.
+    player_inspection_failure_cache: dict[str, str] = {}
     attempt_log: list[dict[str, Any]] = []
     slot_failures: list[str] = []
     prior_exclusions_by_case: dict[str, set[str]] = {}
@@ -1894,6 +2007,25 @@ def run_automated_intake(
                         continue
 
                     if video_id not in info_cache:
+                        cached_inspection_failure = player_inspection_failure_for_candidate(
+                            video_id,
+                            player_inspection_failure_cache,
+                        )
+                        if cached_inspection_failure is not None:
+                            attempt_log.append(
+                                {
+                                    "case_id": slot["case_id"],
+                                    "video_id": video_id,
+                                    "stage": "player_inspection_cached_skip",
+                                    "prior_error": cached_inspection_failure,
+                                    "reason": (
+                                        "Skipped a duplicate player inspection after a "
+                                        "failure earlier in this intake run. The candidate "
+                                        "remains eligible in a later run."
+                                    ),
+                                }
+                            )
+                            continue
                         # Inspect metadata first without allowing the extension
                         # to create an index for a candidate that may fail the
                         # domain, caption-track or basic-video filters.
@@ -1914,12 +2046,16 @@ def run_automated_intake(
                             )
                             info_cache[video_id] = read_player_info(page, video_id)
                         except Exception as error:
+                            error_text = str(error)[:1000]
+                            player_inspection_failure_cache[video_id] = error_text[:300]
                             attempt_log.append(
                                 {
                                     "case_id": slot["case_id"],
                                     "video_id": video_id,
                                     "stage": "player",
-                                    "error": str(error)[:1000],
+                                    "error": error_text,
+                                    "retryable": True,
+                                    "retry_scope": "next_intake_run",
                                 }
                             )
                             continue
@@ -2333,6 +2469,14 @@ def run_automated_intake(
                     for language in ("en", "hi", "ar")
                 },
                 "slot_failures": slot_failures,
+                "player_inspection_policy": {
+                    "failure_cache_scope": "current_intake_run_only",
+                    "failures_remain_retryable_on_next_run": True,
+                },
+                "player_inspection_cached_skip_count": sum(
+                    attempt.get("stage") == "player_inspection_cached_skip"
+                    for attempt in attempt_log
+                ),
                 "candidate_discovery": [
                     {"language":key[0],"content_domain":key[1],"timeline_class":key[2],
                      "query_attempts":value,"unique_candidate_count":len(candidate_cache.get(key,[]))}

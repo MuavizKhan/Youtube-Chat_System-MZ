@@ -914,3 +914,47 @@ alignment failure remains a hard rejection.
 Live verification is required on extension 1.5.25. The code/test changes
 do not themselves prove Arabic manual captions are available or complete
 the corpus. Keep PR #200 draft until 30/30 intake and independent acceptance pass.
+
+
+
+### Intake discovery and inspection efficiency update (2026-12-26)
+
+The latest 24/30 intake reports showed that non-education searches inherited
+lesson/tutorial wording from the shared timeline hints. This biased business,
+interview, and other non-education discovery toward educational results.
+
+The intake query builder now keeps the existing education-specific hints for
+education/tutorial slots, while using neutral duration wording for all other
+domains. It adds focused query variants for the six remaining slot profiles:
+English short/long workplace-business, Hindi short/long interview, Hindi
+medium culture/history, and Arabic medium business/workplace. The Arabic base
+business query now emphasizes employment and workplace topics rather than
+generic interview/discussion wording. Search wording remains a discovery aid
+only; player metadata, exact caption-track checks, and observed caption
+timestamps remain authoritative.
+
+The reports also showed the same Arabic player-inspection timeouts repeated
+when two business/workplace medium slots reused the same candidate pool.
+Successful player metadata was already cached, but failed inspections were not.
+The runner now keeps a run-scoped in-memory negative cache for failed player
+inspections. A repeated candidate in another slot is skipped and the skip is
+recorded in the report. The cache is not persisted or reused by another
+process, so transient failures remain eligible on the next intake run. This
+avoids repeating the same long Playwright timeout without creating permanent
+candidate exclusions.
+
+The domain classifier now distinguishes business/workplace subject evidence
+from generic delivery-format wording. A narrowly scoped set of workplace,
+employment, management, and Arabic business-topic phrases can resolve a
+business subject title that also contains generic podcast/conversation terms.
+It cannot override competing explicit news, science/technology, or
+culture/history title evidence. Ambiguous cases without specific supporting
+title evidence continue to fail closed.
+
+These changes affect candidate discovery, same-run inspection efficiency,
+and metadata classification only. The 30-slot language/domain/track/timeline
+matrix, acquisition route quotas, exact manual/generated distinction, 95%
+timeline-coverage gate, 99.5% ordered five-gram witness threshold, namespace,
+embedding model, chunking, fingerprint and index-reuse checks, and frozen
+retrieval/generation behavior are unchanged. Live intake and independent
+30/30 acceptance are still required to complete Phase 14.1.
