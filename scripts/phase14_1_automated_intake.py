@@ -640,9 +640,12 @@ def summarize_caption_track_inventory(
         ).items())),
         "requested_language_track_count": len(language_tracks),
         "requested_variant_track_count": len(variant_tracks),
-        "exact_language_variant_track_count": len(exact_variant_tracks),
+        "exact_language_variant_track_count": sum(
+            str(track.get("languageCode") or "").strip().lower() == language
+            for track in variant_tracks
+        ),
         "raw_preferred_track_candidate_count": len(variant_tracks),
-        "preferred_track_candidate_count": len(usable),
+        "preferred_track_candidate_count": len(preferred),
         "usable_vss_id_count": len(exact_identity_tracks),
         "usable_timedtext_url_count": len(exact_timedtext_tracks),
         "requested_language_tracks": [
