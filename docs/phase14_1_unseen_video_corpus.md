@@ -898,6 +898,13 @@ capture, even when the acquisition route is unpinned after its language has
 met both route quotas. This removes a route-state dependency from the
 existing exact-track IOS fallback.
 
+For the Arabic culture/history long slot specifically, the expanded query plan
+uses round-robin candidate collection: every phrase is tried before the
+candidate pool is capped, and results are interleaved across phrases. This
+prevents a generic first query from filling the limit before the more specific
+30-minute/45-minute/hour-long history phrases are searched. Other slot query
+ordering retains the prior discovery behaviour.
+
 The 99.5% ordered five-gram witness, timestamp tolerances, 95% panel
 timeline coverage, exact identity checks, route quotas, corpus matrix,
 channel/style/domain limits, namespace, embedding model, chunking and

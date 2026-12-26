@@ -1271,3 +1271,37 @@ def test_track_diagnostic_counts_only_route_usable_candidates_as_preferred():
     )
     assert diagnostic["preferred_track_candidate_count"] == 1
     assert diagnostic["raw_preferred_track_candidate_count"] == 2
+
+
+def test_arabic_long_history_discovery_queries_all_phrases_round_robin(monkeypatch):
+    queries = ["phrase one", "phrase two", "phrase three"]
+    pool = {
+        "phrase one": [
+            {"video_id": "A0000000001", "video_url": "https://www.youtube.com/watch?v=A0000000001"},
+            {"video_id": "A0000000002", "video_url": "https://www.youtube.com/watch?v=A0000000002"},
+        ],
+        "phrase two": [
+            {"video_id": "B0000000001", "video_url": "https://www.youtube.com/watch?v=B0000000001"},
+            {"video_id": "B0000000002", "video_url": "https://www.youtube.com/watch?v=B0000000002"},
+        ],
+        "phrase three": [
+            {"video_id": "C0000000001", "video_url": "https://www.youtube.com/watch?v=C0000000001"},
+            {"video_id": "C0000000002", "video_url": "https://www.youtube.com/watch?v=C0000000002"},
+        ],
+    }
+    calls = []
+
+    def fake_discovery(page, query, limit, timeline_class):
+        calls.append((query, limit, timeline_class))
+        return pool[query][:limit]
+
+    monkeypatch.setattr(intake, 'discover_candidates_for_timeline', fake_discovery)
+    candidates, attempts = intake.discover_candidates_for_queries(
+        object(), queries, 5, "long", diversify_queries=True
+    )
+    assert [call[0] for call in calls] == queries
+    assert all(call[1] == 2 and call[2] == 'long' for call in calls)
+    assert [item["video_id"] for item in candidates] == [
+        "A0000000001", "B0000000001", "C0000000001", "A0000000002", "B0000000002"
+    ]
+    assert len(attempts) == 3

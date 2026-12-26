@@ -1162,28 +1162,72 @@ def discover_candidates_for_timeline(
 
 
 
-def discover_candidates_for_queries(page: Any, queries: list[str], limit: int, timeline_class: str
-) -> tuple[list[dict[str,str]],list[dict[str,Any]]]:
-    """Continue through independent search phrases after empty/error responses."""
+def discover_candidates_for_queries(
+    page: Any,
+    queries: list[str],
+    limit: int,
+    timeline_class: str,
+    *,
+    diversify_queries: bool = False,
+) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    """Continue independent searches; optionally round-robin their unique results."""
     if not queries: raise ValueError("At least one candidate discovery query is required.")
-    per_query_limit=max(10,math.ceil(limit/len(queries)))
-    candidates=[];seen=set();attempts=[]
+    per_query_limit = (
+        max(1, math.ceil(limit / len(queries)))
+        if diversify_queries
+        else max(10, math.ceil(limit / len(queries)))
+    )
+    candidates: list[dict[str, str]] = []
+    candidate_buckets: list[list[dict[str, str]]] = []
+    seen: set[str] = set()
+    attempts: list[dict[str, Any]] = []
     for query in queries:
-        if len(candidates)>=limit: break
+        if not diversify_queries and len(candidates) >= limit:
+            break
         try:
-            rows=discover_candidates_for_timeline(page,query,per_query_limit,timeline_class)
+            rows = discover_candidates_for_timeline(
+                page, query, per_query_limit, timeline_class
+            )
         except Exception as error:
-            attempts.append({"query":query,"candidate_count":0,"status":"error","error":str(error)[:500]})
+            attempts.append({
+                "query": query,
+                "candidate_count": 0,
+                "status": "error",
+                "error": str(error)[:500],
+            })
+            if diversify_queries:
+                candidate_buckets.append([])
             continue
-        added=0
+        bucket: list[dict[str, str]] = []
         for candidate in rows:
-            video_id=candidate["video_id"]
-            if video_id in seen: continue
-            seen.add(video_id);candidate["discovery_query"]=query;candidates.append(candidate);added+=1
-            if len(candidates)>=limit: break
-        attempts.append({"query":query,"candidate_count":len(rows),"unique_candidates_added":added,
-            "status":"results" if rows else "empty"})
-    return candidates[:limit],attempts
+            video_id = candidate["video_id"]
+            if video_id in seen:
+                continue
+            seen.add(video_id)
+            candidate["discovery_query"] = query
+            bucket.append(candidate)
+            if not diversify_queries and len(candidates) + len(bucket) >= limit:
+                break
+        added = len(bucket)
+        if diversify_queries:
+            candidate_buckets.append(bucket)
+        else:
+            candidates.extend(bucket)
+        attempts.append({
+            "query": query,
+            "candidate_count": len(rows),
+            "unique_candidates_added": added,
+            "status": "results" if rows else "empty",
+        })
+    if diversify_queries:
+        max_rank = max((len(bucket) for bucket in candidate_buckets), default=0)
+        for rank in range(max_rank):
+            for bucket in candidate_buckets:
+                if rank < len(bucket):
+                    candidates.append(bucket[rank])
+                    if len(candidates) >= limit:
+                        return candidates, attempts
+    return candidates[:limit], attempts
 
 
 def read_player_info(page: Any, expected_video_id: str) -> dict[str, Any]:
@@ -1805,8 +1849,14 @@ def run_automated_intake(
                     except ValueError as error:
                         slot_failures.append(f"{slot['case_id']}: {error}")
                         continue
-                    candidate_cache[query_key],candidate_discovery_attempts[query_key]=(
-                        discover_candidates_for_queries(page,queries,max_results_per_search,timeline_class)
+                    candidate_cache[query_key], candidate_discovery_attempts[query_key] = (
+                        discover_candidates_for_queries(
+                            page,
+                            queries,
+                            max_results_per_search,
+                            timeline_class,
+                            diversify_queries=query_key == ("ar", "culture_history_arts", "long"),
+                        )
                     )
                     if not candidate_cache[query_key]:
                         attempt_log.append({
