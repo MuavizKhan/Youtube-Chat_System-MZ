@@ -820,6 +820,9 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
             const trackHasExactIdentity = (track) => (
                 typeof track?.vssId === "string" && Boolean(track.vssId.trim())
             );
+            const trackHasTimedTextUrl = (track) => (
+                typeof track?.baseUrl === "string" && Boolean(track.baseUrl.trim())
+            );
             const requestedLanguage = String(
                 requestedCapturePreferences.language || ""
             ).trim().toLowerCase().split("-", 1)[0];
@@ -850,7 +853,9 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                     trackMatchesVariant(track, requestedGenerated);
                 const exactIdentityMatches = !requestedLanguage ||
                     trackHasExactIdentity(track);
-                return languageMatches && generatedMatches && exactIdentityMatches;
+                const routeUsabilityMatches = requestedAcquisitionMethod !== "youtube_player_timedtext" ||
+                    trackHasTimedTextUrl(track);
+                return languageMatches && generatedMatches && exactIdentityMatches && routeUsabilityMatches;
             });
             const exactLanguageTracks = requestedLanguage
                 ? eligibleTracks.filter((track) =>

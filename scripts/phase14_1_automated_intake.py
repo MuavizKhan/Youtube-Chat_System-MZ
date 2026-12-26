@@ -566,13 +566,16 @@ def find_requested_track_candidates(
     *,
     language: str,
     generated: bool,
+    require_base_url: bool = False,
 ) -> list[dict[str, Any]]:
-    """Return all matching tracks, preferring exact language-code matches."""
+    """Filter by route-usable identity before preferring exact language-code matches."""
     matches = [
         track for track in tracks
         if isinstance(track, dict)
         and language_base(track.get("languageCode")) == language
         and caption_track_matches_variant(track, generated=generated)
+        and str(track.get("vssId") or "").strip()
+        and (not require_base_url or track.get("has_base_url") is True)
     ]
     exact_matches = [
         track for track in matches
@@ -590,17 +593,11 @@ def find_requested_track(
 ) -> dict[str, Any] | None:
     """Return one unambiguous track with a VSS ID and, when needed, timed-text URL."""
     candidates = find_requested_track_candidates(
-        tracks, language=language, generated=generated
+        tracks,
+        language=language,
+        generated=generated,
+        require_base_url=require_base_url,
     )
-    candidates = [
-        track for track in candidates
-        if str(track.get("vssId") or "").strip()
-    ]
-    if require_base_url:
-        candidates = [
-            track for track in candidates
-            if track.get("has_base_url") is True
-        ]
     return candidates[0] if len(candidates) == 1 else None
 
 
@@ -621,20 +618,20 @@ def summarize_caption_track_inventory(
         track for track in language_tracks
         if caption_track_matches_variant(track, generated=generated)
     ]
-    exact_variant_tracks = [
-        track for track in variant_tracks
-        if str(track.get("languageCode") or "").strip().lower() == language
-    ]
-    preferred = exact_variant_tracks or variant_tracks
     exact_identity_tracks = [
-        track for track in preferred
+        track for track in variant_tracks
         if str(track.get("vssId") or "").strip()
     ]
     exact_timedtext_tracks = [
         track for track in exact_identity_tracks
         if track.get("has_base_url") is True
     ]
-    usable = exact_timedtext_tracks if require_base_url else exact_identity_tracks
+    route_usable_tracks = exact_timedtext_tracks if require_base_url else exact_identity_tracks
+    exact_language_usable_tracks = [
+        track for track in route_usable_tracks
+        if str(track.get("languageCode") or "").strip().lower() == language
+    ]
+    preferred = exact_language_usable_tracks or route_usable_tracks
     return {
         "available_track_count": len(valid_tracks),
         "available_track_language_counts": dict(sorted(Counter(
@@ -644,7 +641,7 @@ def summarize_caption_track_inventory(
         "requested_language_track_count": len(language_tracks),
         "requested_variant_track_count": len(variant_tracks),
         "exact_language_variant_track_count": len(exact_variant_tracks),
-        "raw_preferred_track_candidate_count": len(preferred),
+        "raw_preferred_track_candidate_count": len(variant_tracks),
         "preferred_track_candidate_count": len(usable),
         "usable_vss_id_count": len(exact_identity_tracks),
         "usable_timedtext_url_count": len(exact_timedtext_tracks),

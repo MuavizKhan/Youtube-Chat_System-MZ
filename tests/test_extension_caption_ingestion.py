@@ -975,5 +975,8 @@ def test_exact_track_selection_rejects_unknown_manual_kind_and_ambiguous_candida
     assert "const trackMatchesVariant = (track, generated) =>" in selector
     assert 'return generated ? kind === "asr" : kind === "";' in selector
     assert "const trackHasExactIdentity = (track) =>" in selector
+    assert "const trackHasTimedTextUrl = (track) =>" in selector
+    assert 'requestedAcquisitionMethod !== "youtube_player_timedtext"' in selector
+    assert "trackHasTimedTextUrl(track)" in selector
     assert "REQUESTED_CAPTION_TRACK_AMBIGUOUS" in selector
     assert "preferredEligibleTracks.length > 1" in selector

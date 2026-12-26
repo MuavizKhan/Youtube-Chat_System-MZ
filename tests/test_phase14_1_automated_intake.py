@@ -1247,3 +1247,27 @@ def test_caption_track_diagnostic_omits_timedtext_urls_and_tokens():
     assert ".ar" in json.dumps(diagnostic)
     assert "baseUrl" not in json.dumps(diagnostic)
     assert "secret" not in json.dumps(diagnostic)
+
+
+def test_route_usable_track_is_filtered_before_exact_language_preference():
+    tracks = [
+        {"languageCode": "ar", "kind": "", "vssId": ".ar-no-url", "has_base_url": False},
+        {"languageCode": "ar-SA", "kind": "", "vssId": ".ar-SA", "has_base_url": True},
+    ]
+    selected = intake.find_requested_track(
+        tracks, language="ar", generated=False, require_base_url=True
+    )
+    assert selected is not None
+    assert selected["languageCode"] == "ar-SA"
+
+
+def test_track_diagnostic_counts_only_route_usable_candidates_as_preferred():
+    tracks = [
+        {"languageCode": "ar", "kind": "", "vssId": ".ar-no-url", "has_base_url": False},
+        {"languageCode": "ar-SA", "kind": "", "vssId": ".ar-SA", "has_base_url": True},
+    ]
+    diagnostic = intake.summarize_caption_track_inventory(
+        tracks, language="ar", generated=False, require_base_url=True
+    )
+    assert diagnostic["preferred_track_candidate_count"] == 1
+    assert diagnostic["raw_preferred_track_candidate_count"] == 2
