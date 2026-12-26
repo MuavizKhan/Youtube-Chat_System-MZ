@@ -381,7 +381,7 @@ DOMAIN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "science_technology",
         re.compile(
-            r"science|technology|\btech\b|artificial intelligence|\bAI\b|"
+            r"science(?!\s+of\s+sales\b)|technology|\btech\b|artificial intelligence|\bAI\b|"
             r"physics|chemistry|biology|space|computer|programming|"
             r"विज्ञान|तकनीक|टेक्नोलॉजी|कंप्यूटर|अंतरिक्ष|"
             r"تكنولوجيا|تقنية|ذكاء اصطناعي|الذكاء الاصطناعي|فيزياء|كيمياء|"
@@ -406,7 +406,7 @@ DOMAIN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "culture_history_arts",
         re.compile(
-            r"\bhistory\b|\bhistorical\b|\bculture\b|\bart\b(?!\s+of\s+(?:selling|sales)\b)|\barts\b|"
+            r"\bhistory\b|\bhistorical\b|\bculture\b|\bart\b(?!\s+of\s+(?:selling|sales|marketing)\b)|\barts\b|"
             r"\bmusic\b|\bliterature\b|\bfilm\b|\bcinema\b|"
             r"\bdocumentary\b|\bcivilization\b|\bancient\b|\bbiography\b|"
             r"इतिहास|संस्कृति|कला|संगीत|साहित्य|फिल्म|सभ्यता|"
@@ -456,7 +456,7 @@ SPECIFIC_BUSINESS_TITLE_PATTERN = re.compile(
     r"clients?\s+at\s+work|new\s+job|job\s+skills?|"
     r"employment|corporate(?:\s+communication)?|office\s+communication|"
     r"professional\s+communication|sales\s+negotiation|sales|selling|"
-    r"human\s+resources|business\s+leadership)\b|"
+    r"human\s+resources|business\s+leadership|great\s+leaders?\s+inspire\s+action)\b|"
     r"कार्यस्थल|नौकरी|रोजगार|वेतन|प्रबंधन|व्यवसाय|व्यापार|कार्यालय|"
     r"कॉर्पोरेट|बिक्री|कर्मचारी|"
     + ARABIC_WORD_BOUNDARY_LEFT
