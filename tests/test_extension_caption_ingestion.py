@@ -969,7 +969,7 @@ def test_ios_version_lookup_runs_for_exact_language_capture_even_without_route_p
 @pytest.mark.unit
 def test_exact_track_selection_rejects_unknown_manual_kind_and_ambiguous_candidates():
     background = BACKGROUND.read_text(encoding="utf-8")
-    start = background.index("const requestedLanguage = String(")
+    start = background.index('const languagePriority = ["en", "hi", "ur", "ar"]')
     end = background.index("const captionText = (track) =>", start)
     selector = background[start:end]
     assert "const trackMatchesVariant = (track, generated) =>" in selector

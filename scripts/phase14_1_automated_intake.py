@@ -609,6 +609,7 @@ def summarize_caption_track_inventory(
     *,
     language: str,
     generated: bool,
+    require_base_url: bool = False,
 ) -> dict[str, Any]:
     """Return safe player track facts without caption URLs, PO tokens or transcript text."""
     valid_tracks = [track for track in tracks if isinstance(track, dict)]
@@ -625,6 +626,15 @@ def summarize_caption_track_inventory(
         if str(track.get("languageCode") or "").strip().lower() == language
     ]
     preferred = exact_variant_tracks or variant_tracks
+    exact_identity_tracks = [
+        track for track in preferred
+        if str(track.get("vssId") or "").strip()
+    ]
+    exact_timedtext_tracks = [
+        track for track in exact_identity_tracks
+        if track.get("has_base_url") is True
+    ]
+    usable = exact_timedtext_tracks if require_base_url else exact_identity_tracks
     return {
         "available_track_count": len(valid_tracks),
         "available_track_language_counts": dict(sorted(Counter(
@@ -634,9 +644,10 @@ def summarize_caption_track_inventory(
         "requested_language_track_count": len(language_tracks),
         "requested_variant_track_count": len(variant_tracks),
         "exact_language_variant_track_count": len(exact_variant_tracks),
-        "preferred_track_candidate_count": len(preferred),
-        "usable_vss_id_count": sum(bool(str(track.get("vssId") or "").strip()) for track in preferred),
-        "usable_timedtext_url_count": sum(track.get("has_base_url") is True for track in preferred),
+        "raw_preferred_track_candidate_count": len(preferred),
+        "preferred_track_candidate_count": len(usable),
+        "usable_vss_id_count": len(exact_identity_tracks),
+        "usable_timedtext_url_count": len(exact_timedtext_tracks),
         "requested_language_tracks": [
             {
                 "language_code": track.get("languageCode") or None,
@@ -1915,15 +1926,11 @@ def run_automated_intake(
                         continue
 
                     caption_tracks = info.get("caption_tracks", [])
-                    track_candidates = find_requested_track_candidates(
-                        caption_tracks,
-                        language=language,
-                        generated=slot["expected_generated"],
-                    )
                     track_diagnostic = summarize_caption_track_inventory(
                         caption_tracks,
                         language=language,
                         generated=slot["expected_generated"],
+                        require_base_url=requested_method == "youtube_player_timedtext",
                     )
                     track = find_requested_track(
                         caption_tracks,
