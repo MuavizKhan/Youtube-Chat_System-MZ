@@ -814,8 +814,9 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
             // tracks have an absent/empty kind. Unknown non-empty kinds are not
             // silently classified as publisher-uploaded captions.
             const trackMatchesVariant = (track, generated) => {
-                const kind = String(track?.kind || "").trim().toLowerCase();
-                return generated ? kind === "asr" : kind === "";
+                const kind = track?.kind;
+                if (generated) return typeof kind === "string" && kind.trim().toLowerCase() === "asr";
+                return kind === undefined || kind === "";
             };
             const trackHasExactIdentity = (track) => (
                 typeof track?.vssId === "string" && Boolean(track.vssId.trim())

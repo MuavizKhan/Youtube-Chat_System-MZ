@@ -557,7 +557,10 @@ def caption_track_matches_variant(
     generated: bool,
 ) -> bool:
     """Match the explicit YouTube generated marker or absent/empty manual kind."""
-    kind = str(track.get("kind") or "").strip().lower()
+    kind = track.get("kind", "")
+    if not isinstance(kind, str):
+        return False
+    kind = kind.strip().lower()
     return kind == ("asr" if generated else "")
 
 
@@ -651,7 +654,7 @@ def summarize_caption_track_inventory(
         "requested_language_tracks": [
             {
                 "language_code": track.get("languageCode") or None,
-                "kind": track.get("kind") or "",
+                "kind": track.get("kind") if "kind" in track else "",
                 "vss_id": track.get("vssId") or None,
                 "label": caption_track_label(track)[:100],
                 "has_base_url": track.get("has_base_url") is True,
@@ -1287,7 +1290,7 @@ def read_player_info(page: Any, expected_video_id: str) -> dict[str, Any]:
                 category: micro.category || "",
                 caption_tracks: tracks.map(track => ({
                     languageCode: track.languageCode || "",
-                    kind: track.kind || "",
+                    kind: track.kind === undefined ? "" : track.kind,
                     name: text(track.name),
                     vssId: track.vssId || "",
                     has_base_url: Boolean(track.baseUrl)

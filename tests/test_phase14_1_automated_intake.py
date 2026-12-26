@@ -1209,8 +1209,9 @@ def test_u14_30_arabic_historical_titles_are_culture_title_evidence(title):
     assert evidence["reason"] == "unique_title_match"
 
 
-def test_unknown_nonempty_caption_kind_is_not_treated_as_manual():
-    track = {"languageCode": "ar", "kind": "forced", "vssId": ".ar"}
+@pytest.mark.parametrize("kind", ["forced", None])
+def test_unknown_or_null_caption_kind_is_not_treated_as_manual(kind):
+    track = {"languageCode": "ar", "kind": kind, "vssId": ".ar"}
     assert intake.find_requested_track([track], language="ar", generated=False) is None
 
 
