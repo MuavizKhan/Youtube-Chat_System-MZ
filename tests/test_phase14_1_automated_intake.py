@@ -1484,10 +1484,13 @@ def test_arabic_study_verb_does_not_create_education_clue_inside_business_title(
     evidence = intake.infer_content_domain_evidence(title, "")
     assert evidence["domain"] == "business_workplace"
     education = next(
-        item for item in evidence["matched_clues"]
-        if item["domain"] == "education_tutorials"
+        (
+            item for item in evidence["matched_clues"]
+            if item["domain"] == "education_tutorials"
+        ),
+        None,
     )
-    assert education["title_clues"] == []
+    assert education is None or education["title_clues"] == []
 
 
 def test_sales_and_ai_title_keeps_competing_science_evidence_ambiguous():

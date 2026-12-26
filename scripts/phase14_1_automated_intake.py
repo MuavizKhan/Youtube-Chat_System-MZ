@@ -331,8 +331,11 @@ DOMAIN_STYLE_DEFAULTS = {
 # Arabic word boundaries must not use bare substring alternatives: for
 # example, "مال" (money) is a substring of "شمال" (north). These patterns
 # isolate whole Arabic lexical tokens while allowing selected inflection forms.
-ARABIC_WORD_BOUNDARY_LEFT = r"(?<![\u0600-\u06FF])"
-ARABIC_WORD_BOUNDARY_RIGHT = r"(?![\u0600-\u06FF])"
+# Boundaries track Arabic letters, not all code points in the Arabic block;
+# this keeps punctuation such as the Arabic question mark from joining a token.
+ARABIC_LETTER_CLASS = r"\u0621-\u064A\u066E-\u06D3\u06FA-\u06FC"
+ARABIC_WORD_BOUNDARY_LEFT = rf"(?<![{ARABIC_LETTER_CLASS}])"
+ARABIC_WORD_BOUNDARY_RIGHT = rf"(?![{ARABIC_LETTER_CLASS}])"
 
 DOMAIN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
@@ -364,7 +367,7 @@ DOMAIN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"science|technology|\btech\b|artificial intelligence|\bAI\b|"
             r"physics|chemistry|biology|space|computer|programming|"
             r"विज्ञान|तकनीक|टेक्नोलॉजी|कंप्यूटर|अंतरिक्ष|"
-            r"تكنولوجيا|تقنية|ذكاء اصطناعي|فيزياء|كيمياء|"
+            r"تكنولوجيا|تقنية|ذكاء اصطناعي|الذكاء الاصطناعي|فيزياء|كيمياء|"
             + ARABIC_WORD_BOUNDARY_LEFT
             + r"(?:و|ب|ل|ك)?(?:ال)?علوم(?!\s+(?:الإدارية|الادارية|إدارية|ادارية|الإدارة|الادارة))"
             + ARABIC_WORD_BOUNDARY_RIGHT,

@@ -578,10 +578,10 @@ captures both pass all existing live gates.
 
 The r24 U14-29 run remained at 6/30. Most discovered candidates were clips
 below 600 seconds and were correctly rejected for the medium slot. The few
-candidates reaching \`browser_stage\` exposed a modern transcript panel with
+candidates reaching `browser_stage` exposed a modern transcript panel with
 hundreds of rows, but the panel response did not echo selected-track identity;
-the player track getter also omitted \`vssId\`. U14-30 did not reach
-\`browser_stage\`, so it supplied no publisher-uploaded panel-capture evidence.
+the player track getter also omitted `vssId`. U14-30 did not reach
+`browser_stage`, so it supplied no publisher-uploaded panel-capture evidence.
 
 r25 makes three coordinated discovery/capture corrections while retaining
 fail-closed admission:
@@ -589,8 +589,8 @@ fail-closed admission:
 **Timeline-aware candidate search**
 
 - YouTube's current search duration buckets are used as discovery hints:
-  3–20 minutes (\`sp=EgIYAw%253D%253D\`) and over 20 minutes
-  (\`sp=EgIYAg%253D%253D\`). The search tokens are undocumented/unstable and are
+  3–20 minutes (`sp=EgIYAw%253D%253D`) and over 20 minutes
+  (`sp=EgIYAg%253D%253D`). The search tokens are undocumented/unstable and are
   not acceptance criteria.
 - A medium slot searches both buckets and merges/deduplicates candidates. This
   covers the required 10–30-minute window across the two native buckets. The
@@ -604,29 +604,29 @@ fail-closed admission:
 
 **Arabic domain classification**
 
-- Arabic business clues now use lexical boundaries so \`مال\` (money) does not
-  match inside \`شمال\` (north), which had incorrectly made a North Africa
+- Arabic business clues now use lexical boundaries so `مال` (money) does not
+  match inside `شمال` (north), which had incorrectly made a North Africa
   history title ambiguous between business and culture.
 - Culture/history clues recognize Arabic definite-article forms and terms
-  such as \`وثائقي\` (documentary); news clues recognize Hindi nukta variants
-  \`ख़बर\`/\`ख़बर\` and the Arabic news-program phrase \`الأسبوع وما بعد\`.
+  such as `وثائقي` (documentary); news clues recognize Hindi nukta variants
+  `ख़बर`/`ख़बर` and the Arabic news-program phrase `الأسبوع وما بعد`.
 - Unique title evidence remains preferred over incidental description terms;
   ambiguous evidence still fails closed. No candidate is accepted from search
   metadata alone.
 
 **Modern transcript-panel track verification**
 
-- The observed native \`get_panel\` request continues to use video/panel-mode
-  parameters; r25 does not reintroduce the unverified protobuf \`vssId\` field.
+- The observed native `get_panel` request continues to use video/panel-mode
+  parameters; r25 does not reintroduce the unverified protobuf `vssId` field.
 - For a panel-route request, the extension first requires a unique exact
   requested player track and captures its timed-text content as a temporary
   witness. It then obtains the actual indexed transcript from the modern
-  \`get_panel\` response or strict panel DOM path.
+  `get_panel` response or strict panel DOM path.
 - The panel transcript must match the normalized text of the exact player
   track, with terminal timestamps within 15 seconds. A missing, ambiguous or
   conflicting witness fails closed. The witness is removed before
   staging/upload and never changes the acquisition method: accepted panel
-  results remain \`youtube_transcript_panel\`.
+  results remain `youtube_transcript_panel`.
 - When modern response language/kind metadata is present, it must still resolve
   uniquely against the full player track inventory. A present conflicting
   video or track identity remains terminal. Player CC state alone is not
@@ -635,8 +635,8 @@ fail-closed admission:
   transcript bounds, staged/index fingerprint, frozen embedding/chunking,
   idempotent reuse/hash, and corpus quota gates are unchanged.
 
-Extension version \`1.5.17\`; background build
-\`phase14-1-panel-track-witness-and-duration-search-20261224-r25\`; timed-text
+Extension version `1.5.17`; background build
+`phase14-1-panel-track-witness-and-duration-search-20261224-r25`; timed-text
 interceptor remains r8. Focused/full local validation and both current-head
 GitHub Actions runs are pending at the time of this note. No manifest case
 was accepted or rewritten by the r25 code changes. The accepted corpus remains
@@ -989,11 +989,11 @@ route, channel, style, index, or corpus acceptance requirements.
 
 The 27/30 intake run left three manual-caption slots: Hindi short interview
 (U14-14) and Arabic medium business/workplace (U14-22 and U14-28). The report
-showed that many candidates exposed only generated \`asr\` tracks, while the
+showed that many candidates exposed only generated `asr` tracks, while the
 manual-track requirement remained exact. Candidate search now adds a small,
 language/domain/timeline-specific set of caption/subtitle discovery phrases
 only for manual-track slots. These terms are ranking hints; the runner still
-requires the exact requested-language track with \`kind\` absent or empty.
+requires the exact requested-language track with `kind` absent or empty.
 Generated tracks are never accepted as manual.
 
 Manual-slot search uses round-robin collection across the query variants, so
@@ -1004,13 +1004,13 @@ or vice versa. The report records the variant used for each discovery pool.
 Failed player inspections remain run-scoped and retryable in a later process.
 
 Arabic title evidence is more phrase-aware for sales and administrative
-business content. It recognizes \`فن البيع\`, \`المبيعات\`, sales roles and
-management, and \`العلوم الإدارية\` as specific business-topic evidence.
-The culture lexicon no longer reads \`فن البيع\` or English \`Art of Selling\`
+business content. It recognizes `فن البيع`, `المبيعات`, sales roles and
+management, and `العلوم الإدارية` as specific business-topic evidence.
+The culture lexicon no longer reads `فن البيع` or English `Art of Selling`
 as an arts topic; the science lexicon excludes administrative-science phrases
 while preserving ordinary science titles. Arabic education clues require
-whole lexical tokens, preventing the verb \`تدرس\` inside a business title
-from matching the standalone lesson clue \`درس\`.
+whole lexical tokens, preventing the verb `تدرس` inside a business title
+from matching the standalone lesson clue `درس`.
 
 The Hindi short-interview query plan now includes more focused Hindi
 short-interview and guest-conversation phrases, alongside manual-caption
@@ -1026,3 +1026,19 @@ configuration, namespace, chunking, indexing safeguards, and frozen
 retrieval/generation behavior remain unchanged. Live intake and independent
 30/30 acceptance are still required; PR #200 must remain draft until both
 pass.
+
+
+### Arabic token punctuation and AI evidence follow-up (2026-12-26)
+
+The first full CI run surfaced three narrowly scoped issues in the new Arabic
+classifier tests. Arabic token boundaries now distinguish Arabic letters from
+Arabic-block punctuation, so an Arabic question mark after a sales phrase
+does not invalidate the phrase boundary. The science lexicon also recognizes
+the definite-article form \`الذكاء الاصطناعي\` in addition to \`ذكاء اصطناعي\`.
+Tests now correctly treat an absent education clue as absent evidence rather
+than expecting a synthetic matched-clue record.
+
+These changes preserve fail-closed behavior when a title contains both a
+specific sales subject and an explicit science/technology subject. They do not
+change caption, route, duration, timeline, channel, track, indexing, or
+acceptance requirements.
