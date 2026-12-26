@@ -1306,3 +1306,7 @@ def test_arabic_long_history_discovery_queries_all_phrases_round_robin(monkeypat
         "A0000000001", "B0000000001", "C0000000001", "A0000000002", "B0000000002"
     ]
     assert len(attempts) == 3
+
+def test_generic_arabic_kingdoms_word_alone_does_not_force_culture_domain():
+    evidence = intake.infer_content_domain_evidence("الممالك العربية اليوم.. ما الذي يحدث؟", "")
+    assert evidence["domain"] is None
