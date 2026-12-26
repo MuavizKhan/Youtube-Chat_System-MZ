@@ -1629,7 +1629,20 @@ def test_arabic_manual_discovery_includes_targeted_medium_business_topics():
         "ar",
         "business_workplace",
         "medium",
+        expected_generated=False,
     )
-    assert "قوة الإدارة بالأهداف ثابت حجازي بالعربية ترجمة نصية 10 إلى 30 دقيقة" in queries
-    assert "Selling is Serving Faiyaz Ahmed TEDx Arabic subtitles" in queries
+    generated_queries = intake.build_candidate_search_queries(
+        "ar",
+        "business_workplace",
+        "medium",
+        expected_generated=True,
+    )
+
+    manual_only_queries = (
+        "قوة الإدارة بالأهداف ثابت حجازي بالعربية ترجمة نصية 10 إلى 30 دقيقة",
+        "Selling is Serving Faiyaz Ahmed TEDx Arabic subtitles",
+        "TEDx Arabic sales leadership business workplace 10 to 30 minutes captions",
+    )
+    assert all(query in queries for query in manual_only_queries)
+    assert not any(query in generated_queries for query in manual_only_queries)
     assert len(queries) == len(set(queries))
