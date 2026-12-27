@@ -123,7 +123,7 @@ Do not close issue #142 until its original criteria are demonstrably satisfied o
 
 ## Phase 14.1 — Unseen-video generalization corpus
 
-**In progress; execution tracked by [issue #199](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/199).** The frozen target matrix, admission rules, local procedure and exit criteria are in [the Phase 14.1 execution document](phase14_1_unseen_video_corpus.md).
+**Complete; PR #200 merged on 2026-12-27 and issue #199 closed.** The 30-case acceptance report `phase14_1_unseen_video_corpus_20261227-114106.json` records 30/30 successful cases, zero failures, 29 unique channels, complete language/track/timeline/domain/route coverage, and byte-identical index files after repeat `ready/reuse`. The frozen target matrix, admission rules, local procedure and exit criteria remain in [the Phase 14.1 execution document](phase14_1_unseen_video_corpus.md). The independent runner's HTTP-status/429 reliability fix was tested against the real local backend: two rate-limited cases recovered by honoring `Retry-After`, and the final run passed all 30.
 
 The acceptance target is 30 previously unregistered public videos plus six reserve candidates: ten each in English, Hindi and Arabic; five auto-generated and five publisher-uploaded tracks per language; and short/medium/long caption timelines distributed 3/4/3 per language. Six content domains receive five videos each. The corpus must use at least 15 channels (no more than two videos per channel), at least four speaking formats overall, and both browser acquisition routes at least twice per language.
 
@@ -135,7 +135,7 @@ A passing result means only that the selected 30 caption-accessible videos passe
 
 ## Phase 14.2 — Browser caption and indexing lifecycle reliability
 
-**Starts after the Phase 14.1 corpus and failure taxonomy exist.**
+**In progress; implementation tracked by [issue #201](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/201).** The first real Chromium/Manifest V3 integration regression is in [the Phase 14.2 lifecycle test](../tests/test_phase14_2_browser_lifecycle.py), with its acceptance matrix and guardrails in [the Phase 14.2 execution document](phase14_2_browser_lifecycle.md). The existing Node VM tests already prove tab-scoped flight isolation; the new browser harness validates the actual extension-to-FastAPI boundary. The first test and its dedicated Chromium CI job must pass before extending the suite to durable-job restart/recovery cases.
 
 Exercise the real extension-to-backend route, not only direct backend indexing:
 
@@ -152,7 +152,7 @@ Add automated regression coverage for every reproduced root cause. Keep browser 
 
 ## Phase 14.3 — Production readiness
 
-**Starts after generalization and lifecycle reliability are stable.**
+**Queued; tracking issue [#202](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/202). Starts after Phase 14.2 lifecycle reliability is accepted.
 
 Review and implement, as separately scoped changes:
 
