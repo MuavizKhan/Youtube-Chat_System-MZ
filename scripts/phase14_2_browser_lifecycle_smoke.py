@@ -311,6 +311,35 @@ def _wait_for_backend_index_terminal(
     return False, None
 
 
+def restore_pending_stage_backups_when_idle(
+    base_url: str,
+    *,
+    timeout_seconds: float = 240.0,
+) -> list[str]:
+    """Restore crash-left backups only after each backend index job is terminal."""
+    prefix = ".phase14-2-restore-"
+    backup_files = sorted(BROWSER_TRANSCRIPT_DIRECTORY.glob(f"{prefix}*.json"))
+    video_ids = [
+        path.name[len(prefix):-len(".json")]
+        for path in backup_files
+    ]
+    for video_id in video_ids:
+        if VIDEO_ID_PATTERN.fullmatch(video_id) is None:
+            raise RuntimeError(f"Invalid staged-backup video ID: {video_id!r}.")
+        terminal, state = _wait_for_backend_index_terminal(
+            base_url,
+            video_id,
+            timeout_seconds=timeout_seconds,
+        )
+        if not terminal:
+            raise RuntimeError(
+                f"Cannot restore the original staged transcript for {video_id}: "
+                "the backend did not report a terminal index state. Keep the backup "
+                "and inspect the isolated Phase 14.2 backend job before restoring."
+            )
+    return restore_pending_stage_backups()
+
+
 def _file_hashes(video_id: str) -> dict[str, str]:
     directory = VECTOR_STORE_ROOT / video_id
     hashes: dict[str, str] = {}
@@ -643,7 +672,6 @@ def _write_report(report: dict[str, Any]) -> Path:
 
 
 def _run(args: argparse.Namespace) -> dict[str, Any]:
-    restored_from_previous_run = restore_pending_stage_backups()
     if RAG_INDEX_NAMESPACE != REQUIRED_NAMESPACE:
         raise RuntimeError(
             f"Expected RAG_INDEX_NAMESPACE={REQUIRED_NAMESPACE!r}; "
@@ -669,6 +697,10 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
         if response.status != 200:
             raise RuntimeError("Local backend did not return a successful OpenAPI response.")
 
+    restored_from_previous_run = restore_pending_stage_backups_when_idle(
+        args.base_url,
+        timeout_seconds=240.0,
+    )
     cases = [
         {**TIMEDTEXT_CASE, "mode": "single_tab"},
         {**PANEL_CASE, "mode": "two_tabs"},
@@ -849,8 +881,18 @@ def main() -> int:
     parser.add_argument("--poll-interval-seconds", type=float, default=1.0)
     args = parser.parse_args()
     if args.restore_staged_backups:
+        if RAG_INDEX_NAMESPACE != REQUIRED_NAMESPACE:
+            print(
+                "Stage recovery requires the Phase 14.2 backend namespace "
+                f"{REQUIRED_NAMESPACE!r}; observed {RAG_INDEX_NAMESPACE!r}.",
+                file=sys.stderr,
+            )
+            return 1
         try:
-            restored = restore_pending_stage_backups()
+            restored = restore_pending_stage_backups_when_idle(
+                args.base_url,
+                timeout_seconds=240.0,
+            )
         except Exception as error:
             print(f"Stage recovery failed: {type(error).__name__}: {error}", file=sys.stderr)
             return 1
