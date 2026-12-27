@@ -227,3 +227,57 @@ def test_backend_index_terminal_wait_does_not_restore_during_active_job(monkeypa
 
     assert terminal is False
     assert state is None
+
+def test_pending_backup_restore_checks_all_backend_jobs_before_restoring(
+    monkeypatch,
+    tmp_path,
+):
+    first = "AbCdEfGhIjK"
+    second = "ZyXwVuTsRqP"
+    monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
+    for video_id in (first, second):
+        (tmp_path / f".phase14-2-restore-{video_id}.json").write_text(
+            f'{{"video_id":"{video_id}"}}',
+            encoding="utf-8",
+        )
+
+    checked = []
+
+    def terminal(_base_url, video_id, *, timeout_seconds):
+        checked.append(video_id)
+        return True, "ready" if video_id == first else "failed"
+
+    monkeypatch.setattr(smoke, "_wait_for_backend_index_terminal", terminal)
+    restored = smoke.restore_pending_stage_backups_when_idle(
+        "http://127.0.0.1:8000",
+        timeout_seconds=5,
+    )
+
+    assert checked == [first, second]
+    assert restored == [first, second]
+    assert (tmp_path / f"{first}.json").is_file()
+    assert (tmp_path / f"{second}.json").is_file()
+
+
+def test_pending_backup_restore_refuses_when_backend_job_is_still_active(
+    monkeypatch,
+    tmp_path,
+):
+    video_id = "AbCdEfGhIjK"
+    monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
+    backup = tmp_path / f".phase14-2-restore-{video_id}.json"
+    backup.write_text(f'{{"video_id":"{video_id}"}}', encoding="utf-8")
+    monkeypatch.setattr(
+        smoke,
+        "_wait_for_backend_index_terminal",
+        lambda *_args, **_kwargs: (False, None),
+    )
+
+    with pytest.raises(RuntimeError, match="did not report a terminal index state"):
+        smoke.restore_pending_stage_backups_when_idle(
+            "http://127.0.0.1:8000",
+            timeout_seconds=1,
+        )
+
+    assert backup.is_file()
+    assert not (tmp_path / f"{video_id}.json").exists()
