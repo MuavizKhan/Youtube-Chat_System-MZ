@@ -287,9 +287,10 @@ def _restore_pending_stage_backups_after_terminal_confirmation(
     """Restore only backup files whose isolated backend jobs were proven terminal."""
     restored: list[str] = []
     backup_root = BROWSER_TRANSCRIPT_DIRECTORY / ".phase14-2-restore"
-    if not backup_root.is_dir():
+    namespace_dir = backup_root / RAG_INDEX_NAMESPACE
+    if not namespace_dir.is_dir():
         return restored
-    backup_files = sorted(backup_root.glob("*/*.json"))
+    backup_files = sorted(namespace_dir.glob("*.json"))
     backup_video_ids = {path.stem for path in backup_files}
     if not backup_video_ids.issubset(confirmed_video_ids):
         unconfirmed = sorted(backup_video_ids - confirmed_video_ids)
@@ -298,7 +299,6 @@ def _restore_pending_stage_backups_after_terminal_confirmation(
             f"confirmation for: {', '.join(unconfirmed)}."
         )
     for backup_path in backup_files:
-        namespace_dir = backup_path.parent
         video_id = backup_path.stem
         if VIDEO_ID_PATTERN.fullmatch(video_id) is None:
             raise RuntimeError(
