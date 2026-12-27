@@ -260,6 +260,31 @@ def _restore_stage(backup: StageBackup) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def restore_pending_stage_backups() -> list[str]:
+    """Restore crash-left staging backups without touching any vector index."""
+    restored: list[str] = []
+    prefix = ".phase14-2-restore-"
+    for backup_path in sorted(BROWSER_TRANSCRIPT_DIRECTORY.glob(f"{prefix}*.json")):
+        video_id = backup_path.name[len(prefix):-len(".json")]
+        if VIDEO_ID_PATTERN.fullmatch(video_id) is None:
+            raise RuntimeError(
+                f"Refusing to restore an invalid staged-backup filename: {backup_path.name}"
+            )
+        destination = BROWSER_TRANSCRIPT_DIRECTORY / f"{video_id}.json"
+        backup_bytes = backup_path.read_bytes()
+        if destination.exists():
+            if destination.read_bytes() != backup_bytes:
+                raise RuntimeError(
+                    f"Both staged transcript and recovery backup exist for {video_id}; "
+                    "refusing to overwrite either file."
+                )
+            backup_path.unlink()
+        else:
+            os.replace(backup_path, destination)
+        restored.append(video_id)
+    return restored
+
+
 def _file_hashes(video_id: str) -> dict[str, str]:
     directory = VECTOR_STORE_ROOT / video_id
     hashes: dict[str, str] = {}
