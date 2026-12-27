@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 
+from scripts import phase11_0_unseen_video_smoke as smoke_runner
+from scripts import phase14_1_unseen_video_corpus as corpus_runner
 from scripts.phase14_1_unseen_video_corpus import (
     CONTENT_DOMAINS,
     validate_manifest,
@@ -144,3 +146,155 @@ def test_runner_exposes_documented_direct_script_invocation():
     assert completed.returncode == 0, completed.stderr
     assert "--manifest" in completed.stdout
     assert "--max-wait-seconds" in completed.stdout
+
+def test_rate_limit_retry_honors_retry_after_and_records_retry_count(monkeypatch):
+    responses = iter([
+        {
+            "http_status": 429,
+            "payload": {"detail": "rate limited"},
+            "retry_after": "2",
+        },
+        {
+            "http_status": 200,
+            "payload": {"state": "ready", "ready": True},
+            "retry_after": None,
+        },
+    ])
+    delays = []
+    calls = []
+
+    def fake_request(*args, **kwargs):
+        calls.append((args, kwargs))
+        return next(responses)
+
+    monkeypatch.setattr(corpus_runner, "_api_request", fake_request)
+    monkeypatch.setattr(corpus_runner.time, "sleep", delays.append)
+
+    result = corpus_runner._request_with_rate_limit_retry(
+        "http://localhost:8000",
+        "/index",
+        method="POST",
+        payload={"video_id": "abcdefghijk", "languages": ["en"]},
+        timeout_seconds=5,
+    )
+
+    assert len(calls) == 2
+    assert delays == [2.0]
+    assert result["http_status"] == 200
+    assert result["rate_limit_retries"] == 1
+
+
+def test_rate_limit_retry_is_bounded_and_returns_http_429(monkeypatch):
+    calls = []
+    delays = []
+
+    def fake_request(*args, **kwargs):
+        calls.append((args, kwargs))
+        return {
+            "http_status": 429,
+            "payload": {"detail": "rate limited"},
+            "retry_after": "0",
+        }
+
+    monkeypatch.setattr(corpus_runner, "_api_request", fake_request)
+    monkeypatch.setattr(corpus_runner.time, "sleep", delays.append)
+
+    result = corpus_runner._request_with_rate_limit_retry(
+        "http://localhost:8000",
+        "/index",
+        method="POST",
+        payload={"video_id": "abcdefghijk", "languages": ["en"]},
+        timeout_seconds=5,
+    )
+
+    assert len(calls) == corpus_runner.MAX_HTTP_429_RETRIES + 1
+    assert len(delays) == corpus_runner.MAX_HTTP_429_RETRIES
+    assert result["http_status"] == 429
+    assert result["rate_limit_retries"] == corpus_runner.MAX_HTTP_429_RETRIES
+    assert "persisted after" in result["http_error"]
+
+
+def test_initial_http_429_never_polls_and_cannot_accept_stale_ready_job(monkeypatch):
+    calls = []
+
+    def fake_request(*args, **kwargs):
+        calls.append((args, kwargs))
+        # Deliberately return an old-looking ready payload with HTTP 429.
+        return {
+            "http_status": 429,
+            "payload": {"state": "ready", "ready": True, "action": "reuse"},
+            "retry_after": "0",
+        }
+
+    def unexpected_poll(*args, **kwargs):
+        pytest.fail("A failed initial POST must not poll a possibly stale index job.")
+
+    monkeypatch.setattr(corpus_runner, "_api_request", fake_request)
+    monkeypatch.setattr(corpus_runner.time, "sleep", lambda _delay: None)
+    monkeypatch.setattr(corpus_runner, "_poll_phase14_index_status", unexpected_poll)
+
+    result = corpus_runner._case_result(
+        {
+            "case_id": "U14-TEST",
+            "video_id": "abcdefghijk",
+            "languages": ["en"],
+        },
+        base_url="http://localhost:8000",
+        timeout_seconds=5,
+        poll_interval_seconds=0.01,
+        max_wait_seconds=0.1,
+    )
+
+    assert result["status"] == "http_error"
+    assert result["initial_index_response"]["http_status"] == 429
+    assert result["initial_index_response"]["rate_limit_retries"] == (
+        corpus_runner.MAX_HTTP_429_RETRIES
+    )
+    assert len(calls) == corpus_runner.MAX_HTTP_429_RETRIES + 1
+
+
+def test_repeat_index_reuse_requires_successful_http_status():
+    rate_limited_ready_body = {
+        "http_status": 429,
+        "payload": {"state": "ready", "ready": True, "action": "reuse"},
+        "rate_limit_retries": 3,
+    }
+    successful_reuse = {
+        "http_status": 200,
+        "payload": {"state": "ready", "ready": True, "action": "reuse"},
+    }
+
+    assert not corpus_runner._is_confirmed_index_reuse(rate_limited_ready_body)
+    assert corpus_runner._is_confirmed_index_reuse(successful_reuse)
+    assert corpus_runner._response_summary(rate_limited_ready_body)["http_status"] == 429
+
+
+def test_api_response_preserves_http_retry_after_header(monkeypatch):
+    from email.message import Message
+    from io import BytesIO
+    from urllib.error import HTTPError
+    from urllib.request import Request
+
+    headers = Message()
+    headers["Retry-After"] = "7"
+    error = HTTPError(
+        "http://localhost:8000/index",
+        429,
+        "Too Many Requests",
+        headers,
+        BytesIO(b'{"detail":"rate limited"}'),
+    )
+
+    def raise_rate_limit(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(smoke_runner, "urlopen", raise_rate_limit)
+    response = smoke_runner._read_json_response(
+        Request("http://localhost:8000/index", method="POST"),
+        timeout_seconds=5,
+    )
+
+    assert response["http_status"] == 429
+    assert response["retry_after"] == "7"
+    assert response["payload"] == {"detail": "rate limited"}
+
