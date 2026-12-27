@@ -116,3 +116,53 @@ def test_safe_preparation_diagnostic_drops_raw_and_untrusted_fields():
     assert "DO_NOT_REPORT_TRANSCRIPT_SENTINEL" not in serialized
     assert "example.invalid" not in serialized
     assert "SECRET" not in serialized
+
+def test_restore_pending_stage_backup_recovers_original_file(monkeypatch, tmp_path):
+    video_id = "LmNoPqRsTuv"
+    monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
+    backup_path = tmp_path / f".phase14-2-restore-{video_id}.json"
+    destination = tmp_path / f"{video_id}.json"
+    original = b'{"video_id":"LmNoPqRsTuv","fingerprint":"' + b"a" * 64 + b'"}'
+    backup_path.write_bytes(original)
+
+    restored = smoke.restore_pending_stage_backups()
+
+    assert restored == [video_id]
+    assert destination.read_bytes() == original
+    assert not backup_path.exists()
+
+
+def test_restore_pending_stage_backup_refuses_to_overwrite_a_different_file(
+    monkeypatch,
+    tmp_path,
+):
+    video_id = "MnOpQrStUvw"
+    monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
+    backup_path = tmp_path / f".phase14-2-restore-{video_id}.json"
+    destination = tmp_path / f"{video_id}.json"
+    backup_path.write_text("original", encoding="utf-8")
+    destination.write_text("different", encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="refusing to overwrite"):
+        smoke.restore_pending_stage_backups()
+
+    assert backup_path.read_text(encoding="utf-8") == "original"
+    assert destination.read_text(encoding="utf-8") == "different"
+
+
+def test_snapshot_stage_refuses_unrestored_backup_without_touching_stage(
+    monkeypatch,
+    tmp_path,
+):
+    video_id = "OpQrStUvWxy"
+    monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
+    stage_path = tmp_path / f"{video_id}.json"
+    backup_path = tmp_path / f".phase14-2-restore-{video_id}.json"
+    stage_path.write_text("staged", encoding="utf-8")
+    backup_path.write_text("backup", encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="earlier Phase 14.2 staging backup"):
+        smoke._snapshot_stage(video_id)
+
+    assert stage_path.read_text(encoding="utf-8") == "staged"
+    assert backup_path.read_text(encoding="utf-8") == "backup"
