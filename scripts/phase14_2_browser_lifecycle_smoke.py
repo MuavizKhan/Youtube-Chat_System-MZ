@@ -617,6 +617,7 @@ def _write_report(report: dict[str, Any]) -> Path:
 
 
 def _run(args: argparse.Namespace) -> dict[str, Any]:
+    restored_from_previous_run = restore_pending_stage_backups()
     if RAG_INDEX_NAMESPACE != REQUIRED_NAMESPACE:
         raise RuntimeError(
             f"Expected RAG_INDEX_NAMESPACE={REQUIRED_NAMESPACE!r}; "
@@ -664,6 +665,7 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
         "chunk_overlap": CHUNK_OVERLAP,
         "rate_limit": RATE_LIMIT,
         "vector_store_root": str(VECTOR_STORE_ROOT),
+        "restored_previous_stage_backups": restored_from_previous_run,
         "extension_identity": read_extension_build_identity(
             PROJECT_ROOT / "chrome-extension"
         ),
@@ -785,10 +787,26 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--restore-staged-backups",
+        action="store_true",
+        help="Restore crash-left Phase 14.2 staging backups and exit without starting Chromium.",
+    )
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
     parser.add_argument("--timeout-seconds", type=float, default=600.0)
     parser.add_argument("--poll-interval-seconds", type=float, default=1.0)
     args = parser.parse_args()
+    if args.restore_staged_backups:
+        try:
+            restored = restore_pending_stage_backups()
+        except Exception as error:
+            print(f"Stage recovery failed: {type(error).__name__}: {error}", file=sys.stderr)
+            return 1
+        print(json.dumps({
+            "restored_video_ids": restored,
+            "restored_count": len(restored),
+        }, indent=2))
+        return 0
     if args.timeout_seconds < 60:
         parser.error("--timeout-seconds must be at least 60.")
     if args.poll_interval_seconds <= 0:
