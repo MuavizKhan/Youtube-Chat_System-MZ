@@ -70,7 +70,12 @@ if ($LASTEXITCODE -ne 0) {
 
 - The runner requires the exact Phase 14.2 namespace, the accepted multilingual embedding model, and chunk size/overlap 1000/200.
 - It writes only to the Phase 14.2 vector-store namespace and matching isolated SQLite index-job database.
-- The two test video IDs have existing Phase 14.1 staged browser transcript files. The runner snapshots their original bytes and restores them in a `finally` block after each run. Never manually delete or overwrite the Phase 14.1 staged files as a workaround.
+- The two test video IDs have existing Phase 14.1 staged browser transcript files. The runner writes crash-recoverable hidden backups under `data/browser_transcripts/`, removes the original video-ID files while capturing, and restores the exact original bytes in a `finally` block after each run. Never manually delete or overwrite the Phase 14.1 staged files as a workaround.
+- If the Python process is forcibly terminated and leaves hidden backup files, restore them without launching Chromium or the backend:
+  ```powershell
+  .\.venv\Scripts\python.exe scripts/phase14_2_browser_lifecycle_smoke.py --restore-staged-backups
+  ```
+  The runner refuses a new smoke if it finds an unrestored backup and refuses to overwrite a different staged file during recovery.
 - A new timestamped report is created for each run; existing reports are never overwritten.
 - The report contains IDs, capture metadata, fingerprints, index status and safe extension diagnostics; it does not contain transcript text, cookies, timed-text URLs, or provider tokens.
 - The persistent Chromium profile is retained under the system temporary directory, keyed by extension version and background build ID. This makes diagnostics reproducible and avoids stale-worker confusion.
