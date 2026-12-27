@@ -230,6 +230,7 @@ def _snapshot_stage(video_id: str) -> StageBackup:
         / RAG_INDEX_NAMESPACE
         / f"{video_id}.json"
     )
+    backup_path.parent.mkdir(parents=True, exist_ok=True)
     if backup_path.exists():
         raise RuntimeError(
             f"An earlier Phase 14.2 staging backup exists for {video_id}: {backup_path}. "
