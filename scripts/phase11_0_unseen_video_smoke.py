@@ -71,17 +71,21 @@ def _sha256(path: Path) -> str:
 def _read_json_response(request: Request, timeout_seconds: float) -> dict[str, Any]:
     status_code: int | None = None
     raw_body = b""
+    retry_after: str | None = None
     try:
         with urlopen(request, timeout=timeout_seconds) as response:
             status_code = response.status
+            retry_after = response.headers.get("Retry-After")
             raw_body = response.read()
     except HTTPError as error:
         status_code = error.code
+        retry_after = error.headers.get("Retry-After") if error.headers else None
         raw_body = error.read()
     except (URLError, TimeoutError, OSError) as error:
         return {
             "http_status": None,
             "payload": None,
+            "retry_after": None,
             "transport_error": str(error),
         }
 
@@ -91,6 +95,7 @@ def _read_json_response(request: Request, timeout_seconds: float) -> dict[str, A
         return {
             "http_status": status_code,
             "payload": None,
+            "retry_after": retry_after,
             "transport_error": None,
             "parse_error": str(error),
         }
@@ -99,6 +104,7 @@ def _read_json_response(request: Request, timeout_seconds: float) -> dict[str, A
         return {
             "http_status": status_code,
             "payload": None,
+            "retry_after": retry_after,
             "transport_error": None,
             "parse_error": "Expected an object JSON response.",
         }
@@ -106,6 +112,7 @@ def _read_json_response(request: Request, timeout_seconds: float) -> dict[str, A
     return {
         "http_status": status_code,
         "payload": payload,
+        "retry_after": retry_after,
         "transport_error": None,
     }
 
