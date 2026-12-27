@@ -281,31 +281,40 @@ def _restore_stage(backup: StageBackup) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def restore_pending_stage_backups() -> list[str]:
-    """Conservatively restore staged backups without overwriting another stage."""
+def _restore_pending_stage_backups_after_terminal_confirmation(
+    confirmed_video_ids: set[str],
+) -> list[str]:
+    """Restore only backup files whose isolated backend jobs were proven terminal."""
     restored: list[str] = []
     backup_root = BROWSER_TRANSCRIPT_DIRECTORY / ".phase14-2-restore"
     if not backup_root.is_dir():
         return restored
-    for namespace_dir in sorted(path for path in backup_root.iterdir() if path.is_dir()):
-        for backup_path in sorted(namespace_dir.glob("*.json")):
-            video_id = backup_path.stem
-            if VIDEO_ID_PATTERN.fullmatch(video_id) is None:
-                raise RuntimeError(
-                    f"Refusing to restore an invalid staged-backup filename: {backup_path.name}"
-                )
-            destination = BROWSER_TRANSCRIPT_DIRECTORY / f"{video_id}.json"
-            backup_bytes = backup_path.read_bytes()
-            if destination.exists():
-                if destination.read_bytes() != backup_bytes:
-                    raise RuntimeError(
-                        f"Both staged transcript and recovery backup exist for {video_id}; "
-                        "refusing to overwrite either file."
-                    )
-                backup_path.unlink()
-            else:
-                os.replace(backup_path, destination)
-            restored.append(video_id)
+    backup_files = sorted(backup_root.glob("*/*.json"))
+    backup_video_ids = {path.stem for path in backup_files}
+    if not backup_video_ids.issubset(confirmed_video_ids):
+        unconfirmed = sorted(backup_video_ids - confirmed_video_ids)
+        raise RuntimeError(
+            "Refusing to restore staged transcript backups without terminal-state "
+            f"confirmation for: {', '.join(unconfirmed)}."
+        )
+    for backup_path in backup_files:
+        namespace_dir = backup_path.parent
+        video_id = backup_path.stem
+        if VIDEO_ID_PATTERN.fullmatch(video_id) is None:
+            raise RuntimeError(
+                f"Refusing to restore an invalid staged-backup filename: {backup_path.name}"
+            )
+        destination = BROWSER_TRANSCRIPT_DIRECTORY / f"{video_id}.json"
+        backup_bytes = backup_path.read_bytes()
+        if destination.exists() and destination.read_bytes() != backup_bytes:
+            # The index job has been confirmed terminal. The Phase 14.2 staged
+            # file can now be replaced by the original bytes preserved in backup.
+            os.replace(backup_path, destination)
+        elif destination.exists():
+            backup_path.unlink()
+        else:
+            os.replace(backup_path, destination)
+        restored.append(video_id)
         try:
             namespace_dir.rmdir()
         except OSError:
@@ -378,24 +387,11 @@ def restore_pending_stage_backups_when_idle(
                 "and inspect the isolated Phase 14.2 backend job before restoring."
             )
 
-    # The destination may currently contain the temporary Phase 14.2 capture.
-    # Every associated backend job is terminal at this point, so atomically
-    # replace that temporary stage with the preserved Phase 14.1 bytes.
-    restored: list[str] = []
-    for backup_path in backup_files:
-        video_id = backup_path.stem
-        destination = BROWSER_TRANSCRIPT_DIRECTORY / f"{video_id}.json"
-        os.replace(backup_path, destination)
-        restored.append(video_id)
-    try:
-        namespace_dir.rmdir()
-    except OSError:
-        pass
-    try:
-        backup_root.rmdir()
-    except OSError:
-        pass
-    return restored
+    # All jobs above have been proven terminal. The lower-level restore helper
+    # refuses to move any backup whose video ID is not in this confirmed set.
+    return _restore_pending_stage_backups_after_terminal_confirmation(
+        set(video_ids)
+    )
 
 
 def _file_hashes(video_id: str) -> dict[str, str]:
