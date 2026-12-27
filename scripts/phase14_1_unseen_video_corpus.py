@@ -14,8 +14,10 @@ import math
 import re
 import subprocess
 import sys
+import time
 from collections import Counter, defaultdict
 from datetime import date, datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +36,6 @@ from Backend.rag_system.config import (
 )
 from scripts.phase11_0_unseen_video_smoke import (
     _api_request,
-    _poll_index_status,
     _sha256,
     classify_transcript_timeline,
 )
@@ -261,6 +262,162 @@ def _check(name: str, passed: bool, detail: str) -> dict[str, Any]:
     return {"name": name, "passed": bool(passed), "detail": detail}
 
 
+
+MAX_HTTP_429_RETRIES = 3
+MAX_RETRY_AFTER_SECONDS = 30.0
+
+
+def _retry_after_delay(
+    response: dict[str, Any],
+    *,
+    retry_number: int,
+) -> tuple[float | None, str | None]:
+    """Return a bounded Retry-After delay or an explanatory failure."""
+    raw_value = response.get("retry_after")
+    delay: float | None = None
+    if isinstance(raw_value, str) and raw_value.strip():
+        try:
+            delay = float(raw_value.strip())
+        except ValueError:
+            try:
+                retry_at = parsedate_to_datetime(raw_value)
+                if retry_at.tzinfo is None:
+                    retry_at = retry_at.replace(tzinfo=timezone.utc)
+                delay = (retry_at - datetime.now(timezone.utc)).total_seconds()
+            except (TypeError, ValueError, OverflowError):
+                delay = None
+
+    if delay is None or not math.isfinite(delay):
+        delay = min(2.0 ** (retry_number - 1), MAX_RETRY_AFTER_SECONDS)
+    delay = max(0.0, delay)
+    if delay > MAX_RETRY_AFTER_SECONDS:
+        return None, (
+            f"Retry-After requests {delay:.1f}s, exceeding the "
+            f"{MAX_RETRY_AFTER_SECONDS:.1f}s per-retry safety limit; "
+            "the request was not retried early."
+        )
+    return delay, None
+
+
+def _request_with_rate_limit_retry(
+    base_url: str,
+    path: str,
+    *,
+    method: str,
+    payload: dict[str, Any] | None,
+    timeout_seconds: float,
+) -> dict[str, Any]:
+    """Retry HTTP 429 only, respecting Retry-After within a strict bound."""
+    for retry_count in range(MAX_HTTP_429_RETRIES + 1):
+        result = dict(_api_request(
+            base_url,
+            path,
+            method=method,
+            payload=payload,
+            timeout_seconds=timeout_seconds,
+        ))
+        result["rate_limit_retries"] = retry_count
+        if result.get("http_status") != 429:
+            return result
+        if retry_count >= MAX_HTTP_429_RETRIES:
+            result["http_error"] = (
+                f"HTTP 429 rate limit persisted after "
+                f"{MAX_HTTP_429_RETRIES} retries."
+            )
+            return result
+        delay, delay_error = _retry_after_delay(
+            result,
+            retry_number=retry_count + 1,
+        )
+        if delay_error:
+            result["http_error"] = delay_error
+            return result
+        time.sleep(delay)
+
+    raise AssertionError("The bounded HTTP retry loop should always return.")
+
+
+def _response_error(response: dict[str, Any]) -> str | None:
+    """Reject transport, parse and every non-2xx HTTP response explicitly."""
+    if response.get("transport_error"):
+        return str(response["transport_error"])
+    if response.get("parse_error"):
+        return str(response["parse_error"])
+    status = response.get("http_status")
+    if type(status) is not int:
+        return f"Missing or invalid HTTP status: {status!r}."
+    if not 200 <= status < 300:
+        return response.get("http_error") or f"HTTP request failed with status {status}."
+    return None
+
+
+def _response_summary(response: dict[str, Any]) -> dict[str, Any]:
+    payload = response.get("payload")
+    if not isinstance(payload, dict):
+        payload = {}
+    return {
+        "http_status": response.get("http_status"),
+        "state": payload.get("state"),
+        "action": payload.get("action"),
+        "ready": payload.get("ready"),
+        "rate_limit_retries": response.get("rate_limit_retries", 0),
+        "retry_after": response.get("retry_after"),
+        "http_error": response.get("http_error"),
+        "transport_error": response.get("transport_error"),
+        "parse_error": response.get("parse_error"),
+    }
+
+
+def _is_confirmed_index_reuse(response: dict[str, Any]) -> bool:
+    payload = response.get("payload")
+    return (
+        _response_error(response) is None
+        and isinstance(payload, dict)
+        and payload.get("state") == "ready"
+        and payload.get("ready") is True
+        and payload.get("action") == "reuse"
+    )
+
+
+def _poll_phase14_index_status(
+    base_url: str,
+    video_id: str,
+    *,
+    timeout_seconds: float,
+    poll_interval_seconds: float,
+    max_wait_seconds: float,
+) -> dict[str, Any]:
+    """Poll only after successful HTTP responses; never hide an HTTP error."""
+    deadline = time.monotonic() + max_wait_seconds
+    last_result: dict[str, Any] | None = None
+    while time.monotonic() < deadline:
+        last_result = _request_with_rate_limit_retry(
+            base_url,
+            f"/index/{video_id}",
+            method="GET",
+            payload=None,
+            timeout_seconds=timeout_seconds,
+        )
+        if _response_error(last_result) is not None:
+            return last_result
+        payload = last_result.get("payload") or {}
+        if payload.get("state") in {"ready", "failed"}:
+            return last_result
+        time.sleep(poll_interval_seconds)
+
+    return {
+        "http_status": None if last_result is None else last_result.get("http_status"),
+        "payload": None if last_result is None else last_result.get("payload"),
+        "transport_error": (
+            f"Index job did not reach a terminal state within {max_wait_seconds:.1f}s."
+        ),
+        "rate_limit_retries": (
+            0 if last_result is None else last_result.get("rate_limit_retries", 0)
+        ),
+    }
+
+
+
 def _case_result(
     case: dict[str, Any],
     *,
@@ -274,38 +431,51 @@ def _case_result(
     languages = case["languages"]
     checks: list[dict[str, Any]] = []
 
-    initial = _api_request(
+    initial = _request_with_rate_limit_retry(
         base_url,
         "/index",
         method="POST",
         payload={"video_id": video_id, "languages": languages},
         timeout_seconds=timeout_seconds,
     )
-    if initial.get("transport_error") or initial.get("parse_error"):
+    initial_error = _response_error(initial)
+    if initial_error is not None:
         return {
             "case_id": case_id,
             "video_id": video_id,
-            "status": "transport_error",
-            "failure": initial.get("transport_error") or initial.get("parse_error"),
+            "status": (
+                "transport_error"
+                if initial.get("transport_error") or initial.get("parse_error")
+                else "http_error"
+            ),
+            "failure": initial_error,
+            "initial_index_response": _response_summary(initial),
             "checks": checks,
         }
 
     current = initial
     payload = current.get("payload") or {}
     if payload.get("state") not in {"ready", "failed"}:
-        current = _poll_index_status(
+        current = _poll_phase14_index_status(
             base_url,
             video_id,
             timeout_seconds=timeout_seconds,
             poll_interval_seconds=poll_interval_seconds,
             max_wait_seconds=max_wait_seconds,
         )
-        if current.get("transport_error") or current.get("parse_error"):
+        current_error = _response_error(current)
+        if current_error is not None:
             return {
                 "case_id": case_id,
                 "video_id": video_id,
-                "status": "transport_error",
-                "failure": current.get("transport_error") or current.get("parse_error"),
+                "status": (
+                    "transport_error"
+                    if current.get("transport_error") or current.get("parse_error")
+                    else "http_error"
+                ),
+                "failure": current_error,
+                "initial_index_response": _response_summary(initial),
+                "index_status_response": _response_summary(current),
                 "checks": checks,
             }
         payload = current.get("payload") or {}
@@ -318,6 +488,8 @@ def _case_result(
             "state": payload.get("state"),
             "error_code": payload.get("error_code"),
             "error_message": payload.get("error_message"),
+            "initial_index_response": _response_summary(initial),
+            "index_status_response": _response_summary(current),
             "checks": [
                 _check(
                     "index_ready",
@@ -560,7 +732,7 @@ def _case_result(
         before_hashes = {
             name: _sha256(video_store / name) for name in REQUIRED_FILES
         }
-        repeated = _api_request(
+        repeated = _request_with_rate_limit_retry(
             base_url,
             "/index",
             method="POST",
@@ -568,13 +740,8 @@ def _case_result(
             timeout_seconds=timeout_seconds,
         )
         repeated_payload = repeated.get("payload") or {}
-        reuse_ok = (
-            repeated.get("transport_error") is None
-            and repeated.get("parse_error") is None
-            and repeated_payload.get("state") == "ready"
-            and repeated_payload.get("ready") is True
-            and repeated_payload.get("action") == "reuse"
-        )
+        repeat_error = _response_error(repeated)
+        reuse_ok = _is_confirmed_index_reuse(repeated)
         after_hashes = {
             name: _sha256(video_store / name) for name in REQUIRED_FILES
         }
@@ -587,10 +754,8 @@ def _case_result(
             else "Repeat indexing did not prove ready/reuse with unchanged persisted files.",
         ))
         repeat_result = {
-            "http_status": repeated.get("http_status"),
-            "state": repeated_payload.get("state"),
-            "action": repeated_payload.get("action"),
-            "ready": repeated_payload.get("ready"),
+            **_response_summary(repeated),
+            "failure": repeat_error,
             "persisted_files_unchanged": hashes_unchanged,
         }
 
@@ -621,6 +786,8 @@ def _case_result(
         "transcript_acquisition_method": acquisition_method,
         "transcript_metadata": stats,
         "characters_per_minute": characters_per_minute,
+        "initial_index_response": _response_summary(initial),
+        "index_status_response": _response_summary(current),
         "repeat_index_response": repeat_result,
         "status": "success" if not failed else "quality_failure",
         "failed_checks": [check["name"] for check in failed],
