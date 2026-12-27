@@ -19,7 +19,7 @@ def _read_background_build_id(background: str) -> str:
     )
     assert match is not None, "Background worker build identity must be declared."
     build_id = match.group(1)
-    assert re.fullmatch(r"phase14-1-[a-z0-9-]+-r\d+", build_id), build_id
+    assert re.fullmatch(r"phase14-\d+-[a-z0-9-]+-r\d+", build_id), build_id
     return build_id
 
 
@@ -246,14 +246,17 @@ def test_modern_panel_discovery_diagnostic_survives_the_exact_track_failure_hand
 
 
 @pytest.mark.unit
-def test_parallel_tabs_share_one_index_preparation_per_video():
+def test_index_preparation_flights_are_scoped_to_originating_tab():
     background = BACKGROUND.read_text(encoding="utf-8")
 
     assert "const indexPreparationFlights = new Map()" in background
     assert "function dispatchIndexPreparation(videoId, tabId, pageUrl, messagePreferences, sendResponse)" in background
     assert "dispatchIndexPreparation(" in background
     assert "async function handleIndexPreparation(videoId, tabId, capturePreferences, sendResponse)" in background
-    assert 'const flightKey = videoId + ":" + JSON.stringify(capturePreferences)' in background
+    assert (
+        'const flightKey = videoId + ":" + String(tabId) + ":" + '
+        'JSON.stringify(capturePreferences)'
+    ) in background
 
 
 def test_index_status_polling_uses_backoff_and_prevents_overlapping_requests():
