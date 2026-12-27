@@ -53,8 +53,13 @@ def test_capture_preferences_fail_closed_on_invalid_identity(case):
         smoke._capture_preferences(case)
 
 
-def test_stage_backup_restore_preserves_existing_phase14_1_bytes(monkeypatch, tmp_path):
+def test_stage_backup_restore_preserves_existing_phase14_1_bytes(
+    monkeypatch,
+    tmp_path,
+):
     video_id = "AbCdEfGhIjK"
+    monkeypatch.setattr(smoke, "RAG_INDEX_NAMESPACE", "phase14-2-browser-lifecycle-stage-test1")
+    monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
     original = json.dumps(
         {
             "video_id": video_id,
@@ -63,12 +68,13 @@ def test_stage_backup_restore_preserves_existing_phase14_1_bytes(monkeypatch, tm
         },
         ensure_ascii=False,
     ).encode("utf-8")
-    monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
     path = tmp_path / f"{video_id}.json"
     path.write_bytes(original)
 
     backup = smoke._snapshot_stage(video_id)
     assert backup.original_fingerprint == "a" * 64
+    assert backup.backup_path.is_file()
+    assert not path.exists()
 
     path.write_text(
         json.dumps({
@@ -81,10 +87,11 @@ def test_stage_backup_restore_preserves_existing_phase14_1_bytes(monkeypatch, tm
 
     smoke._restore_stage(backup)
     assert path.read_bytes() == original
-
+    assert not backup.backup_path.exists()
 
 def test_stage_restore_removes_new_temporary_stage_file(monkeypatch, tmp_path):
     video_id = "ZyXwVuTsRqP"
+    monkeypatch.setattr(smoke, "RAG_INDEX_NAMESPACE", "phase14-2-browser-lifecycle-stage-test2")
     monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
 
     backup = smoke._snapshot_stage(video_id)
@@ -93,7 +100,7 @@ def test_stage_restore_removes_new_temporary_stage_file(monkeypatch, tmp_path):
 
     smoke._restore_stage(backup)
     assert not path.exists()
-
+    assert not backup.backup_path.exists()
 
 def test_safe_preparation_diagnostic_drops_raw_and_untrusted_fields():
     diagnostic = {
@@ -137,7 +144,7 @@ def test_restore_pending_stage_backup_recovers_original_file(monkeypatch, tmp_pa
     assert destination.read_bytes() == original
     assert not backup_path.exists()
 
-def test_restore_pending_stage_backup_refuses_to_overwrite_a_different_file(
+def test_confirmed_restore_replaces_temporary_stage_with_original_bytes(
     monkeypatch,
     tmp_path,
 ):
@@ -338,3 +345,60 @@ def test_idle_restore_replaces_phase14_2_stage_with_preserved_original(
     assert destination.read_bytes() == original
     assert not backup.exists()
 
+def test_restore_helper_refuses_without_explicit_terminal_confirmation(
+    monkeypatch,
+    tmp_path,
+):
+    video_id = "XyZaBcDeFgH"
+    namespace = "phase14-2-browser-lifecycle-guard-test"
+    monkeypatch.setattr(smoke, "RAG_INDEX_NAMESPACE", namespace)
+    monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
+    backup_dir = tmp_path / ".phase14-2-restore" / namespace
+    backup_dir.mkdir(parents=True)
+    backup = backup_dir / f"{video_id}.json"
+    backup.write_text('{"video_id":"XyZaBcDeFgH"}', encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="without terminal-state confirmation"):
+        smoke._restore_pending_stage_backups_after_terminal_confirmation(set())
+
+    assert backup.is_file()
+    assert not (tmp_path / f"{video_id}.json").exists()
+
+
+def test_restore_refuses_backups_from_another_run_namespace(
+    monkeypatch,
+    tmp_path,
+):
+    active_namespace = "phase14-2-browser-lifecycle-r2"
+    interrupted_namespace = "phase14-2-browser-lifecycle-r1"
+    video_id = "XyZaBcDeFgH"
+    monkeypatch.setattr(smoke, "RAG_INDEX_NAMESPACE", active_namespace)
+    monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
+    backup_dir = tmp_path / ".phase14-2-restore" / interrupted_namespace
+    backup_dir.mkdir(parents=True)
+    backup = backup_dir / f"{video_id}.json"
+    backup.write_text('{"video_id":"XyZaBcDeFgH"}', encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="different Phase 14.2 namespace"):
+        smoke.restore_pending_stage_backups_when_idle(
+            "http://127.0.0.1:8000",
+            timeout_seconds=1,
+        )
+
+    assert backup.is_file()
+    assert not (tmp_path / f"{video_id}.json").exists()
+
+
+def test_phase14_2_namespace_validator_requires_unique_run_prefix():
+    smoke._validate_namespace(smoke.DEFAULT_NAMESPACE)
+    smoke._validate_namespace("phase14-2-browser-lifecycle-20261227-r2")
+
+    for invalid in (
+        "",
+        "default",
+        "phase14-2-browser-lifecycle-",
+        "phase14-2-browser-lifecycle-../escape",
+        "x" * 65,
+    ):
+        with pytest.raises(ValueError):
+            smoke._validate_namespace(invalid)
