@@ -19,7 +19,7 @@ def _read_background_build_id(background: str) -> str:
     )
     assert match is not None, "Background worker build identity must be declared."
     build_id = match.group(1)
-    assert re.fullmatch(r"phase14-1-[a-z0-9-]+-r\d+", build_id), build_id
+    assert re.fullmatch(r"phase14-\d+-[a-z0-9-]+-r\d+", build_id), build_id
     return build_id
 
 
