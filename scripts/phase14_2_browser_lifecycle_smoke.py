@@ -189,8 +189,6 @@ def _wait_for_preparation(
                         f"(status={status}, error_code={safe.get('error_code')})."
                     )
                 return diagnostic, None
-            if status == "request_sent":
-                return diagnostic, None
         time.sleep(0.25)
     return None, (
         f"Timed out waiting for extension preparation diagnostics for {video_id}."
