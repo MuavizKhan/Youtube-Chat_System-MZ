@@ -91,6 +91,7 @@ CAPTURE_METHODS = {
 @dataclass
 class StageBackup:
     path: Path
+    backup_path: Path
     original_bytes: bytes | None
     original_fingerprint: str | None
 
@@ -208,6 +209,12 @@ def _wait_for_request_sent(
 
 def _snapshot_stage(video_id: str) -> StageBackup:
     path = BROWSER_TRANSCRIPT_DIRECTORY / f"{video_id}.json"
+    backup_path = BROWSER_TRANSCRIPT_DIRECTORY / f".phase14-2-restore-{video_id}.json"
+    if backup_path.exists():
+        raise RuntimeError(
+            f"An earlier Phase 14.2 staging backup exists for {video_id}: {backup_path}. "
+            "Restore it before starting another lifecycle smoke."
+        )
     original_bytes = path.read_bytes() if path.is_file() else None
     fingerprint = None
     if original_bytes is not None:
@@ -218,8 +225,16 @@ def _snapshot_stage(video_id: str) -> StageBackup:
                 fingerprint = value
         except (UnicodeDecodeError, json.JSONDecodeError):
             fingerprint = None
+        # Preserve a crash-recoverable copy outside the exact video-ID filename
+        # read by the backend. The capture test must not see an old stage file.
+        with backup_path.open("xb") as stream:
+            stream.write(original_bytes)
+            stream.flush()
+            os.fsync(stream.fileno())
+        path.unlink()
     return StageBackup(
         path=path,
+        backup_path=backup_path,
         original_bytes=original_bytes,
         original_fingerprint=fingerprint,
     )
@@ -229,6 +244,7 @@ def _restore_stage(backup: StageBackup) -> None:
     backup.path.parent.mkdir(parents=True, exist_ok=True)
     if backup.original_bytes is None:
         backup.path.unlink(missing_ok=True)
+        backup.backup_path.unlink(missing_ok=True)
         return
     temporary = backup.path.with_name(
         f".{backup.path.stem}.phase14-2-restore-{uuid.uuid4().hex}.tmp"
@@ -239,6 +255,7 @@ def _restore_stage(backup: StageBackup) -> None:
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, backup.path)
+        backup.backup_path.unlink(missing_ok=True)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -629,6 +646,9 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
             video_id: {
                 "existed_before": backup.original_bytes is not None,
                 "original_fingerprint": backup.original_fingerprint,
+                "crash_recovery_backup": (
+                    str(backup.backup_path) if backup.original_bytes is not None else None
+                ),
             }
             for video_id, backup in backups.items()
         },
@@ -725,10 +745,10 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
             report["profile_purpose"] = (
                 "isolated Phase 14.2 extension profile; retained for diagnostics"
             )
-            report["stage_restore_completed"] = True
     finally:
         for backup in backups.values():
             _restore_stage(backup)
+        report["stage_restore_completed"] = True
         if context is not None:
             try:
                 context.close()
