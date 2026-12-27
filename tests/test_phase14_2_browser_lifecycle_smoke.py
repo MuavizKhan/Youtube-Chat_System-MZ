@@ -402,3 +402,38 @@ def test_phase14_2_namespace_validator_requires_unique_run_prefix():
     ):
         with pytest.raises(ValueError):
             smoke._validate_namespace(invalid)
+
+def test_wait_for_preparation_waits_past_request_sent_until_upload_is_accepted(
+    monkeypatch,
+):
+    video_id = "AbCdEfGhIjK"
+    diagnostics = iter([
+        {
+            "video_id": video_id,
+            "preparation": {"status": "request_sent"},
+        },
+        {
+            "video_id": video_id,
+            "preparation": {
+                "status": "accepted",
+                "error_code": None,
+                "extension_version": "1.5.26",
+                "background_build_id": "phase14-2-tab-scoped-index-preparation-r1",
+            },
+        },
+    ])
+    monkeypatch.setattr(
+        smoke,
+        "read_page_capture_diagnostic",
+        lambda _page: next(diagnostics),
+    )
+    monkeypatch.setattr(smoke.time, "sleep", lambda _seconds: None)
+
+    diagnostic, error = smoke._wait_for_preparation(
+        object(),
+        video_id=video_id,
+        timeout_seconds=1,
+    )
+
+    assert error is None
+    assert diagnostic["preparation"]["status"] == "accepted"
