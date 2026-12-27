@@ -337,7 +337,17 @@ def restore_pending_stage_backups_when_idle(
                 "the backend did not report a terminal index state. Keep the backup "
                 "and inspect the isolated Phase 14.2 backend job before restoring."
             )
-    return restore_pending_stage_backups()
+
+    # The destination may currently contain the temporary Phase 14.2 capture.
+    # Every associated backend job is terminal at this point, so atomically
+    # replace that temporary stage with the preserved Phase 14.1 bytes.
+    restored: list[str] = []
+    for backup_path in backup_files:
+        video_id = backup_path.name[len(prefix):-len(".json")]
+        destination = BROWSER_TRANSCRIPT_DIRECTORY / f"{video_id}.json"
+        os.replace(backup_path, destination)
+        restored.append(video_id)
+    return restored
 
 
 def _file_hashes(video_id: str) -> dict[str, str]:
