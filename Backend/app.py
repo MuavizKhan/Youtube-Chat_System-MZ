@@ -616,6 +616,22 @@ async def http_exception_handler(
 # RATE LIMIT ERROR HANDLER
 # ============================================================
 
+def _rate_limit_retry_after_seconds(rate_limit: str = RATE_LIMIT) -> int:
+    """Return a conservative retry window for the configured SlowAPI limit."""
+    normalized = str(rate_limit).strip().casefold()
+    period = normalized.rsplit("/", 1)[-1].strip()
+    for unit, seconds in (
+        ("second", 1),
+        ("minute", 60),
+        ("hour", 3600),
+        ("day", 86400),
+    ):
+        if unit in period:
+            return seconds
+    # Unknown/custom period syntax must not encourage an early retry.
+    return 60
+
+
 @app.exception_handler(RateLimitExceeded)
 async def rate_limit_exception_handler(
     request: Request,
@@ -644,6 +660,9 @@ async def rate_limit_exception_handler(
                 "Please try again later."
             ),
             "request_id": request_id,
+        },
+        headers={
+            "Retry-After": str(_rate_limit_retry_after_seconds()),
         },
     )
 

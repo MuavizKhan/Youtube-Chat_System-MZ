@@ -240,6 +240,44 @@ def test_build_index_metadata_records_transcript_provenance():
     assert metadata["transcript_fingerprint"] == "d" * 64
 
 
+
+
+def test_build_index_metadata_records_browser_acquisition_method():
+    chunks = make_chunks()
+    for chunk in chunks:
+        chunk.metadata["transcript_source"] = "youtube_browser_captions"
+        chunk.metadata["transcript_fingerprint"] = "a" * 64
+        chunk.metadata["transcript_acquisition_method"] = "youtube_player_timedtext"
+
+    metadata = build_index_metadata(chunks)
+
+    assert metadata["transcript_source"] == "youtube_browser_captions"
+    assert metadata["transcript_acquisition_method"] == "youtube_player_timedtext"
+
+
+def test_build_index_metadata_rejects_inconsistent_browser_acquisition_methods():
+    chunks = make_chunks()
+    for chunk in chunks:
+        chunk.metadata["transcript_source"] = "youtube_browser_captions"
+        chunk.metadata["transcript_fingerprint"] = "a" * 64
+    chunks[0].metadata["transcript_acquisition_method"] = "youtube_player_timedtext"
+    chunks[1].metadata["transcript_acquisition_method"] = "youtube_transcript_panel"
+
+    with pytest.raises(ValueError, match="acquisition method must be consistent"):
+        build_index_metadata(chunks)
+
+
+def test_build_index_metadata_rejects_api_source_with_browser_acquisition_method():
+    chunks = make_chunks()
+    for chunk in chunks:
+        chunk.metadata["transcript_source"] = "youtube_transcript_api"
+        chunk.metadata["transcript_fingerprint"] = "a" * 64
+        chunk.metadata["transcript_acquisition_method"] = "youtube_transcript_panel"
+
+    with pytest.raises(ValueError, match="unsupported for the recorded transcript source"):
+        build_index_metadata(chunks)
+
+
 def test_build_index_metadata_rejects_inconsistent_transcript_provenance():
     chunks = make_chunks()
     chunks[0].metadata["transcript_source"] = "youtube_browser_captions"

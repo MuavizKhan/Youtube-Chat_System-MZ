@@ -14,7 +14,7 @@ import re
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -62,6 +62,10 @@ class BrowserTranscriptSubmission(BaseModel):
         pattern=LANGUAGE_CODE_PATTERN,
     )
     is_generated: bool
+    acquisition_method: Literal[
+        "youtube_player_timedtext",
+        "youtube_transcript_panel",
+    ] | None = None
     video_metadata: BrowserVideoMetadata | None = None
     snippets: list[BrowserTranscriptSnippet] = Field(
         min_length=1,
@@ -186,4 +190,5 @@ def load_browser_transcript(video_id: str) -> Any | None:
         snippets=snippets,
         source="youtube_browser_captions",
         fingerprint=fingerprint,
+        acquisition_method=validated.acquisition_method,
     )

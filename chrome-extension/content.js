@@ -61,6 +61,10 @@ let isRequestInProgress = false;
 let activeRequestId = 0;
 
 const MAX_CONVERSATION_HISTORY = 6;
+const EARLY_CAPTURE_REQUEST_ATTRIBUTE =
+    "data-youtube-ai-chat-early-capture-request";
+let captureRequestSource = "not_checked";
+let retainedAutomatedCaptureRequest = null;
 
 let conversationHistory = [];
 
@@ -1158,14 +1162,154 @@ function pollIndexStatus(
 }
 
 
+function getAutomatedCapturePreferences() {
+    captureRequestSource = "document_start_bootstrap_missing";
+    try {
+        const currentVideoId = getVideoId();
+        const pageUrl = new URL(window.location.href);
+        const parameterNames = [
+            "ytai_capture_language",
+            "ytai_capture_generated",
+            "ytai_capture_method"
+        ];
+        const hasCurrentUrlParameters = parameterNames.some(
+            (name) => pageUrl.searchParams.has(name)
+        );
+
+        // Consume the document_start snapshot once. The payload is scoped to
+        // the video ID seen before YouTube can rewrite the visible watch URL.
+        let earlyRequest = null;
+        const earlyRequestRoot = document.documentElement;
+        const earlyRequestRaw = earlyRequestRoot?.getAttribute(
+            EARLY_CAPTURE_REQUEST_ATTRIBUTE
+        );
+        if (earlyRequestRaw) {
+            earlyRequestRoot.removeAttribute(EARLY_CAPTURE_REQUEST_ATTRIBUTE);
+            try {
+                earlyRequest = JSON.parse(earlyRequestRaw);
+            } catch (_error) {
+                earlyRequest = null;
+            }
+        }
+
+        if (
+            retainedAutomatedCaptureRequest &&
+            retainedAutomatedCaptureRequest.video_id !== currentVideoId
+        ) {
+            retainedAutomatedCaptureRequest = null;
+        }
+
+        // Prefer live URL parameters for later YouTube SPA navigations. Keep
+        // the request in isolated content-script memory so a failed capture
+        // can be retried for this same video after the URL is normalized.
+        if (hasCurrentUrlParameters) {
+            const generatedValue = pageUrl.searchParams.get(
+                "ytai_capture_generated"
+            );
+            const acquisitionMethod = String(
+                pageUrl.searchParams.get("ytai_capture_method") || ""
+            ).trim();
+            const preferences = {
+                language: String(
+                    pageUrl.searchParams.get("ytai_capture_language") || ""
+                ).trim().toLowerCase(),
+                generated: generatedValue === "true"
+                    ? true
+                    : generatedValue === "false"
+                        ? false
+                        : null,
+                ...(acquisitionMethod
+                    ? { acquisition_method: acquisitionMethod }
+                    : {})
+            };
+            retainedAutomatedCaptureRequest = {
+                video_id: currentVideoId,
+                preferences,
+                source: "current_url"
+            };
+            captureRequestSource = "current_url";
+            return preferences;
+        }
+
+        if (
+            earlyRequest &&
+            earlyRequest.video_id === currentVideoId &&
+            earlyRequest.status === "captured" &&
+            earlyRequest.preferences &&
+            typeof earlyRequest.preferences === "object"
+        ) {
+            retainedAutomatedCaptureRequest = {
+                video_id: currentVideoId,
+                preferences: earlyRequest.preferences,
+                source: "document_start_bootstrap"
+            };
+            captureRequestSource = "document_start_bootstrap";
+            return earlyRequest.preferences;
+        }
+
+        if (
+            retainedAutomatedCaptureRequest &&
+            retainedAutomatedCaptureRequest.video_id === currentVideoId
+        ) {
+            captureRequestSource =
+                retainedAutomatedCaptureRequest.source === "document_start_bootstrap"
+                    ? "document_start_bootstrap_reused"
+                    : "current_url_reused";
+            return retainedAutomatedCaptureRequest.preferences;
+        }
+
+        if (
+            earlyRequest &&
+            earlyRequest.video_id === currentVideoId &&
+            earlyRequest.status === "no_capture_parameters"
+        ) {
+            captureRequestSource = "document_start_no_capture_parameters";
+            return null;
+        }
+
+        if (earlyRequest && earlyRequest.video_id !== currentVideoId) {
+            captureRequestSource = "document_start_bootstrap_video_mismatch";
+        }
+        return null;
+    } catch (_error) {
+        captureRequestSource = "capture_request_read_failed";
+        return null;
+    }
+}
+
+function hasAutomatedCaptureRequest() {
+    return getAutomatedCapturePreferences() !== null;
+}
+
+
+function writeCapturePreparationDiagnostic(value) {
+    try {
+        root?.setAttribute(
+            "data-youtube-ai-chat-capture-preparation",
+            JSON.stringify(value)
+        );
+    } catch (_error) {
+        // Diagnostics are best-effort and must not disrupt ordinary indexing.
+    }
+}
+
+
 function requestIndexPreparation(videoId) {
     if (!videoId || videoId !== getVideoId()) {
         return;
     }
 
+    const capturePreferences = getAutomatedCapturePreferences();
+    const captureRequestSourceForRequest = captureRequestSource;
+    const automatedCaptureRequested = capturePreferences !== null;
+    const preparationKey = videoId + ":" + JSON.stringify(capturePreferences || {});
     if (
-        indexPreparationInProgressFor === videoId ||
-        (indexStatusVideoId === videoId && indexStatus === "ready")
+        indexPreparationInProgressFor === preparationKey ||
+        (
+            !automatedCaptureRequested &&
+            indexStatusVideoId === videoId &&
+            indexStatus === "ready"
+        )
     ) {
         return;
     }
@@ -1174,18 +1318,43 @@ function requestIndexPreparation(videoId) {
     indexAcquisitionDiagnostic = null;
     indexAcquisitionDiagnosticVideoId = videoId;
 
-    indexPreparationInProgressFor = videoId;
+    indexPreparationInProgressFor = preparationKey;
+    writeCapturePreparationDiagnostic({
+        video_id: videoId,
+        requested_capture: capturePreferences,
+        capture_request_source: captureRequestSourceForRequest,
+        status: "request_sent"
+    });
     updateIndexStatus(videoId, "preparing");
 
     sendExtensionMessage(
         {
             type: "prepare_index",
-            video_id: videoId
+            video_id: videoId,
+            capture_preferences: capturePreferences
         },
         (response, runtimeError) => {
-            if (indexPreparationInProgressFor === videoId) {
+            if (indexPreparationInProgressFor === preparationKey) {
                 indexPreparationInProgressFor = null;
             }
+
+            writeCapturePreparationDiagnostic({
+                video_id: videoId,
+                requested_capture: capturePreferences,
+                capture_request_source: captureRequestSourceForRequest,
+                status: runtimeError
+                    ? "runtime_error"
+                    : response?.success === true
+                        ? "accepted"
+                        : "failed",
+                state: response?.state || null,
+                error_code: response?.error_code || null,
+                error: response?.error || response?.error_message || null,
+                browser_diagnostic: response?.browser_diagnostic || null,
+                extension_version: response?.extension_version || null,
+                background_build_id: response?.background_build_id || null,
+                runtime_error: runtimeError?.message || null
+            });
 
             if (videoId !== getVideoId()) {
                 return;
@@ -1239,9 +1408,14 @@ function requestIndexPreparation(videoId) {
             pollIndexStatus(videoId);
         },
         () => {
-            if (indexPreparationInProgressFor === videoId) {
+            if (indexPreparationInProgressFor === preparationKey) {
                 indexPreparationInProgressFor = null;
             }
+            writeCapturePreparationDiagnostic({
+                video_id: videoId,
+                requested_capture: capturePreferences,
+                status: "extension_callback_failed"
+            });
             updateIndexStatus(
                 videoId,
                 "failed",
@@ -2410,6 +2584,15 @@ function sendMessage() {
 // 15. HANDLE YOUTUBE SPA NAVIGATION
 // ============================================================
 
+function isAutomatedInspectionOnly() {
+    try {
+        return new URL(window.location.href).searchParams.get("ytai_capture_inspect") === "1";
+    } catch (_error) {
+        return false;
+    }
+}
+
+
 function handleVideoNavigation() {
     const currentVideoId = getVideoId();
 
@@ -2433,7 +2616,12 @@ function handleVideoNavigation() {
 
         if (currentVideoId) {
             createLauncher();
-            requestIndexPreparation(currentVideoId);
+            // YouTube can emit SPA navigation events while opening an inspection
+            // URL. Do not start the normal index flow until the exact-track URL
+            // is opened by the intake driver.
+            if (!isAutomatedInspectionOnly()) {
+                requestIndexPreparation(currentVideoId);
+            }
 
             if (chatBody) {
                 chatBody.innerHTML = `
@@ -2524,8 +2712,15 @@ function initialize() {
 
     createLauncher();
 
-    // Prepare the transcript/index while keeping the chat closed.
-    requestIndexPreparation(lastVideoId);
+    // The bulk-intake driver first inspects public player metadata without
+    // creating an index. It navigates again without this flag only after the
+    // candidate has passed language, track, domain and basic video checks.
+    const automatedInspectionOnly = isAutomatedInspectionOnly();
+
+    if (!automatedInspectionOnly) {
+        // Prepare the transcript/index while keeping the chat closed.
+        requestIndexPreparation(lastVideoId);
+    }
 }
 
 

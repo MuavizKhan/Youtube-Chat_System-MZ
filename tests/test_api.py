@@ -421,6 +421,9 @@ def test_rate_limit_contract(client,monkeypatch):
         assert responses[20].status_code==429
         assert responses[20].json()["error"]=="rate_limit_exceeded"
         assert responses[20].json()["request_id"]
+        assert responses[20].headers["retry-after"] == str(
+            app_module._rate_limit_retry_after_seconds()
+        )
         assert "x-ratelimit-limit" in {k.lower() for k in responses[0].headers}
     finally:
         app_module.limiter.enabled=False
@@ -905,3 +908,12 @@ def test_chat_job_status_returns_404_for_unknown_job(client, monkeypatch):
 
     assert response.status_code == 404
     assert response.json()["error"] == "chat_job_not_found"
+
+@pytest.mark.unit
+def test_rate_limit_retry_after_matches_configured_window():
+    assert app_module._rate_limit_retry_after_seconds("20/minute") == 60
+    assert app_module._rate_limit_retry_after_seconds("5/second") == 1
+    assert app_module._rate_limit_retry_after_seconds("10/hour") == 3600
+    assert app_module._rate_limit_retry_after_seconds("2/day") == 86400
+    assert app_module._rate_limit_retry_after_seconds("custom-window") == 60
+
