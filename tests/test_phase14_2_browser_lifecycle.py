@@ -330,9 +330,17 @@ def test_same_video_two_tabs_have_independent_real_browser_capture_flights(
                     timeout=15_000,
                 )
             assert service_worker.url.startswith("chrome-extension://")
+            background_source = (
+                EXTENSION_SOURCE / "background.js"
+            ).read_text(encoding="utf-8")
+            expected_build_id = re.search(
+                r'const EXTENSION_BACKGROUND_BUILD_ID = "([^"]+)";',
+                background_source,
+            )
+            assert expected_build_id is not None
             assert service_worker.evaluate(
                 "() => globalThis.__YTAI_BACKGROUND_BUILD_ID"
-            ) == "phase14-2-tab-scoped-index-preparation-r1"
+            ) == expected_build_id.group(1)
 
             # Exact-language capture resolves the iOS client version before
             # reading the player. Seed the worker cache so this test remains
