@@ -1,0 +1,429 @@
+"""Real Chromium/Manifest V3 integration tests for Phase 14.2.
+
+This test uses deterministic YouTube-origin fixtures and the real FastAPI
+browser-transcript route. Only the backend's durable index submission/status
+functions are replaced, so the test exercises the actual request validation,
+FastAPI routing, extension service worker, MAIN-world capture and HTTP upload
+without creating or mutating FAISS indexes.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import socket
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+import pytest
+
+playwright_api = pytest.importorskip("playwright.sync_api")
+sync_playwright = playwright_api.sync_playwright
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+EXTENSION_SOURCE = REPOSITORY_ROOT / "chrome-extension"
+
+VIDEO_ID = "AbCdEfGhIjK"
+OTHER_VIDEO_ID = "ZyXwVuTsRqP"
+CAPTURE_QUERY = {
+    "ytai_capture_language": "en",
+    "ytai_capture_generated": "false",
+    "ytai_capture_method": "youtube_player_timedtext",
+}
+CAPTION_TEXT = "The deterministic browser fixture captured this caption."
+
+
+def _capture_url(video_id: str) -> str:
+    query = urlencode({"v": video_id, **CAPTURE_QUERY})
+    return f"https://www.youtube.com/watch?{query}"
+
+
+def _player_fixture_html(video_id: str, *, capture_delay_ms: int) -> str:
+    timed_text_url = (
+        "https://www.youtube.com/api/timedtext?"
+        + urlencode({"v": video_id, "lang": "en", "fmt": "json3"})
+    )
+    player_response = {
+        "videoDetails": {
+            "videoId": video_id,
+            "title": "Phase 14.2 deterministic browser fixture",
+            "shortDescription": "A local fixture; no live YouTube content is used.",
+        },
+        "playabilityStatus": {"status": "OK"},
+        "captions": {
+            "playerCaptionsTracklistRenderer": {
+                "captionTracks": [
+                    {
+                        "baseUrl": timed_text_url,
+                        "name": {"simpleText": "English"},
+                        "vssId": ".en",
+                        "languageCode": "en",
+                    }
+                ]
+            }
+        },
+    }
+    player_json = json.dumps(player_response, ensure_ascii=False)
+    timed_text_json = json.dumps(timed_text_url)
+    return f"""<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Phase 14.2 fixture</title></head>
+<body>
+  <h1>Phase 14.2 deterministic browser fixture</h1>
+  <div id="movie_player"></div>
+  <script>
+    window.ytInitialPlayerResponse = {player_json};
+    const testPlayer = document.getElementById("movie_player");
+    testPlayer.getPlayerResponse = () => window.ytInitialPlayerResponse;
+    testPlayer.setOption = (category, option, selectedTrack) => {{
+      if (category !== "captions" || option !== "track") return;
+      window.__YTAI_TEST_CAPTURE_STARTED = true;
+      window.__YTAI_TEST_SELECTED_TRACK = selectedTrack || null;
+      setTimeout(() => {{
+        fetch({timed_text_json}, {{
+          method: "GET",
+          credentials: "same-origin",
+          cache: "no-store"
+        }}).catch(() => {{}});
+      }}, {int(capture_delay_ms)});
+    }};
+  </script>
+</body>
+</html>"""
+
+
+def _timed_text_json() -> str:
+    return json.dumps(
+        {
+            "events": [
+                {
+                    "tStartMs": 0,
+                    "dDurationMs": 1200,
+                    "segs": [{"utf8": CAPTION_TEXT}],
+                },
+                {
+                    "tStartMs": 1200,
+                    "dDurationMs": 900,
+                    "segs": [{"utf8": "A second timestamped fixture segment."}],
+                },
+            ]
+        },
+        ensure_ascii=False,
+    )
+
+
+def _install_youtube_fixture_routes(page, video_id: str, *, capture_delay_ms: int) -> None:
+    def handle_route(route) -> None:
+        parsed = urlsplit(route.request.url)
+        if parsed.path == "/watch":
+            route.fulfill(
+                status=200,
+                content_type="text/html; charset=utf-8",
+                body=_player_fixture_html(
+                    video_id,
+                    capture_delay_ms=capture_delay_ms,
+                ),
+            )
+            return
+        if parsed.path == "/api/timedtext":
+            query = parse_qs(parsed.query)
+            requested_video_id = query.get("v", [""])[0]
+            if requested_video_id != video_id:
+                route.fulfill(
+                    status=409,
+                    content_type="application/json",
+                    body=json.dumps({"error": "fixture_video_mismatch"}),
+                )
+                return
+            route.fulfill(
+                status=200,
+                content_type="application/json; charset=utf-8",
+                body=_timed_text_json(),
+            )
+            return
+
+        # No request made by the fixture page should reach live YouTube.
+        route.fulfill(status=204, body="")
+
+    page.route("https://www.youtube.com/**", handle_route)
+
+
+def _prepare_test_extension(tmp_path: Path, backend_port: int) -> Path:
+    extension_dir = tmp_path / "extension-under-test"
+    shutil.copytree(EXTENSION_SOURCE, extension_dir)
+
+    config_path = extension_dir / "config.js"
+    config_path.write_text(
+        f'const BACKEND_BASE_URL = "http://127.0.0.1:{backend_port}";\n',
+        encoding="utf-8",
+    )
+
+    manifest_path = extension_dir / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["host_permissions"] = [
+        permission
+        for permission in manifest["host_permissions"]
+        if not permission.startswith("http://127.0.0.1:")
+    ]
+    manifest["host_permissions"].append(
+        f"http://127.0.0.1:{backend_port}/*"
+    )
+    manifest_path.write_text(
+        json.dumps(manifest, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return extension_dir
+
+
+def _start_real_fastapi_backend(monkeypatch):
+    """Start the repository's FastAPI app on an ephemeral localhost port.
+
+    The HTTP route, Pydantic validation, middleware and response contract are
+    real. Only index-job persistence is replaced so the test cannot create a
+    vector index or start an embedding worker.
+    """
+    import uvicorn
+
+    import Backend.app as app_module
+    from Backend.rag_system.browser_transcripts import fingerprint_browser_transcript
+
+    recorded_submissions: list[dict] = []
+    fallback_index_posts: list[dict] = []
+    records_lock = threading.Lock()
+
+    def fake_submit_browser_transcript(submission):
+        fingerprint = fingerprint_browser_transcript(submission)
+        with records_lock:
+            recorded_submissions.append(
+                {
+                    "submission": submission.model_dump(
+                        mode="json",
+                        exclude_none=True,
+                    ),
+                    "fingerprint": fingerprint,
+                }
+            )
+        return SimpleNamespace(
+            video_id=submission.video_id,
+            state="queued",
+            action="create",
+            ready=False,
+            job_id="phase14-2-browser-fixture-job",
+            error_code=None,
+            error_message=None,
+        )
+
+    def fake_get_index_status(video_id: str):
+        with records_lock:
+            ready = any(
+                item["submission"]["video_id"] == video_id
+                for item in recorded_submissions
+            )
+        return SimpleNamespace(
+            video_id=video_id,
+            state="ready" if ready else "missing",
+            action="reuse" if ready else "create",
+            ready=ready,
+            job_id="phase14-2-browser-fixture-job" if ready else None,
+            error_code=None,
+            error_message=None,
+        )
+
+    def fake_submit_index(video_id: str, languages=None):
+        with records_lock:
+            fallback_index_posts.append(
+                {"video_id": video_id, "languages": languages}
+            )
+        return SimpleNamespace(
+            video_id=video_id,
+            state="queued",
+            action="create",
+            ready=False,
+            job_id="phase14-2-unexpected-fallback",
+            error_code=None,
+            error_message=None,
+        )
+
+    monkeypatch.setattr(app_module, "submit_browser_transcript", fake_submit_browser_transcript)
+    monkeypatch.setattr(app_module, "get_index_status", fake_get_index_status)
+    monkeypatch.setattr(app_module, "get_index_video_metadata", lambda _video_id: None)
+    monkeypatch.setattr(app_module, "submit_index", fake_submit_index)
+    monkeypatch.setattr(app_module, "recover_index_jobs", lambda: None)
+    monkeypatch.setattr(app_module, "recover_chat_jobs", lambda: None)
+    monkeypatch.setattr(app_module, "shutdown_index_workers", lambda: None)
+    monkeypatch.setattr(app_module, "shutdown_chat_workers", lambda: None)
+
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(128)
+    backend_port = listener.getsockname()[1]
+
+    server = uvicorn.Server(
+        uvicorn.Config(
+            app_module.app,
+            host="127.0.0.1",
+            port=backend_port,
+            log_level="error",
+            access_log=False,
+        )
+    )
+    server_thread = threading.Thread(
+        target=server.run,
+        kwargs={"sockets": [listener]},
+        name="phase14-2-fastapi-fixture",
+        daemon=True,
+    )
+    server_thread.start()
+
+    deadline = time.monotonic() + 10
+    while not server.started and time.monotonic() < deadline:
+        time.sleep(0.025)
+    if not server.started:
+        server.should_exit = True
+        server_thread.join(timeout=2)
+        listener.close()
+        pytest.fail("The real FastAPI fixture did not start.")
+
+    return {
+        "port": backend_port,
+        "submissions": recorded_submissions,
+        "fallback_posts": fallback_index_posts,
+        "lock": records_lock,
+        "server": server,
+        "thread": server_thread,
+        "listener": listener,
+    }
+
+
+def test_same_video_two_tabs_have_independent_real_browser_capture_flights(
+    tmp_path,
+    monkeypatch,
+):
+    backend = _start_real_fastapi_backend(monkeypatch)
+    extension_dir = _prepare_test_extension(tmp_path, backend["port"])
+    context = None
+
+    try:
+        with sync_playwright() as playwright:
+            context = playwright.chromium.launch_persistent_context(
+                user_data_dir=str(tmp_path / "chromium-profile"),
+                headless=False,
+                viewport={"width": 1280, "height": 900},
+                args=[
+                    f"--disable-extensions-except={extension_dir}",
+                    f"--load-extension={extension_dir}",
+                    "--no-sandbox",
+                    "--disable-dev-shm-usage",
+                ],
+            )
+
+            if context.service_workers:
+                service_worker = context.service_workers[0]
+            else:
+                service_worker = context.wait_for_event(
+                    "serviceworker",
+                    timeout=15_000,
+                )
+            assert service_worker.url.startswith("chrome-extension://")
+            assert service_worker.evaluate(
+                "() => globalThis.__YTAI_BACKGROUND_BUILD_ID"
+            ) == "phase14-2-tab-scoped-index-preparation-r1"
+
+            # Exact-language capture resolves the iOS client version before
+            # reading the player. Seed the worker cache so this test remains
+            # offline and does not depend on the App Store.
+            service_worker.evaluate(
+                """() => {
+                    cachedIOSClientVersion = "20.51.40";
+                    cachedIOSClientVersionExpiresAt = Date.now() + 60000;
+                    return cachedIOSClientVersion;
+                }"""
+            )
+
+            delayed_tab = context.new_page()
+            _install_youtube_fixture_routes(
+                delayed_tab,
+                VIDEO_ID,
+                capture_delay_ms=10_000,
+            )
+            delayed_tab.goto(_capture_url(VIDEO_ID), wait_until="domcontentloaded")
+            delayed_tab.locator("#youtube-ai-chat-launcher").wait_for(timeout=15_000)
+            delayed_tab.locator("#youtube-ai-chat-launcher").click()
+            delayed_tab.wait_for_function(
+                "window.__YTAI_TEST_CAPTURE_STARTED === true",
+                timeout=10_000,
+            )
+
+            independent_tab = context.new_page()
+            _install_youtube_fixture_routes(
+                independent_tab,
+                VIDEO_ID,
+                capture_delay_ms=0,
+            )
+            independent_tab.goto(_capture_url(VIDEO_ID), wait_until="domcontentloaded")
+            independent_tab.locator("#youtube-ai-chat-launcher").wait_for(timeout=15_000)
+            independent_tab.locator("#youtube-ai-chat-launcher").click()
+            independent_tab.wait_for_function(
+                "window.__YTAI_TEST_CAPTURE_STARTED === true",
+                timeout=5_000,
+            )
+
+            # The first tab is still waiting on its delayed player response.
+            # Navigate only that tab away; the second tab must continue its
+            # same-video capture and upload independently.
+            delayed_tab.evaluate(
+                """otherVideoId => {
+                    history.pushState({}, "", "/watch?v=" + otherVideoId);
+                }""",
+                OTHER_VIDEO_ID,
+            )
+
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                with backend["lock"]:
+                    if backend["submissions"]:
+                        break
+                independent_tab.wait_for_timeout(100)
+
+            with backend["lock"]:
+                submissions = list(backend["submissions"])
+                fallback_posts = list(backend["fallback_posts"])
+
+            assert len(submissions) == 1, (
+                "Only the independent second tab should upload browser captions; "
+                f"observed {len(submissions)} uploads."
+            )
+            assert fallback_posts == [], (
+                "The exact-track VIDEO_CHANGED case must fail closed instead of "
+                "falling back to a different server-selected transcript."
+            )
+
+            submission = submissions[0]["submission"]
+            assert submission["video_id"] == VIDEO_ID
+            assert submission["language_code"] == "en"
+            assert submission["is_generated"] is False
+            assert submission["acquisition_method"] == "youtube_player_timedtext"
+            assert submission["snippets"][0]["text"] == CAPTION_TEXT
+            assert re.fullmatch(r"[0-9a-f]{64}", submissions[0]["fingerprint"])
+
+            # The persisted fingerprint input is stable and the API contract
+            # received exactly the selected video/track from the second tab.
+            from Backend.rag_system.browser_transcripts import (
+                BrowserTranscriptSubmission,
+                fingerprint_browser_transcript,
+            )
+
+            validated = BrowserTranscriptSubmission.model_validate(submission)
+            assert fingerprint_browser_transcript(validated) == submissions[0]["fingerprint"]
+
+    finally:
+        if context is not None:
+            context.close()
+        backend["server"].should_exit = True
+        backend["thread"].join(timeout=5)
+        backend["listener"].close()
