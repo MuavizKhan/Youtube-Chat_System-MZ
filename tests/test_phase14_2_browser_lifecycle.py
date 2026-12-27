@@ -76,6 +76,18 @@ def _player_fixture_html(video_id: str, *, capture_delay_ms: int) -> str:
   <h1>Phase 14.2 deterministic browser fixture</h1>
   <div id="movie_player"></div>
   <script>
+    const extensionObservedFetch = window.fetch.bind(window);
+    window.fetch = (...args) => {{
+      const requestUrl = args[0] instanceof Request ? args[0].url : String(args[0]);
+      if (!requestUrl.includes("/api/timedtext") || {int(capture_delay_ms)} <= 0) {{
+        return Reflect.apply(extensionObservedFetch, window, args);
+      }}
+      return new Promise((resolve, reject) => {{
+        setTimeout(() => {{
+          Reflect.apply(extensionObservedFetch, window, args).then(resolve, reject);
+        }}, {int(capture_delay_ms)});
+      }});
+    }};
     window.ytInitialPlayerResponse = {player_json};
     const testPlayer = document.getElementById("movie_player");
     testPlayer.getPlayerResponse = () => window.ytInitialPlayerResponse;
@@ -83,13 +95,11 @@ def _player_fixture_html(video_id: str, *, capture_delay_ms: int) -> str:
       if (category !== "captions" || option !== "track") return;
       window.__YTAI_TEST_CAPTURE_STARTED = true;
       window.__YTAI_TEST_SELECTED_TRACK = selectedTrack || null;
-      setTimeout(() => {{
-        fetch({timed_text_json}, {{
-          method: "GET",
-          credentials: "same-origin",
-          cache: "no-store"
-        }}).catch(() => {{}});
-      }}, {int(capture_delay_ms)});
+      fetch({timed_text_json}, {{
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store"
+      }}).catch(() => {{}});
     }};
   </script>
 </body>
@@ -357,7 +367,7 @@ def test_same_video_two_tabs_have_independent_real_browser_capture_flights(
             _install_youtube_fixture_routes(
                 delayed_tab,
                 VIDEO_ID,
-                capture_delay_ms=10_000,
+                capture_delay_ms=2_500,
             )
             delayed_tab.goto(_capture_url(VIDEO_ID), wait_until="domcontentloaded")
             delayed_tab.locator("#youtube-ai-chat-launcher").wait_for(timeout=15_000)
