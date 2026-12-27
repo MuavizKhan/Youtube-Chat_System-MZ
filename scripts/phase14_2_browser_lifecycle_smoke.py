@@ -55,6 +55,7 @@ from scripts.phase14_1_automated_intake import (
 from scripts.phase14_1_unseen_video_corpus import (
     _is_confirmed_index_reuse,
     _request_with_rate_limit_retry,
+    _response_error,
     _response_summary,
 )
 
@@ -283,6 +284,31 @@ def restore_pending_stage_backups() -> list[str]:
             os.replace(backup_path, destination)
         restored.append(video_id)
     return restored
+
+
+def _wait_for_backend_index_terminal(
+    base_url: str,
+    video_id: str,
+    *,
+    timeout_seconds: float = 240.0,
+) -> tuple[bool, str | None]:
+    """Do not restore an older staged file while its new index job may still read it."""
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        response = _request_with_rate_limit_retry(
+            base_url,
+            f"/index/{video_id}",
+            method="GET",
+            payload=None,
+            timeout_seconds=10.0,
+        )
+        if _response_error(response) is None:
+            payload = response.get("payload") or {}
+            state = payload.get("state")
+            if state in {"ready", "failed", "missing"}:
+                return True, str(state)
+        time.sleep(3.0)
+    return False, None
 
 
 def _file_hashes(video_id: str) -> dict[str, str]:
@@ -650,10 +676,35 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
     for case in cases:
         _capture_preferences(case)
 
-    backups = {
-        case["video_id"]: _snapshot_stage(case["video_id"])
-        for case in cases
-    }
+    extension_path = PROJECT_ROOT / "chrome-extension"
+    extension_identity = read_extension_build_identity(extension_path)
+    profile_root = Path(tempfile.gettempdir())
+    profile_name = (
+        "youtube-chat-phase14-2-profile-"
+        + extension_identity["extension_version"].replace(".", "-")
+        + "-"
+        + re.sub(r"[^A-Za-z0-9_-]", "-", extension_identity["background_build_id"])
+    )
+    profile_path = profile_root / profile_name
+    profile_path.mkdir(parents=True, exist_ok=True)
+
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as error:
+        raise RuntimeError(
+            "Playwright is not installed. Run "
+            "python -m pip install -r requirements-phase14-automation.txt"
+        ) from error
+
+    backups: dict[str, StageBackup] = {}
+    try:
+        for case in cases:
+            backups[case["video_id"]] = _snapshot_stage(case["video_id"])
+    except Exception:
+        for backup in backups.values():
+            _restore_stage(backup)
+        raise
+
     report: dict[str, Any] = {
         "report_schema_version": "1.0.0",
         "report_id": "phase14_2_browser_lifecycle_smoke_v1",
@@ -666,9 +717,7 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
         "rate_limit": RATE_LIMIT,
         "vector_store_root": str(VECTOR_STORE_ROOT),
         "restored_previous_stage_backups": restored_from_previous_run,
-        "extension_identity": read_extension_build_identity(
-            PROJECT_ROOT / "chrome-extension"
-        ),
+        "extension_identity": extension_identity,
         "staged_transcript_backups": {
             video_id: {
                 "existed_before": backup.original_bytes is not None,
@@ -683,27 +732,7 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
         "quality_passed": False,
     }
 
-    extension_path = PROJECT_ROOT / "chrome-extension"
     identity = report["extension_identity"]
-    profile_root = Path(tempfile.gettempdir())
-    profile_name = (
-        "youtube-chat-phase14-2-profile-"
-        + identity["extension_version"].replace(".", "-")
-        + "-"
-        + re.sub(r"[^A-Za-z0-9_-]", "-", identity["background_build_id"])
-    )
-    profile_path = profile_root / profile_name
-    profile_path.mkdir(parents=True, exist_ok=True)
-
-    try:
-        from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
-        from playwright.sync_api import sync_playwright
-    except ImportError as error:
-        raise RuntimeError(
-            "Playwright is not installed. Run "
-            "python -m pip install -r requirements-phase14-automation.txt"
-        ) from error
-
     context = None
     failures: list[str] = []
     try:
@@ -773,14 +802,37 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
                 "isolated Phase 14.2 extension profile; retained for diagnostics"
             )
     finally:
-        for backup in backups.values():
-            _restore_stage(backup)
-        report["stage_restore_completed"] = True
         if context is not None:
             try:
                 context.close()
             except Exception:
                 pass
+        pending_stage_restores: list[str] = []
+        terminal_states: dict[str, str | None] = {}
+        for video_id, backup in backups.items():
+            terminal, state = _wait_for_backend_index_terminal(
+                args.base_url,
+                video_id,
+                timeout_seconds=240.0,
+            )
+            terminal_states[video_id] = state
+            if terminal:
+                _restore_stage(backup)
+            else:
+                # Keep the hidden original-byte backup until the index worker
+                # is known to have stopped reading its staged transcript.
+                pending_stage_restores.append(video_id)
+        report["backend_terminal_states_before_restore"] = terminal_states
+        report["stage_restore_pending"] = pending_stage_restores
+        report["stage_restore_completed"] = not pending_stage_restores
+        if pending_stage_restores:
+            failures.append(
+                "Staged transcript restoration deferred because these backend "
+                "index jobs did not reach a terminal state: "
+                + ", ".join(pending_stage_restores)
+            )
+            report["failures"] = failures
+            report["quality_passed"] = False
 
     return report
 
@@ -831,6 +883,8 @@ def main() -> int:
         "failed_case_count": sum(
             case.get("status") != "success" for case in report.get("cases", [])
         ),
+        "stage_restore_completed": report.get("stage_restore_completed"),
+        "stage_restore_pending": report.get("stage_restore_pending", []),
         "fatal_error": report.get("fatal_error"),
     }, ensure_ascii=False, indent=2))
     return 0 if report.get("quality_passed") is True else 1
