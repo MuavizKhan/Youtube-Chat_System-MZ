@@ -443,6 +443,7 @@ def _case_result(
         return {
             "case_id": case_id,
             "video_id": video_id,
+            "initial_index_http_status": initial.get("http_status"),
             "status": (
                 "transport_error"
                 if initial.get("transport_error") or initial.get("parse_error")
@@ -468,6 +469,7 @@ def _case_result(
             return {
                 "case_id": case_id,
                 "video_id": video_id,
+                "initial_index_http_status": initial.get("http_status"),
                 "status": (
                     "transport_error"
                     if current.get("transport_error") or current.get("parse_error")
@@ -484,6 +486,7 @@ def _case_result(
         return {
             "case_id": case_id,
             "video_id": video_id,
+            "initial_index_http_status": initial.get("http_status"),
             "status": "index_failure",
             "state": payload.get("state"),
             "error_code": payload.get("error_code"),
@@ -513,6 +516,7 @@ def _case_result(
         return {
             "case_id": case_id,
             "video_id": video_id,
+            "initial_index_http_status": initial.get("http_status"),
             "status": "quality_failure",
             "checks": checks,
         }
@@ -525,6 +529,7 @@ def _case_result(
         return {
             "case_id": case_id,
             "video_id": video_id,
+            "initial_index_http_status": initial.get("http_status"),
             "status": "quality_failure",
             "failure": f"Could not read index metadata: {error}",
             "checks": checks,
@@ -533,6 +538,7 @@ def _case_result(
         return {
             "case_id": case_id,
             "video_id": video_id,
+            "initial_index_http_status": initial.get("http_status"),
             "status": "quality_failure",
             "failure": "Index metadata must be a JSON object.",
             "checks": checks,
@@ -771,6 +777,7 @@ def _case_result(
     return {
         "case_id": case_id,
         "video_id": video_id,
+        "initial_index_http_status": initial.get("http_status"),
         "video_title": case["video_title"],
         "channel_name": case["channel_name"],
         "channel_id": case["channel_id"],
