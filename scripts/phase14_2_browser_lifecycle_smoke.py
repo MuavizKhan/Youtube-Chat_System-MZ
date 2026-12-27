@@ -59,7 +59,8 @@ from scripts.phase14_1_unseen_video_corpus import (
     _response_summary,
 )
 
-REQUIRED_NAMESPACE = "phase14-2-browser-lifecycle-20261227"
+REQUIRED_NAMESPACE_PREFIX = "phase14-2-browser-lifecycle-"
+DEFAULT_NAMESPACE = "phase14-2-browser-lifecycle-20261227"
 EXPECTED_EMBEDDING_MODEL = (
     "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 )
@@ -99,6 +100,19 @@ class StageBackup:
 
 def _sha256_bytes(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
+
+
+def _validate_namespace(namespace: str) -> None:
+    if (
+        not isinstance(namespace, str)
+        or not namespace.startswith(REQUIRED_NAMESPACE_PREFIX)
+        or len(namespace) > 64
+        or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", namespace[len(REQUIRED_NAMESPACE_PREFIX):]) is None
+    ):
+        raise ValueError(
+            "RAG_INDEX_NAMESPACE must start with "
+            f"{REQUIRED_NAMESPACE_PREFIX!r} and include a unique alphanumeric run suffix."
+        )
 
 
 def _capture_url(video_id: str, case: dict[str, Any]) -> str:
@@ -210,7 +224,12 @@ def _wait_for_request_sent(
 
 def _snapshot_stage(video_id: str) -> StageBackup:
     path = BROWSER_TRANSCRIPT_DIRECTORY / f"{video_id}.json"
-    backup_path = BROWSER_TRANSCRIPT_DIRECTORY / f".phase14-2-restore-{video_id}.json"
+    backup_path = (
+        BROWSER_TRANSCRIPT_DIRECTORY
+        / ".phase14-2-restore"
+        / RAG_INDEX_NAMESPACE
+        / f"{video_id}.json"
+    )
     if backup_path.exists():
         raise RuntimeError(
             f"An earlier Phase 14.2 staging backup exists for {video_id}: {backup_path}. "
@@ -228,6 +247,7 @@ def _snapshot_stage(video_id: str) -> StageBackup:
             fingerprint = None
         # Preserve a crash-recoverable copy outside the exact video-ID filename
         # read by the backend. The capture test must not see an old stage file.
+        backup_path.parent.mkdir(parents=True, exist_ok=True)
         with backup_path.open("xb") as stream:
             stream.write(original_bytes)
             stream.flush()
@@ -262,27 +282,38 @@ def _restore_stage(backup: StageBackup) -> None:
 
 
 def restore_pending_stage_backups() -> list[str]:
-    """Restore crash-left staging backups without touching any vector index."""
+    """Conservatively restore staged backups without overwriting another stage."""
     restored: list[str] = []
-    prefix = ".phase14-2-restore-"
-    for backup_path in sorted(BROWSER_TRANSCRIPT_DIRECTORY.glob(f"{prefix}*.json")):
-        video_id = backup_path.name[len(prefix):-len(".json")]
-        if VIDEO_ID_PATTERN.fullmatch(video_id) is None:
-            raise RuntimeError(
-                f"Refusing to restore an invalid staged-backup filename: {backup_path.name}"
-            )
-        destination = BROWSER_TRANSCRIPT_DIRECTORY / f"{video_id}.json"
-        backup_bytes = backup_path.read_bytes()
-        if destination.exists():
-            if destination.read_bytes() != backup_bytes:
+    backup_root = BROWSER_TRANSCRIPT_DIRECTORY / ".phase14-2-restore"
+    if not backup_root.is_dir():
+        return restored
+    for namespace_dir in sorted(path for path in backup_root.iterdir() if path.is_dir()):
+        for backup_path in sorted(namespace_dir.glob("*.json")):
+            video_id = backup_path.stem
+            if VIDEO_ID_PATTERN.fullmatch(video_id) is None:
                 raise RuntimeError(
-                    f"Both staged transcript and recovery backup exist for {video_id}; "
-                    "refusing to overwrite either file."
+                    f"Refusing to restore an invalid staged-backup filename: {backup_path.name}"
                 )
-            backup_path.unlink()
-        else:
-            os.replace(backup_path, destination)
-        restored.append(video_id)
+            destination = BROWSER_TRANSCRIPT_DIRECTORY / f"{video_id}.json"
+            backup_bytes = backup_path.read_bytes()
+            if destination.exists():
+                if destination.read_bytes() != backup_bytes:
+                    raise RuntimeError(
+                        f"Both staged transcript and recovery backup exist for {video_id}; "
+                        "refusing to overwrite either file."
+                    )
+                backup_path.unlink()
+            else:
+                os.replace(backup_path, destination)
+            restored.append(video_id)
+        try:
+            namespace_dir.rmdir()
+        except OSError:
+            pass
+    try:
+        backup_root.rmdir()
+    except OSError:
+        pass
     return restored
 
 
@@ -317,12 +348,21 @@ def restore_pending_stage_backups_when_idle(
     timeout_seconds: float = 240.0,
 ) -> list[str]:
     """Restore crash-left backups only after each backend index job is terminal."""
-    prefix = ".phase14-2-restore-"
-    backup_files = sorted(BROWSER_TRANSCRIPT_DIRECTORY.glob(f"{prefix}*.json"))
-    video_ids = [
-        path.name[len(prefix):-len(".json")]
-        for path in backup_files
-    ]
+    backup_root = BROWSER_TRANSCRIPT_DIRECTORY / ".phase14-2-restore"
+    if not backup_root.is_dir():
+        return []
+    namespace_dirs = sorted(path for path in backup_root.iterdir() if path.is_dir())
+    unexpected = [path.name for path in namespace_dirs if path.name != RAG_INDEX_NAMESPACE]
+    if unexpected:
+        raise RuntimeError(
+            "Staged transcript backups belong to a different Phase 14.2 namespace: "
+            + ", ".join(unexpected)
+            + ". Restart the backend with the original namespace and run "
+            "--restore-staged-backups before starting another run."
+        )
+    namespace_dir = backup_root / RAG_INDEX_NAMESPACE
+    backup_files = sorted(namespace_dir.glob("*.json")) if namespace_dir.is_dir() else []
+    video_ids = [path.stem for path in backup_files]
     for video_id in video_ids:
         if VIDEO_ID_PATTERN.fullmatch(video_id) is None:
             raise RuntimeError(f"Invalid staged-backup video ID: {video_id!r}.")
@@ -343,10 +383,18 @@ def restore_pending_stage_backups_when_idle(
     # replace that temporary stage with the preserved Phase 14.1 bytes.
     restored: list[str] = []
     for backup_path in backup_files:
-        video_id = backup_path.name[len(prefix):-len(".json")]
+        video_id = backup_path.stem
         destination = BROWSER_TRANSCRIPT_DIRECTORY / f"{video_id}.json"
         os.replace(backup_path, destination)
         restored.append(video_id)
+    try:
+        namespace_dir.rmdir()
+    except OSError:
+        pass
+    try:
+        backup_root.rmdir()
+    except OSError:
+        pass
     return restored
 
 
@@ -682,11 +730,10 @@ def _write_report(report: dict[str, Any]) -> Path:
 
 
 def _run(args: argparse.Namespace) -> dict[str, Any]:
-    if RAG_INDEX_NAMESPACE != REQUIRED_NAMESPACE:
-        raise RuntimeError(
-            f"Expected RAG_INDEX_NAMESPACE={REQUIRED_NAMESPACE!r}; "
-            f"observed {RAG_INDEX_NAMESPACE!r}."
-        )
+    try:
+        _validate_namespace(RAG_INDEX_NAMESPACE)
+    except ValueError as error:
+        raise RuntimeError(str(error)) from error
     if EMBEDDING_MODEL != EXPECTED_EMBEDDING_MODEL:
         raise RuntimeError(
             f"Expected embedding model {EXPECTED_EMBEDDING_MODEL!r}; "
@@ -717,6 +764,13 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
     ]
     for case in cases:
         _capture_preferences(case)
+        existing_index = VECTOR_STORE_ROOT / str(case["video_id"])
+        if existing_index.exists():
+            raise RuntimeError(
+                f"{case['video_id']} already has a Phase 14.2 index in namespace "
+                f"{RAG_INDEX_NAMESPACE!r}. Use a new run suffix in "
+                "RAG_INDEX_NAMESPACE; existing reports and indexes are preserved."
+            )
 
     extension_path = PROJECT_ROOT / "chrome-extension"
     extension_identity = read_extension_build_identity(extension_path)
@@ -891,12 +945,10 @@ def main() -> int:
     parser.add_argument("--poll-interval-seconds", type=float, default=1.0)
     args = parser.parse_args()
     if args.restore_staged_backups:
-        if RAG_INDEX_NAMESPACE != REQUIRED_NAMESPACE:
-            print(
-                "Stage recovery requires the Phase 14.2 backend namespace "
-                f"{REQUIRED_NAMESPACE!r}; observed {RAG_INDEX_NAMESPACE!r}.",
-                file=sys.stderr,
-            )
+        try:
+            _validate_namespace(RAG_INDEX_NAMESPACE)
+        except ValueError as error:
+            print(f"Stage recovery namespace error: {error}", file=sys.stderr)
             return 1
         try:
             restored = restore_pending_stage_backups_when_idle(
