@@ -179,9 +179,10 @@ def test_rate_limit_retry_honors_retry_after_and_records_retry_count(monkeypatch
     )
 
     assert len(calls) == 2
-    assert delays == [2.0]
+    assert delays == [3.0]  # Retry-After plus the one-second safety buffer.
     assert result["http_status"] == 200
     assert result["rate_limit_retries"] == 1
+    assert result["rate_limit_retry_wait_seconds"] == 3.0
 
 
 def test_rate_limit_retry_is_bounded_and_returns_http_429(monkeypatch):
@@ -209,6 +210,7 @@ def test_rate_limit_retry_is_bounded_and_returns_http_429(monkeypatch):
 
     assert len(calls) == corpus_runner.MAX_HTTP_429_RETRIES + 1
     assert len(delays) == corpus_runner.MAX_HTTP_429_RETRIES
+    assert all(delay == 1.0 for delay in delays)  # Retry-After 0 plus safety buffer.
     assert result["http_status"] == 429
     assert result["rate_limit_retries"] == corpus_runner.MAX_HTTP_429_RETRIES
     assert "persisted after" in result["http_error"]
@@ -297,4 +299,32 @@ def test_api_response_preserves_http_retry_after_header(monkeypatch):
     assert response["http_status"] == 429
     assert response["retry_after"] == "7"
     assert response["payload"] == {"detail": "rate limited"}
+
+def test_rate_limit_retry_defers_instead_of_retrying_before_long_retry_after(monkeypatch):
+    calls = []
+    delays = []
+
+    def fake_request(*args, **kwargs):
+        calls.append((args, kwargs))
+        return {
+            "http_status": 429,
+            "payload": {"detail": "rate limited"},
+            "retry_after": "130",
+        }
+
+    monkeypatch.setattr(corpus_runner, "_api_request", fake_request)
+    monkeypatch.setattr(corpus_runner.time, "sleep", delays.append)
+
+    result = corpus_runner._request_with_rate_limit_retry(
+        "http://localhost:8000",
+        "/index",
+        method="POST",
+        payload={"video_id": "abcdefghijk", "languages": ["en"]},
+        timeout_seconds=5,
+    )
+
+    assert len(calls) == 1
+    assert delays == []
+    assert result["http_status"] == 429
+    assert "not retried early" in result["http_error"]
 
