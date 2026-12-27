@@ -263,8 +263,10 @@ def _check(name: str, passed: bool, detail: str) -> dict[str, Any]:
 
 
 
-MAX_HTTP_429_RETRIES = 3
-MAX_RETRY_AFTER_SECONDS = 30.0
+# Match the repository's existing live-audit convention: two extra attempts,
+# Retry-After plus a one-second safety buffer, and a bounded total wait.
+MAX_HTTP_429_RETRIES = 2
+MAX_RATE_LIMIT_WAIT_SECONDS = 130.0
 
 
 def _retry_after_delay(
@@ -287,16 +289,13 @@ def _retry_after_delay(
             except (TypeError, ValueError, OverflowError):
                 delay = None
 
-    if delay is None or not math.isfinite(delay):
-        delay = min(2.0 ** (retry_number - 1), MAX_RETRY_AFTER_SECONDS)
-    delay = max(0.0, delay)
-    if delay > MAX_RETRY_AFTER_SECONDS:
-        return None, (
-            f"Retry-After requests {delay:.1f}s, exceeding the "
-            f"{MAX_RETRY_AFTER_SECONDS:.1f}s per-retry safety limit; "
-            "the request was not retried early."
-        )
-    return delay, None
+    if delay is not None and (not math.isfinite(delay) or delay < 0):
+        delay = None
+    if delay is None:
+        delay = min(5.0 * (2 ** (retry_number - 1)), MAX_RATE_LIMIT_WAIT_SECONDS)
+    # Follow the server's Retry-After value, with the same one-second safety
+    # buffer used by the existing Phase 11 live audit runner.
+    return max(0.0, delay) + 1.0, None
 
 
 def _request_with_rate_limit_retry(
@@ -308,6 +307,7 @@ def _request_with_rate_limit_retry(
     timeout_seconds: float,
 ) -> dict[str, Any]:
     """Retry HTTP 429 only, respecting Retry-After within a strict bound."""
+    cumulative_wait = 0.0
     for retry_count in range(MAX_HTTP_429_RETRIES + 1):
         result = dict(_api_request(
             base_url,
@@ -317,6 +317,7 @@ def _request_with_rate_limit_retry(
             timeout_seconds=timeout_seconds,
         ))
         result["rate_limit_retries"] = retry_count
+        result["rate_limit_retry_wait_seconds"] = round(cumulative_wait, 3)
         if result.get("http_status") != 429:
             return result
         if retry_count >= MAX_HTTP_429_RETRIES:
@@ -332,7 +333,15 @@ def _request_with_rate_limit_retry(
         if delay_error:
             result["http_error"] = delay_error
             return result
+        if cumulative_wait + delay > MAX_RATE_LIMIT_WAIT_SECONDS:
+            result["http_error"] = (
+                "Rate-limit retry deferred because Retry-After plus safety "
+                f"buffer would exceed the {MAX_RATE_LIMIT_WAIT_SECONDS:.1f}s "
+                "total wait budget; the request was not retried early."
+            )
+            return result
         time.sleep(delay)
+        cumulative_wait += delay
 
     raise AssertionError("The bounded HTTP retry loop should always return.")
 
@@ -361,6 +370,7 @@ def _response_summary(response: dict[str, Any]) -> dict[str, Any]:
         "action": payload.get("action"),
         "ready": payload.get("ready"),
         "rate_limit_retries": response.get("rate_limit_retries", 0),
+        "rate_limit_retry_wait_seconds": response.get("rate_limit_retry_wait_seconds", 0.0),
         "retry_after": response.get("retry_after"),
         "http_error": response.get("http_error"),
         "transport_error": response.get("transport_error"),
