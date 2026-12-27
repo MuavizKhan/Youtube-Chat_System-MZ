@@ -141,3 +141,44 @@ def test_restart_preserves_browser_revision_and_blocks_stale_ready_result(tmp_pa
         indexed_transcript_fingerprint="d" * 64,
     ) is True
     assert restarted_store.get(VIDEO_ID).status == JOB_READY
+
+@pytest.mark.unit
+def test_backend_startup_recovery_dispatches_expired_browser_index_job(
+    tmp_path,
+    monkeypatch,
+):
+    from Backend.rag_system import index_service
+
+    database = tmp_path / "phase14_2_startup_recovery.sqlite3"
+    store = IndexJobStore(database, lease_seconds=60)
+    original = store.enqueue_browser_transcript(
+        VIDEO_ID,
+        action="create",
+        fingerprint="e" * 64,
+    )
+    claimed = store.claim(VIDEO_ID, worker_id="previous-process-worker")
+    assert claimed is not None
+
+    expired_at = time.time() - 1
+    with store._managed_connection() as connection:
+        connection.execute(
+            "UPDATE index_jobs SET lease_until = ?, updated_at = ? WHERE video_id = ?",
+            (expired_at, expired_at, VIDEO_ID),
+        )
+
+    dispatched = []
+    monkeypatch.setattr(index_service, "_JOB_STORE", store)
+    monkeypatch.setattr(
+        index_service,
+        "_dispatch_available_jobs",
+        lambda: dispatched.extend(store.list_queued(limit=8)),
+    )
+
+    index_service.recover_index_jobs()
+
+    recovered = store.get(VIDEO_ID)
+    assert recovered.status == JOB_QUEUED
+    assert recovered.job_id == original.job_id
+    assert recovered.browser_transcript_fingerprint == "e" * 64
+    assert [job.job_id for job in dispatched] == [original.job_id]
+
