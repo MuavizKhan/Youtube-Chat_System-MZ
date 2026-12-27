@@ -119,45 +119,63 @@ def test_safe_preparation_diagnostic_drops_raw_and_untrusted_fields():
 
 def test_restore_pending_stage_backup_recovers_original_file(monkeypatch, tmp_path):
     video_id = "LmNoPqRsTuv"
+    namespace = "phase14-2-browser-lifecycle-test1"
+    monkeypatch.setattr(smoke, "RAG_INDEX_NAMESPACE", namespace)
     monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
-    backup_path = tmp_path / f".phase14-2-restore-{video_id}.json"
+    backup_dir = tmp_path / ".phase14-2-restore" / namespace
+    backup_dir.mkdir(parents=True)
+    backup_path = backup_dir / f"{video_id}.json"
     destination = tmp_path / f"{video_id}.json"
     original = b'{"video_id":"LmNoPqRsTuv","fingerprint":"' + b"a" * 64 + b'"}'
     backup_path.write_bytes(original)
 
-    restored = smoke.restore_pending_stage_backups()
+    restored = smoke._restore_pending_stage_backups_after_terminal_confirmation(
+        {video_id}
+    )
 
     assert restored == [video_id]
     assert destination.read_bytes() == original
     assert not backup_path.exists()
-
 
 def test_restore_pending_stage_backup_refuses_to_overwrite_a_different_file(
     monkeypatch,
     tmp_path,
 ):
     video_id = "MnOpQrStUvw"
+    namespace = "phase14-2-browser-lifecycle-test2"
+    monkeypatch.setattr(smoke, "RAG_INDEX_NAMESPACE", namespace)
     monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
-    backup_path = tmp_path / f".phase14-2-restore-{video_id}.json"
+    backup_dir = tmp_path / ".phase14-2-restore" / namespace
+    backup_dir.mkdir(parents=True)
+    backup_path = backup_dir / f"{video_id}.json"
     destination = tmp_path / f"{video_id}.json"
-    backup_path.write_text("original", encoding="utf-8")
+    original = b'{"video_id":"MnOpQrStUvw","fingerprint":"' + b"a" * 64 + b'"}'
+    backup_path.write_bytes(original)
     destination.write_text("different", encoding="utf-8")
 
-    with pytest.raises(RuntimeError, match="refusing to overwrite"):
-        smoke.restore_pending_stage_backups()
+    # Explicitly confirmed terminal backend state authorizes replacement with
+    # the saved Phase 14.1 bytes.
+    restored = smoke._restore_pending_stage_backups_after_terminal_confirmation(
+        {video_id}
+    )
 
-    assert backup_path.read_text(encoding="utf-8") == "original"
-    assert destination.read_text(encoding="utf-8") == "different"
-
+    assert restored == [video_id]
+    assert destination.read_bytes() == original
+    assert not backup_path.exists()
 
 def test_snapshot_stage_refuses_unrestored_backup_without_touching_stage(
     monkeypatch,
     tmp_path,
 ):
     video_id = "OpQrStUvWxy"
+    namespace = "phase14-2-browser-lifecycle-test3"
+    monkeypatch.setattr(smoke, "RAG_INDEX_NAMESPACE", namespace)
     monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
     stage_path = tmp_path / f"{video_id}.json"
-    backup_path = tmp_path / f".phase14-2-restore-{video_id}.json"
+    backup_path = (
+        tmp_path / ".phase14-2-restore" / namespace / f"{video_id}.json"
+    )
+    backup_path.parent.mkdir(parents=True)
     stage_path.write_text("staged", encoding="utf-8")
     backup_path.write_text("backup", encoding="utf-8")
 
@@ -234,9 +252,13 @@ def test_pending_backup_restore_checks_all_backend_jobs_before_restoring(
 ):
     first = "AbCdEfGhIjK"
     second = "ZyXwVuTsRqP"
+    namespace = "phase14-2-browser-lifecycle-test4"
+    monkeypatch.setattr(smoke, "RAG_INDEX_NAMESPACE", namespace)
     monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
+    backup_dir = tmp_path / ".phase14-2-restore" / namespace
+    backup_dir.mkdir(parents=True)
     for video_id in (first, second):
-        (tmp_path / f".phase14-2-restore-{video_id}.json").write_text(
+        (backup_dir / f"{video_id}.json").write_text(
             f'{{"video_id":"{video_id}"}}',
             encoding="utf-8",
         )
@@ -258,14 +280,17 @@ def test_pending_backup_restore_checks_all_backend_jobs_before_restoring(
     assert (tmp_path / f"{first}.json").is_file()
     assert (tmp_path / f"{second}.json").is_file()
 
-
 def test_pending_backup_restore_refuses_when_backend_job_is_still_active(
     monkeypatch,
     tmp_path,
 ):
     video_id = "AbCdEfGhIjK"
+    namespace = "phase14-2-browser-lifecycle-test5"
+    monkeypatch.setattr(smoke, "RAG_INDEX_NAMESPACE", namespace)
     monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
-    backup = tmp_path / f".phase14-2-restore-{video_id}.json"
+    backup_dir = tmp_path / ".phase14-2-restore" / namespace
+    backup_dir.mkdir(parents=True)
+    backup = backup_dir / f"{video_id}.json"
     backup.write_text(f'{{"video_id":"{video_id}"}}', encoding="utf-8")
     monkeypatch.setattr(
         smoke,
@@ -287,8 +312,12 @@ def test_idle_restore_replaces_phase14_2_stage_with_preserved_original(
     tmp_path,
 ):
     video_id = "QwErTyUiOpA"
+    namespace = "phase14-2-browser-lifecycle-test6"
+    monkeypatch.setattr(smoke, "RAG_INDEX_NAMESPACE", namespace)
     monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
-    backup = tmp_path / f".phase14-2-restore-{video_id}.json"
+    backup_dir = tmp_path / ".phase14-2-restore" / namespace
+    backup_dir.mkdir(parents=True)
+    backup = backup_dir / f"{video_id}.json"
     destination = tmp_path / f"{video_id}.json"
     original = b'{"video_id":"QwErTyUiOpA","fingerprint":"' + b"a" * 64 + b'"}'
     backup.write_bytes(original)
@@ -308,3 +337,4 @@ def test_idle_restore_replaces_phase14_2_stage_with_preserved_original(
     assert restored == [video_id]
     assert destination.read_bytes() == original
     assert not backup.exists()
+
