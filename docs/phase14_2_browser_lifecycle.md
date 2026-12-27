@@ -2,7 +2,8 @@
 
 **Tracking:** [Issue #201](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/201)  
 **Current implementation slices:** PR #204 (tab-scoped capture flights) and the Phase 14.2 browser smoke runner.  
-**Dedicated namespace:** `phase14-2-browser-lifecycle-20261227`
+**Namespace prefix:** `phase14-2-browser-lifecycle-`  
+**First-run namespace:** `phase14-2-browser-lifecycle-20261227`
 
 ## Purpose
 
@@ -30,7 +31,7 @@ The test videos are Phase 14.1 accepted cases U14-01 and U14-12. They are isolat
 
 ## Run
 
-In Terminal 1, start a fresh backend with a dedicated namespace and a temporary higher local request limit. The higher limit prevents two content-script pollers plus the smoke runner from turning this lifecycle test into an unrelated rate-limit test; it does not change any production default or RAG setting.
+In Terminal 1, start a fresh backend with a dedicated namespace and a temporary higher local request limit. The higher limit prevents two content-script pollers plus the smoke runner from turning this lifecycle test into an unrelated rate-limit test; it does not change any production default or RAG setting. Use a fresh namespace suffix for each independent run. For the first run, use the default below; for a later run use a new suffix such as `phase14-2-browser-lifecycle-20261227-r2`.
 
 ```powershell
 $ErrorActionPreference = "Stop"
@@ -43,7 +44,7 @@ $env:RATELIMIT_LIMIT = "60/minute"
 .\.venv\Scripts\python.exe -m uvicorn Backend.app:app --reload --host 127.0.0.1 --port 8000
 ```
 
-In Terminal 2:
+In Terminal 2, set the **same exact namespace**:
 
 ```powershell
 $ErrorActionPreference = "Stop"
@@ -68,17 +69,17 @@ if ($LASTEXITCODE -ne 0) {
 
 ## Data and safety boundaries
 
-- The runner requires the exact Phase 14.2 namespace, the accepted multilingual embedding model, and chunk size/overlap 1000/200.
+- The runner requires a unique namespace beginning with `phase14-2-browser-lifecycle-`, the accepted multilingual embedding model, and chunk size/overlap 1000/200. Each fresh run must use a new suffix (for example, `phase14-2-browser-lifecycle-20261227-r2`); the runner refuses to reuse a namespace that already contains either test video index. Set exactly the same namespace in both PowerShell terminals.
 - It writes only to the Phase 14.2 vector-store namespace and matching isolated SQLite index-job database.
 - The two test video IDs have existing Phase 14.1 staged browser transcript files. The runner writes crash-recoverable hidden backups under `data/browser_transcripts/`, removes the original video-ID files while capturing, and restores the exact original bytes in a `finally` block after each run. Never manually delete or overwrite the Phase 14.1 staged files as a workaround.
 - If the Python process is forcibly terminated and leaves hidden backup files, restore them without launching Chromium or the backend:
-  Keep the Phase 14.2 backend running with its namespace and embedding settings, then run:
+  Keep the Phase 14.2 backend running with the **same namespace that created the backup** and the same embedding model. For example, for the first run:
   ```powershell
   $env:RAG_INDEX_NAMESPACE = "phase14-2-browser-lifecycle-20261227"
   $env:HF_EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
   .\.venv\Scripts\python.exe scripts/phase14_2_browser_lifecycle_smoke.py --restore-staged-backups
   ```
-  Recovery checks every related backend job and restores files only after the job is `ready`, `failed`, or `missing`. If a job remains queued/building or the backend cannot be reached, the backup is left untouched. Once terminal state is confirmed, the runner atomically replaces the temporary Phase 14.2 staged capture with the preserved original Phase 14.1 bytes. The runner refuses a new smoke if it finds an unrestored backup.
+  Use the namespace from the interrupted run's report or from the hidden backup directory; do not substitute a newer run suffix. Recovery checks every related backend job and restores files only after the job is `ready`, `failed`, or `missing`. If a job remains queued/building or the backend cannot be reached, the backup is left untouched. Once terminal state is confirmed, the runner atomically replaces the temporary Phase 14.2 staged capture with the preserved original Phase 14.1 bytes. If the backup belongs to a different namespace from the running backend, recovery refuses and leaves all files untouched.
 - A new timestamped report is created for each run; existing reports are never overwritten.
 - The report contains IDs, capture metadata, fingerprints, index status and safe extension diagnostics; it does not contain transcript text, cookies, timed-text URLs, or provider tokens.
 - The persistent Chromium profile is retained under the system temporary directory, keyed by extension version and background build ID. This makes diagnostics reproducible and avoids stale-worker confusion.
