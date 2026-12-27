@@ -20,7 +20,7 @@ importScripts("modern_panel_parser.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-1-caption-track-and-fallback-hardening-20261226-r33";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-2-tab-scoped-index-preparation-r1";
 const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
@@ -121,8 +121,11 @@ const CHAT_REQUEST_TIMEOUT_MS =
 const CONTENT_SCRIPT_MARKER =
     "data-youtube-ai-chat-content-version";
 
-// Multiple YouTube tabs can request the same video and exact caption track.
-// Share only identical requests; a generic flow must not swallow an exact-track capture.
+// Keep capture flights isolated to their originating tab. Two tabs can show
+// the same video and request the same track while having independent player
+// navigation lifecycles; one tab's VIDEO_CHANGED failure must not be returned
+// to another tab. The backend still coalesces durable indexing by video and
+// reconciles identical transcript fingerprints.
 const indexPreparationFlights = new Map();
 
 async function injectFreshYouTubeContentScript(tabId) {
@@ -4103,7 +4106,7 @@ function dispatchIndexPreparation(videoId, tabId, pageUrl, messagePreferences, s
     }
 
     const capturePreferences = resolved.preferences || {};
-    const flightKey = videoId + ":" + JSON.stringify(capturePreferences);
+    const flightKey = videoId + ":" + String(tabId) + ":" + JSON.stringify(capturePreferences);
     let pending = indexPreparationFlights.get(flightKey);
     if (!pending) {
         let resolveFlight;
