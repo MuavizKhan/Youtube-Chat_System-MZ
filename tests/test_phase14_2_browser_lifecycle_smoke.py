@@ -166,3 +166,64 @@ def test_snapshot_stage_refuses_unrestored_backup_without_touching_stage(
 
     assert stage_path.read_text(encoding="utf-8") == "staged"
     assert backup_path.read_text(encoding="utf-8") == "backup"
+
+def test_backend_index_terminal_wait_accepts_ready_state(monkeypatch):
+    monkeypatch.setattr(
+        smoke,
+        "_request_with_rate_limit_retry",
+        lambda *args, **kwargs: {
+            "http_status": 200,
+            "payload": {"state": "ready", "ready": True},
+        },
+    )
+
+    terminal, state = smoke._wait_for_backend_index_terminal(
+        "http://127.0.0.1:8000",
+        "AbCdEfGhIjK",
+        timeout_seconds=1,
+    )
+
+    assert terminal is True
+    assert state == "ready"
+
+
+def test_backend_index_terminal_wait_polls_until_job_is_terminal(monkeypatch):
+    responses = iter([
+        {"http_status": 200, "payload": {"state": "building", "ready": False}},
+        {"http_status": 200, "payload": {"state": "failed", "ready": False}},
+    ])
+    monkeypatch.setattr(
+        smoke,
+        "_request_with_rate_limit_retry",
+        lambda *args, **kwargs: next(responses),
+    )
+    monkeypatch.setattr(smoke.time, "sleep", lambda _seconds: None)
+
+    terminal, state = smoke._wait_for_backend_index_terminal(
+        "http://127.0.0.1:8000",
+        "AbCdEfGhIjK",
+        timeout_seconds=2,
+    )
+
+    assert terminal is True
+    assert state == "failed"
+
+
+def test_backend_index_terminal_wait_does_not_restore_during_active_job(monkeypatch):
+    monkeypatch.setattr(
+        smoke,
+        "_request_with_rate_limit_retry",
+        lambda *args, **kwargs: {
+            "http_status": 200,
+            "payload": {"state": "building", "ready": False},
+        },
+    )
+
+    terminal, state = smoke._wait_for_backend_index_terminal(
+        "http://127.0.0.1:8000",
+        "AbCdEfGhIjK",
+        timeout_seconds=0,
+    )
+
+    assert terminal is False
+    assert state is None
