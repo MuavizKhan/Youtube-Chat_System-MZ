@@ -72,8 +72,7 @@ if ($LASTEXITCODE -ne 0) {
 - The runner requires a unique namespace beginning with `phase14-2-browser-lifecycle-`, the accepted multilingual embedding model, and chunk size/overlap 1000/200. Each fresh run must use a new suffix (for example, `phase14-2-browser-lifecycle-20261227-r2`); the runner refuses to reuse a namespace that already contains either test video index. Set exactly the same namespace in both PowerShell terminals.
 - It writes only to the Phase 14.2 vector-store namespace and matching isolated SQLite index-job database.
 - The two test video IDs have existing Phase 14.1 staged browser transcript files. The runner writes crash-recoverable hidden backups under `data/browser_transcripts/`, removes the original video-ID files while capturing, and restores the exact original bytes in a `finally` block after each run. Never manually delete or overwrite the Phase 14.1 staged files as a workaround.
-- If the Python process is forcibly terminated and leaves hidden backup files, restore them without launching Chromium or the backend:
-  Keep the Phase 14.2 backend running with the **same namespace that created the backup** and the same embedding model. For example, for the first run:
+- If the Python process is forcibly terminated and leaves hidden backup files, restore them without launching Chromium. Keep the Phase 14.2 backend running with the **same namespace that created the backup** and the same embedding model, so recovery can verify that each index worker has reached a terminal state. For example, for the first run:
   ```powershell
   $env:RAG_INDEX_NAMESPACE = "phase14-2-browser-lifecycle-20261227"
   $env:HF_EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
