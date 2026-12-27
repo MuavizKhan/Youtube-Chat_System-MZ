@@ -281,3 +281,30 @@ def test_pending_backup_restore_refuses_when_backend_job_is_still_active(
 
     assert backup.is_file()
     assert not (tmp_path / f"{video_id}.json").exists()
+
+def test_idle_restore_replaces_phase14_2_stage_with_preserved_original(
+    monkeypatch,
+    tmp_path,
+):
+    video_id = "QwErTyUiOpA"
+    monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
+    backup = tmp_path / f".phase14-2-restore-{video_id}.json"
+    destination = tmp_path / f"{video_id}.json"
+    original = b'{"video_id":"QwErTyUiOpA","fingerprint":"' + b"a" * 64 + b'"}'
+    backup.write_bytes(original)
+    destination.write_text("temporary Phase 14.2 capture", encoding="utf-8")
+
+    monkeypatch.setattr(
+        smoke,
+        "_wait_for_backend_index_terminal",
+        lambda *_args, **_kwargs: (True, "ready"),
+    )
+
+    restored = smoke.restore_pending_stage_backups_when_idle(
+        "http://127.0.0.1:8000",
+        timeout_seconds=1,
+    )
+
+    assert restored == [video_id]
+    assert destination.read_bytes() == original
+    assert not backup.exists()
