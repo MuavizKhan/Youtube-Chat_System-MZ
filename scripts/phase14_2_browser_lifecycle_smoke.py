@@ -434,6 +434,24 @@ def _run_same_video_tab_navigation_case(
         if failure or second_started is None:
             raise RuntimeError(f"Tab B did not start capture: {failure}")
 
+        # Require a real overlap window. If the first tab has already finished,
+        # this run has not exercised the navigation race and must not be counted
+        # as a passing cross-tab lifecycle test.
+        diagnostic_a_before_navigation = read_page_capture_diagnostic(page_a)
+        diagnostic_b_before_navigation = read_page_capture_diagnostic(page_b)
+        preparation_a = diagnostic_a_before_navigation.get("preparation")
+        preparation_b = diagnostic_b_before_navigation.get("preparation")
+        if (
+            not isinstance(preparation_a, dict)
+            or preparation_a.get("status") != "request_sent"
+            or not isinstance(preparation_b, dict)
+            or preparation_b.get("status") != "request_sent"
+        ):
+            raise RuntimeError(
+                "The two tab capture requests did not overlap in their request_sent "
+                "state; refusing to count this as a navigation-isolation pass."
+            )
+
         # A long/virtualized transcript-panel capture should still be active
         # here. Navigate the first tab to a non-video page, leaving Tab B alive.
         page_a.goto(
@@ -509,8 +527,9 @@ def _run_same_video_tab_navigation_case(
             "mode": "two_tabs_same_video_tab_a_navigates_away",
             "started_at": started,
             "tab_a_navigated_away": navigated_away,
-            "tab_a_started_preparation": first_started.get("preparation") is not None,
-            "tab_b_started_preparation": second_started.get("preparation") is not None,
+            "tab_a_started_preparation": True,
+            "tab_b_started_preparation": True,
+            "overlapping_request_sent_window_observed": True,
             "tab_b_extension_preparation": upload_b,
             "capture": {
                 "language": staged["language_code"],
