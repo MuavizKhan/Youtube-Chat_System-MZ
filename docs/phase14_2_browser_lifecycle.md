@@ -30,7 +30,7 @@ The deterministic browser test in **tests/test_phase14_2_browser_lifecycle.py**:
 - Serves deterministic YouTube-origin watch-page and JSON3 timed-text fixtures; it does not depend on live YouTube.
 - Opens two tabs on the same video and exact track, delays the first tab's timed-text request, navigates that tab to another video, and verifies the second tab independently reaches the actual POST /index/browser-transcript route.
 - Checks the upload's video ID, language, generated/manual flag, acquisition route, fixture caption text and SHA-256 fingerprint.
-- Asserts that the navigating tab reports VIDEO_CHANGED and that no server-transcript fallback occurs.
+- Asserts navigation isolation at the observable upload boundary: only the independent tab uploads, and no server-transcript fallback occurs. The explicit VIDEO_CHANGED error code remains covered by the existing Node VM flight regression, which directly observes the tab-specific service-worker response.
 
 Only durable index submission/status functions are replaced in this fixture. The FastAPI route, middleware, request validation, CORS, extension service worker, MAIN-world capture and browser HTTP upload remain real. This test does **not** create FAISS indexes or run embeddings.
 
