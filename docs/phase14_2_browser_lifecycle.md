@@ -89,7 +89,7 @@ The PR #205 runner snapshots the existing U14-01 and U14-12 staged files, remove
 
 **Run the live smoke serially.** Do not run another backend, Phase 14.1 intake, or another smoke process that captures or indexes U14-01 or U14-12 while this smoke is active. A unique vector-store namespace does not isolate those shared staging files. Never manually delete or overwrite the accepted Phase 14.1 staged files.
 
-If the process is forcibly interrupted and hidden backups remain, keep the Phase 14.2 backend running with the exact namespace that created the backups and invoke the recovery command below. If the job is still queued/building or the backend is unavailable, the runner intentionally leaves the backup untouched.
+If the process is forcibly interrupted and hidden backups remain, keep the Phase 14.2 backend running with the exact namespace that created the backups and invoke the recovery command below. If the job is still queued/building or the backend is unavailable, the runner intentionally leaves the backup untouched. Older runner versions could leave an empty namespace directory when no original staged file existed; recovery now prunes only empty stale namespace directories automatically. Any non-empty directory from another namespace still blocks recovery and is preserved until its original namespace is checked.
 
 ## Live smoke procedure (Windows PowerShell)
 
