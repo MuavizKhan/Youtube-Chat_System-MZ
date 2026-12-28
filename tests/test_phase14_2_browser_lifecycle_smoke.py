@@ -88,6 +88,8 @@ def test_stage_backup_restore_preserves_existing_phase14_1_bytes(
     smoke._restore_stage(backup)
     assert path.read_bytes() == original
     assert not backup.backup_path.exists()
+    assert not backup.backup_path.parent.exists()
+    assert not (tmp_path / ".phase14-2-restore").exists()
 
 def test_stage_restore_removes_new_temporary_stage_file(monkeypatch, tmp_path):
     video_id = "ZyXwVuTsRqP"
@@ -471,3 +473,95 @@ def test_repeat_index_reuse_uses_persisted_language_preferences(monkeypatch):
     assert result["action"] == "reuse"
     assert result["ready"] is True
 
+
+
+
+def test_snapshot_without_existing_stage_does_not_create_empty_backup_namespace(
+    monkeypatch,
+    tmp_path,
+):
+    video_id = "AbCdEfGhIjK"
+    namespace = "phase14-2-browser-lifecycle-empty-snapshot"
+    monkeypatch.setattr(smoke, "RAG_INDEX_NAMESPACE", namespace)
+    monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
+
+    backup = smoke._snapshot_stage(video_id)
+
+    assert backup.original_bytes is None
+    assert not backup.backup_path.parent.exists()
+    assert not (tmp_path / ".phase14-2-restore").exists()
+
+    smoke._restore_stage(backup)
+    assert not (tmp_path / ".phase14-2-restore").exists()
+
+
+def test_restore_prunes_legacy_empty_directory_from_another_namespace(
+    monkeypatch,
+    tmp_path,
+):
+    active_namespace = "phase14-2-browser-lifecycle-active-r2"
+    stale_namespace = "phase14-2-browser-lifecycle-stale-r1"
+    monkeypatch.setattr(smoke, "RAG_INDEX_NAMESPACE", active_namespace)
+    monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
+
+    backup_root = tmp_path / ".phase14-2-restore"
+    stale_namespace_dir = backup_root / stale_namespace
+    stale_namespace_dir.mkdir(parents=True)
+
+    restored = smoke.restore_pending_stage_backups_when_idle(
+        "http://127.0.0.1:8000",
+        timeout_seconds=1,
+    )
+
+    assert restored == []
+    assert not stale_namespace_dir.exists()
+    assert not backup_root.exists()
+
+
+def test_restore_preserves_nonempty_directory_from_another_namespace(
+    monkeypatch,
+    tmp_path,
+):
+    active_namespace = "phase14-2-browser-lifecycle-active-r2"
+    stale_namespace = "phase14-2-browser-lifecycle-stale-r1"
+    video_id = "AbCdEfGhIjK"
+    monkeypatch.setattr(smoke, "RAG_INDEX_NAMESPACE", active_namespace)
+    monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
+
+    stale_namespace_dir = tmp_path / ".phase14-2-restore" / stale_namespace
+    stale_namespace_dir.mkdir(parents=True)
+    backup = stale_namespace_dir / f"{video_id}.json"
+    original = b'{"video_id":"AbCdEfGhIjK","fingerprint":"' + b"a" * 64 + b'"}'
+    backup.write_bytes(original)
+
+    with pytest.raises(RuntimeError, match="different Phase 14.2 namespace"):
+        smoke.restore_pending_stage_backups_when_idle(
+            "http://127.0.0.1:8000",
+            timeout_seconds=1,
+        )
+
+    assert backup.read_bytes() == original
+    assert stale_namespace_dir.is_dir()
+
+
+
+def test_restore_cleans_current_namespace_legacy_empty_directory(
+    monkeypatch,
+    tmp_path,
+):
+    namespace = "phase14-2-browser-lifecycle-empty-legacy-r1"
+    monkeypatch.setattr(smoke, "RAG_INDEX_NAMESPACE", namespace)
+    monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
+
+    backup_root = tmp_path / ".phase14-2-restore"
+    namespace_dir = backup_root / namespace
+    namespace_dir.mkdir(parents=True)
+
+    restored = smoke.restore_pending_stage_backups_when_idle(
+        "http://127.0.0.1:8000",
+        timeout_seconds=1,
+    )
+
+    assert restored == []
+    assert not namespace_dir.exists()
+    assert not backup_root.exists()

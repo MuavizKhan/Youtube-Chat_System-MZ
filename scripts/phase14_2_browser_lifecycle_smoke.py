@@ -98,6 +98,23 @@ class StageBackup:
     original_fingerprint: str | None
 
 
+def _prune_empty_stage_backup_directories(namespace_dir: Path | None = None) -> None:
+    """Remove empty recovery directories without touching any retained backup data."""
+    if namespace_dir is not None:
+        try:
+            namespace_dir.rmdir()
+        except OSError:
+            # A non-empty or otherwise inaccessible directory is preserved.
+            pass
+
+    backup_root = BROWSER_TRANSCRIPT_DIRECTORY / ".phase14-2-restore"
+    try:
+        backup_root.rmdir()
+    except OSError:
+        # Other run namespaces or retained files keep the recovery root alive.
+        pass
+
+
 def _sha256_bytes(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
 
@@ -228,7 +245,6 @@ def _snapshot_stage(video_id: str) -> StageBackup:
         / RAG_INDEX_NAMESPACE
         / f"{video_id}.json"
     )
-    backup_path.parent.mkdir(parents=True, exist_ok=True)
     if backup_path.exists():
         raise RuntimeError(
             f"An earlier Phase 14.2 staging backup exists for {video_id}: {backup_path}. "
@@ -265,6 +281,7 @@ def _restore_stage(backup: StageBackup) -> None:
     if backup.original_bytes is None:
         backup.path.unlink(missing_ok=True)
         backup.backup_path.unlink(missing_ok=True)
+        _prune_empty_stage_backup_directories(backup.backup_path.parent)
         return
     temporary = backup.path.with_name(
         f".{backup.path.stem}.phase14-2-restore-{uuid.uuid4().hex}.tmp"
@@ -276,6 +293,7 @@ def _restore_stage(backup: StageBackup) -> None:
             os.fsync(stream.fileno())
         os.replace(temporary, backup.path)
         backup.backup_path.unlink(missing_ok=True)
+        _prune_empty_stage_backup_directories(backup.backup_path.parent)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -288,6 +306,7 @@ def _restore_pending_stage_backups_after_terminal_confirmation(
     backup_root = BROWSER_TRANSCRIPT_DIRECTORY / ".phase14-2-restore"
     namespace_dir = backup_root / RAG_INDEX_NAMESPACE
     if not namespace_dir.is_dir():
+        _prune_empty_stage_backup_directories()
         return restored
     backup_files = sorted(namespace_dir.glob("*.json"))
     backup_video_ids = {path.stem for path in backup_files}
@@ -314,14 +333,8 @@ def _restore_pending_stage_backups_after_terminal_confirmation(
         else:
             os.replace(backup_path, destination)
         restored.append(video_id)
-        try:
-            namespace_dir.rmdir()
-        except OSError:
-            pass
-    try:
-        backup_root.rmdir()
-    except OSError:
-        pass
+
+    _prune_empty_stage_backup_directories(namespace_dir)
     return restored
 
 
@@ -360,13 +373,24 @@ def restore_pending_stage_backups_when_idle(
     if not backup_root.is_dir():
         return []
     namespace_dirs = sorted(path for path in backup_root.iterdir() if path.is_dir())
-    unexpected = [path.name for path in namespace_dirs if path.name != RAG_INDEX_NAMESPACE]
+    unexpected: list[str] = []
+    for other_namespace_dir in namespace_dirs:
+        if other_namespace_dir.name == RAG_INDEX_NAMESPACE:
+            continue
+        try:
+            # Older runner versions could leave empty namespace folders even
+            # when no original staged file existed. Removing an empty folder
+            # is safe; rmdir refuses to remove any folder containing backup data.
+            other_namespace_dir.rmdir()
+        except OSError:
+            unexpected.append(other_namespace_dir.name)
     if unexpected:
         raise RuntimeError(
             "Staged transcript backups belong to a different Phase 14.2 namespace: "
             + ", ".join(unexpected)
             + ". Restart the backend with the original namespace and run "
-            "--restore-staged-backups before starting another run."
+            "--restore-staged-backups before starting another run. "
+            "Non-empty recovery directories were preserved."
         )
     namespace_dir = backup_root / RAG_INDEX_NAMESPACE
     backup_files = sorted(namespace_dir.glob("*.json")) if namespace_dir.is_dir() else []
