@@ -565,3 +565,60 @@ def test_restore_cleans_current_namespace_legacy_empty_directory(
     assert restored == []
     assert not namespace_dir.exists()
     assert not backup_root.exists()
+
+
+
+def test_restore_allows_unremovable_empty_foreign_cloud_directory(
+    monkeypatch,
+    tmp_path,
+):
+    active_namespace = "phase14-2-browser-lifecycle-active-r2"
+    stale_namespace = "phase14-2-browser-lifecycle-stale-r1"
+    monkeypatch.setattr(smoke, "RAG_INDEX_NAMESPACE", active_namespace)
+    monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
+
+    backup_root = tmp_path / ".phase14-2-restore"
+    stale_namespace_dir = backup_root / stale_namespace
+    stale_namespace_dir.mkdir(parents=True)
+
+    original_rmdir = type(stale_namespace_dir).rmdir
+
+    def deny_cloud_placeholder_removal(path):
+        if path == stale_namespace_dir:
+            raise PermissionError(5, "Access is denied", str(path))
+        return original_rmdir(path)
+
+    monkeypatch.setattr(type(stale_namespace_dir), "rmdir", deny_cloud_placeholder_removal)
+
+    restored = smoke.restore_pending_stage_backups_when_idle(
+        "http://127.0.0.1:8000",
+        timeout_seconds=1,
+    )
+
+    assert restored == []
+    # The empty placeholder is deliberately retained; it is not treated as a
+    # pending transcript backup and must not block another isolated namespace.
+    assert stale_namespace_dir.is_dir()
+    assert list(stale_namespace_dir.iterdir()) == []
+
+
+def test_restore_fails_closed_when_foreign_directory_cannot_be_enumerated(
+    monkeypatch,
+    tmp_path,
+):
+    active_namespace = "phase14-2-browser-lifecycle-active-r2"
+    stale_namespace = "phase14-2-browser-lifecycle-stale-r1"
+    monkeypatch.setattr(smoke, "RAG_INDEX_NAMESPACE", active_namespace)
+    monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
+
+    stale_namespace_dir = tmp_path / ".phase14-2-restore" / stale_namespace
+    stale_namespace_dir.mkdir(parents=True)
+    monkeypatch.setattr(smoke, "_directory_has_entries", lambda _path: True)
+
+    with pytest.raises(RuntimeError, match="different Phase 14.2 namespace"):
+        smoke.restore_pending_stage_backups_when_idle(
+            "http://127.0.0.1:8000",
+            timeout_seconds=1,
+        )
+
+    assert stale_namespace_dir.is_dir()
