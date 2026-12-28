@@ -1,0 +1,439 @@
+import json
+
+import pytest
+
+from scripts import phase14_2_browser_lifecycle_smoke as smoke
+
+
+def test_capture_preferences_accepts_exact_supported_identity():
+    assert smoke._capture_preferences({
+        "case_id": "TEST01",
+        "video_id": "AbCdEfGhIjK",
+        "language": "ar",
+        "generated": False,
+        "method": "youtube_transcript_panel",
+    }) == {
+        "language": "ar",
+        "generated": False,
+        "acquisition_method": "youtube_transcript_panel",
+    }
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        {
+            "video_id": "AbCdEfGhIjK",
+            "language": "ur",
+            "generated": False,
+            "method": "youtube_transcript_panel",
+        },
+        {
+            "video_id": "AbCdEfGhIjK",
+            "language": "ar",
+            "generated": "false",
+            "method": "youtube_transcript_panel",
+        },
+        {
+            "video_id": "AbCdEfGhIjK",
+            "language": "ar",
+            "generated": False,
+            "method": "unsupported_route",
+        },
+        {
+            "video_id": "bad",
+            "language": "ar",
+            "generated": False,
+            "method": "youtube_transcript_panel",
+        },
+    ],
+)
+def test_capture_preferences_fail_closed_on_invalid_identity(case):
+    with pytest.raises(ValueError):
+        smoke._capture_preferences(case)
+
+
+def test_stage_backup_restore_preserves_existing_phase14_1_bytes(
+    monkeypatch,
+    tmp_path,
+):
+    video_id = "AbCdEfGhIjK"
+    monkeypatch.setattr(smoke, "RAG_INDEX_NAMESPACE", "phase14-2-browser-lifecycle-stage-test1")
+    monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
+    original = json.dumps(
+        {
+            "video_id": video_id,
+            "fingerprint": "a" * 64,
+            "snippets": [{"text": "private original caption", "start": 0, "duration": 1}],
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
+    path = tmp_path / f"{video_id}.json"
+    path.write_bytes(original)
+
+    backup = smoke._snapshot_stage(video_id)
+    assert backup.original_fingerprint == "a" * 64
+    assert backup.backup_path.is_file()
+    assert not path.exists()
+
+    path.write_text(
+        json.dumps({
+            "video_id": video_id,
+            "fingerprint": "b" * 64,
+            "snippets": [{"text": "new test capture", "start": 0, "duration": 1}],
+        }),
+        encoding="utf-8",
+    )
+
+    smoke._restore_stage(backup)
+    assert path.read_bytes() == original
+    assert not backup.backup_path.exists()
+
+def test_stage_restore_removes_new_temporary_stage_file(monkeypatch, tmp_path):
+    video_id = "ZyXwVuTsRqP"
+    monkeypatch.setattr(smoke, "RAG_INDEX_NAMESPACE", "phase14-2-browser-lifecycle-stage-test2")
+    monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
+
+    backup = smoke._snapshot_stage(video_id)
+    path = tmp_path / f"{video_id}.json"
+    path.write_text('{"video_id":"ZyXwVuTsRqP"}', encoding="utf-8")
+
+    smoke._restore_stage(backup)
+    assert not path.exists()
+    assert not backup.backup_path.exists()
+
+def test_safe_preparation_diagnostic_drops_raw_and_untrusted_fields():
+    diagnostic = {
+        "preparation": {
+            "status": "accepted",
+            "error_code": None,
+            "extension_version": "1.5.26",
+            "background_build_id": "phase14-2-tab-scoped-index-preparation-r1",
+            "runtime_error": None,
+            "transcript_text": "DO_NOT_REPORT_TRANSCRIPT_SENTINEL",
+            "timedtext_url": "https://example.invalid/?pot=SECRET",
+            "request_body": {"secret": "SECRET"},
+        }
+    }
+
+    safe = smoke._safe_preparation(diagnostic)
+    serialized = json.dumps(safe)
+
+    assert safe["status"] == "accepted"
+    assert "DO_NOT_REPORT_TRANSCRIPT_SENTINEL" not in serialized
+    assert "example.invalid" not in serialized
+    assert "SECRET" not in serialized
+
+def test_restore_pending_stage_backup_recovers_original_file(monkeypatch, tmp_path):
+    video_id = "LmNoPqRsTuv"
+    namespace = "phase14-2-browser-lifecycle-test1"
+    monkeypatch.setattr(smoke, "RAG_INDEX_NAMESPACE", namespace)
+    monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
+    backup_dir = tmp_path / ".phase14-2-restore" / namespace
+    backup_dir.mkdir(parents=True)
+    backup_path = backup_dir / f"{video_id}.json"
+    destination = tmp_path / f"{video_id}.json"
+    original = b'{"video_id":"LmNoPqRsTuv","fingerprint":"' + b"a" * 64 + b'"}'
+    backup_path.write_bytes(original)
+
+    restored = smoke._restore_pending_stage_backups_after_terminal_confirmation(
+        {video_id}
+    )
+
+    assert restored == [video_id]
+    assert destination.read_bytes() == original
+    assert not backup_path.exists()
+
+def test_confirmed_restore_replaces_temporary_stage_with_original_bytes(
+    monkeypatch,
+    tmp_path,
+):
+    video_id = "MnOpQrStUvw"
+    namespace = "phase14-2-browser-lifecycle-test2"
+    monkeypatch.setattr(smoke, "RAG_INDEX_NAMESPACE", namespace)
+    monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
+    backup_dir = tmp_path / ".phase14-2-restore" / namespace
+    backup_dir.mkdir(parents=True)
+    backup_path = backup_dir / f"{video_id}.json"
+    destination = tmp_path / f"{video_id}.json"
+    original = b'{"video_id":"MnOpQrStUvw","fingerprint":"' + b"a" * 64 + b'"}'
+    backup_path.write_bytes(original)
+    destination.write_text("different", encoding="utf-8")
+
+    # Explicitly confirmed terminal backend state authorizes replacement with
+    # the saved Phase 14.1 bytes.
+    restored = smoke._restore_pending_stage_backups_after_terminal_confirmation(
+        {video_id}
+    )
+
+    assert restored == [video_id]
+    assert destination.read_bytes() == original
+    assert not backup_path.exists()
+
+def test_snapshot_stage_refuses_unrestored_backup_without_touching_stage(
+    monkeypatch,
+    tmp_path,
+):
+    video_id = "OpQrStUvWxy"
+    namespace = "phase14-2-browser-lifecycle-test3"
+    monkeypatch.setattr(smoke, "RAG_INDEX_NAMESPACE", namespace)
+    monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
+    stage_path = tmp_path / f"{video_id}.json"
+    backup_path = (
+        tmp_path / ".phase14-2-restore" / namespace / f"{video_id}.json"
+    )
+    backup_path.parent.mkdir(parents=True)
+    stage_path.write_text("staged", encoding="utf-8")
+    backup_path.write_text("backup", encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="earlier Phase 14.2 staging backup"):
+        smoke._snapshot_stage(video_id)
+
+    assert stage_path.read_text(encoding="utf-8") == "staged"
+    assert backup_path.read_text(encoding="utf-8") == "backup"
+
+def test_backend_index_terminal_wait_accepts_ready_state(monkeypatch):
+    monkeypatch.setattr(
+        smoke,
+        "_request_with_rate_limit_retry",
+        lambda *args, **kwargs: {
+            "http_status": 200,
+            "payload": {"state": "ready", "ready": True},
+        },
+    )
+
+    terminal, state = smoke._wait_for_backend_index_terminal(
+        "http://127.0.0.1:8000",
+        "AbCdEfGhIjK",
+        timeout_seconds=1,
+    )
+
+    assert terminal is True
+    assert state == "ready"
+
+
+def test_backend_index_terminal_wait_polls_until_job_is_terminal(monkeypatch):
+    responses = iter([
+        {"http_status": 200, "payload": {"state": "building", "ready": False}},
+        {"http_status": 200, "payload": {"state": "failed", "ready": False}},
+    ])
+    monkeypatch.setattr(
+        smoke,
+        "_request_with_rate_limit_retry",
+        lambda *args, **kwargs: next(responses),
+    )
+    monkeypatch.setattr(smoke.time, "sleep", lambda _seconds: None)
+
+    terminal, state = smoke._wait_for_backend_index_terminal(
+        "http://127.0.0.1:8000",
+        "AbCdEfGhIjK",
+        timeout_seconds=2,
+    )
+
+    assert terminal is True
+    assert state == "failed"
+
+
+def test_backend_index_terminal_wait_does_not_restore_during_active_job(monkeypatch):
+    monkeypatch.setattr(
+        smoke,
+        "_request_with_rate_limit_retry",
+        lambda *args, **kwargs: {
+            "http_status": 200,
+            "payload": {"state": "building", "ready": False},
+        },
+    )
+
+    terminal, state = smoke._wait_for_backend_index_terminal(
+        "http://127.0.0.1:8000",
+        "AbCdEfGhIjK",
+        timeout_seconds=0,
+    )
+
+    assert terminal is False
+    assert state is None
+
+def test_pending_backup_restore_checks_all_backend_jobs_before_restoring(
+    monkeypatch,
+    tmp_path,
+):
+    first = "AbCdEfGhIjK"
+    second = "ZyXwVuTsRqP"
+    namespace = "phase14-2-browser-lifecycle-test4"
+    monkeypatch.setattr(smoke, "RAG_INDEX_NAMESPACE", namespace)
+    monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
+    backup_dir = tmp_path / ".phase14-2-restore" / namespace
+    backup_dir.mkdir(parents=True)
+    for video_id in (first, second):
+        (backup_dir / f"{video_id}.json").write_text(
+            f'{{"video_id":"{video_id}"}}',
+            encoding="utf-8",
+        )
+
+    checked = []
+
+    def terminal(_base_url, video_id, *, timeout_seconds):
+        checked.append(video_id)
+        return True, "ready" if video_id == first else "failed"
+
+    monkeypatch.setattr(smoke, "_wait_for_backend_index_terminal", terminal)
+    restored = smoke.restore_pending_stage_backups_when_idle(
+        "http://127.0.0.1:8000",
+        timeout_seconds=5,
+    )
+
+    assert checked == [first, second]
+    assert restored == [first, second]
+    assert (tmp_path / f"{first}.json").is_file()
+    assert (tmp_path / f"{second}.json").is_file()
+
+def test_pending_backup_restore_refuses_when_backend_job_is_still_active(
+    monkeypatch,
+    tmp_path,
+):
+    video_id = "AbCdEfGhIjK"
+    namespace = "phase14-2-browser-lifecycle-test5"
+    monkeypatch.setattr(smoke, "RAG_INDEX_NAMESPACE", namespace)
+    monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
+    backup_dir = tmp_path / ".phase14-2-restore" / namespace
+    backup_dir.mkdir(parents=True)
+    backup = backup_dir / f"{video_id}.json"
+    backup.write_text(f'{{"video_id":"{video_id}"}}', encoding="utf-8")
+    monkeypatch.setattr(
+        smoke,
+        "_wait_for_backend_index_terminal",
+        lambda *_args, **_kwargs: (False, None),
+    )
+
+    with pytest.raises(RuntimeError, match="did not report a terminal index state"):
+        smoke.restore_pending_stage_backups_when_idle(
+            "http://127.0.0.1:8000",
+            timeout_seconds=1,
+        )
+
+    assert backup.is_file()
+    assert not (tmp_path / f"{video_id}.json").exists()
+
+def test_idle_restore_replaces_phase14_2_stage_with_preserved_original(
+    monkeypatch,
+    tmp_path,
+):
+    video_id = "QwErTyUiOpA"
+    namespace = "phase14-2-browser-lifecycle-test6"
+    monkeypatch.setattr(smoke, "RAG_INDEX_NAMESPACE", namespace)
+    monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
+    backup_dir = tmp_path / ".phase14-2-restore" / namespace
+    backup_dir.mkdir(parents=True)
+    backup = backup_dir / f"{video_id}.json"
+    destination = tmp_path / f"{video_id}.json"
+    original = b'{"video_id":"QwErTyUiOpA","fingerprint":"' + b"a" * 64 + b'"}'
+    backup.write_bytes(original)
+    destination.write_text("temporary Phase 14.2 capture", encoding="utf-8")
+
+    monkeypatch.setattr(
+        smoke,
+        "_wait_for_backend_index_terminal",
+        lambda *_args, **_kwargs: (True, "ready"),
+    )
+
+    restored = smoke.restore_pending_stage_backups_when_idle(
+        "http://127.0.0.1:8000",
+        timeout_seconds=1,
+    )
+
+    assert restored == [video_id]
+    assert destination.read_bytes() == original
+    assert not backup.exists()
+
+def test_restore_helper_refuses_without_explicit_terminal_confirmation(
+    monkeypatch,
+    tmp_path,
+):
+    video_id = "XyZaBcDeFgH"
+    namespace = "phase14-2-browser-lifecycle-guard-test"
+    monkeypatch.setattr(smoke, "RAG_INDEX_NAMESPACE", namespace)
+    monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
+    backup_dir = tmp_path / ".phase14-2-restore" / namespace
+    backup_dir.mkdir(parents=True)
+    backup = backup_dir / f"{video_id}.json"
+    backup.write_text('{"video_id":"XyZaBcDeFgH"}', encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="without terminal-state confirmation"):
+        smoke._restore_pending_stage_backups_after_terminal_confirmation(set())
+
+    assert backup.is_file()
+    assert not (tmp_path / f"{video_id}.json").exists()
+
+
+def test_restore_refuses_backups_from_another_run_namespace(
+    monkeypatch,
+    tmp_path,
+):
+    active_namespace = "phase14-2-browser-lifecycle-r2"
+    interrupted_namespace = "phase14-2-browser-lifecycle-r1"
+    video_id = "XyZaBcDeFgH"
+    monkeypatch.setattr(smoke, "RAG_INDEX_NAMESPACE", active_namespace)
+    monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
+    backup_dir = tmp_path / ".phase14-2-restore" / interrupted_namespace
+    backup_dir.mkdir(parents=True)
+    backup = backup_dir / f"{video_id}.json"
+    backup.write_text('{"video_id":"XyZaBcDeFgH"}', encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="different Phase 14.2 namespace"):
+        smoke.restore_pending_stage_backups_when_idle(
+            "http://127.0.0.1:8000",
+            timeout_seconds=1,
+        )
+
+    assert backup.is_file()
+    assert not (tmp_path / f"{video_id}.json").exists()
+
+
+def test_phase14_2_namespace_validator_requires_unique_run_prefix():
+    smoke._validate_namespace(smoke.DEFAULT_NAMESPACE)
+    smoke._validate_namespace("phase14-2-browser-lifecycle-20261227-r2")
+
+    for invalid in (
+        "",
+        "default",
+        "phase14-2-browser-lifecycle-",
+        "phase14-2-browser-lifecycle-../escape",
+        "x" * 65,
+    ):
+        with pytest.raises(ValueError):
+            smoke._validate_namespace(invalid)
+
+def test_wait_for_preparation_waits_past_request_sent_until_upload_is_accepted(
+    monkeypatch,
+):
+    video_id = "AbCdEfGhIjK"
+    diagnostics = iter([
+        {
+            "video_id": video_id,
+            "preparation": {"status": "request_sent"},
+        },
+        {
+            "video_id": video_id,
+            "preparation": {
+                "status": "accepted",
+                "error_code": None,
+                "extension_version": "1.5.26",
+                "background_build_id": "phase14-2-tab-scoped-index-preparation-r1",
+            },
+        },
+    ])
+    monkeypatch.setattr(
+        smoke,
+        "read_page_capture_diagnostic",
+        lambda _page: next(diagnostics),
+    )
+    monkeypatch.setattr(smoke.time, "sleep", lambda _seconds: None)
+
+    diagnostic, error = smoke._wait_for_preparation(
+        object(),
+        video_id=video_id,
+        timeout_seconds=1,
+    )
+
+    assert error is None
+    assert diagnostic["preparation"]["status"] == "accepted"
