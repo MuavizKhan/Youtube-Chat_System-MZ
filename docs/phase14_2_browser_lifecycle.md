@@ -1,37 +1,87 @@
-# Phase 14.2 — Browser caption and indexing lifecycle smoke
+# Phase 14.2 — Browser caption and indexing lifecycle reliability
 
-**Tracking:** [Issue #201](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/201)  
-**Current implementation slices:** PR #204 (tab-scoped capture flights) and the Phase 14.2 browser smoke runner.  
-**Namespace prefix:** `phase14-2-browser-lifecycle-`  
-**First-run namespace:** `phase14-2-browser-lifecycle-20261227`
+**Tracking issue:** [#201](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/201)  
+**Merged prerequisite:** PR #204 — tab-scoped browser preparation flights  
+**Implementation slices:** PR #206 (deterministic browser/SQLite regression tests) and PR #205 (live YouTube-to-index smoke)  
+**Status:** In progress. The two PRs are complementary evidence layers; neither alone closes issue #201.
 
-## Purpose
+## Purpose and evidence boundaries
 
-This smoke exercises the actual unpacked Chrome extension in Playwright Chromium against a local FastAPI backend. It does not call the chat/LLM endpoint.
+Phase 14.1 established the accepted unseen-video indexing corpus. Phase 14.2 validates that the browser extension and backend preserve video, track and transcript identity through page navigation, concurrent tabs, uploads, durable jobs and recovery.
 
-It checks two browser paths:
+Keep these stages distinct in every test and report:
 
-1. A single-tab English auto-caption capture via `youtube_player_timedtext`.
-2. A Hindi publisher-uploaded transcript-panel capture in two tabs showing the same video. Both tabs must start capture independently. Tab A then navigates to the YouTube home page while Tab B is still preparing; Tab B must still upload its own transcript successfully and the backend must reach a ready index.
+1. YouTube page/player discovery and exact-track selection.
+2. Browser caption acquisition and HTTP upload.
+3. Durable index-job creation, processing and recovery.
+4. Persisted transcript provenance, fingerprints and index integrity.
+5. RAG answer quality, which is separately tracked by [issue #203](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/203).
 
-For each accepted capture, the runner checks staged caption identity, persisted browser-caption provenance, transcript fingerprint, language and track type, ready index state, and repeat-index `ready/reuse` with unchanged persisted files.
+This is a browser/indexing reliability phase. It does not change retrieval, prompting, generation, embedding or chunking configuration, accepted corpus thresholds, or answer-quality criteria.
 
-The test videos are Phase 14.1 accepted cases U14-01 and U14-12. They are isolated under the Phase 14.2 namespace; the Phase 14.1 vector stores and job database are not used.
+## Complementary implementation slices
 
-## Prerequisites
+### PR #206 — deterministic CI regression layer
 
-- Sync the repository to current `main`; extension version 1.5.26 or later must be present.
-- Use the project's existing virtual environment.
-- Install Playwright only if it is not already present:
-  ```powershell
-  .\.venv\Scripts\python.exe -m pip install -r requirements-phase14-automation.txt
-  .\.venv\Scripts\python.exe -m playwright install chromium
-  ```
-- Close any older Phase 14.1 automation Chromium instance before starting the new runner. The script uses a distinct persistent Chromium profile and verifies the loaded extension version and immutable service-worker build identity.
+The deterministic browser test in **tests/test_phase14_2_browser_lifecycle.py**:
 
-## Run
+- Starts the actual FastAPI application on an ephemeral localhost port.
+- Loads the unpacked Manifest V3 extension into persistent Playwright Chromium.
+- Serves deterministic YouTube-origin watch-page and JSON3 timed-text fixtures; it does not depend on live YouTube.
+- Opens two tabs on the same video and exact track, delays the first tab's timed-text request, navigates that tab to another video, and verifies the second tab independently reaches the actual POST /index/browser-transcript route.
+- Checks the upload's video ID, language, generated/manual flag, acquisition route, fixture caption text and SHA-256 fingerprint.
+- Asserts that the navigating tab reports VIDEO_CHANGED and that no server-transcript fallback occurs.
 
-In Terminal 1, start a fresh backend with a dedicated namespace and a temporary higher local request limit. The higher limit prevents two content-script pollers plus the smoke runner from turning this lifecycle test into an unrelated rate-limit test; it does not change any production default or RAG setting. Use a fresh namespace suffix for each independent run. For the first run, use the default below; for a later run use a new suffix such as `phase14-2-browser-lifecycle-20261227-r2`.
+Only durable index submission/status functions are replaced in this fixture. The FastAPI route, middleware, request validation, CORS, extension service worker, MAIN-world capture and browser HTTP upload remain real. This test does **not** create FAISS indexes or run embeddings.
+
+**tests/test_phase14_2_durable_lifecycle.py** exercises SQLite store/service behavior: expired-lease recovery using a fresh store instance on the same database, preservation of a live lease, rejection of stale transcript revisions at readiness finalization, and startup dispatch of recovered work. These are deterministic store-level tests; they do not kill a separate OS worker during an embedding or FAISS persistence operation.
+
+CI runs the full backend test suite and a separate **Real Chromium extension lifecycle** job. The Chromium job runs the deterministic fixture test, not the live smoke described below.
+
+Focused local command:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q tests/test_phase14_2_browser_lifecycle.py tests/test_phase14_2_durable_lifecycle.py
+```
+
+Install the automation dependencies and Chromium first when needed:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-phase14-automation.txt
+.\.venv\Scripts\python.exe -m playwright install chromium
+```
+
+### PR #205 — live browser and real-index acceptance layer
+
+**scripts/phase14_2_browser_lifecycle_smoke.py** launches a persistent Chromium profile with the unpacked extension and connects it to a dedicated local FastAPI backend. It uses live public YouTube pages and real caption tracks:
+
+- U14-01: English auto-generated captions through youtube_player_timedtext.
+- U14-12: Hindi publisher-uploaded captions through youtube_transcript_panel.
+- U14-12 in two tabs: both tabs begin preparation; Tab A navigates away while Tab B must independently finish capture and indexing.
+
+For successful captures, the runner checks the staged capture identity, acquisition route, persisted browser-caption provenance, transcript fingerprint, metadata consistency, ready index state, and repeat-index ready/reuse with unchanged FAISS and metadata file hashes. It does not call /chat or an LLM provider.
+
+**tests/test_phase14_2_browser_lifecycle_smoke.py** covers runner identity checks, backup/restore, interrupted-run recovery, diagnostic redaction and terminal-job restore gating. A green helper-test CI run does not mean that the live YouTube smoke has been executed.
+
+## Critical staging isolation boundary
+
+The vector-store path and SQLite index-job database are namespaced by RAG_INDEX_NAMESPACE, but the raw staging directory is not. In Backend/rag_system/browser_transcripts.py, BROWSER_TRANSCRIPT_DIRECTORY resolves to the shared repository path:
+
+```text
+data/browser_transcripts/{video_id}.json
+```
+
+The PR #205 runner snapshots the existing U14-01 and U14-12 staged files, removes them temporarily to force fresh browser capture, and restores their exact original bytes after the associated jobs reach a terminal state.
+
+**Run the live smoke serially.** Do not run another backend, Phase 14.1 intake, or another smoke process that captures or indexes U14-01 or U14-12 while this smoke is active. A unique vector-store namespace does not isolate those shared staging files. Never manually delete or overwrite the accepted Phase 14.1 staged files.
+
+If the process is forcibly interrupted and hidden backups remain, keep the Phase 14.2 backend running with the exact namespace that created the backups and invoke the recovery command below. If the job is still queued/building or the backend is unavailable, the runner intentionally leaves the backup untouched.
+
+## Live smoke procedure (Windows PowerShell)
+
+Use a fresh namespace for each independent run. The first-run namespace is shown below; for a later run use a new suffix such as phase14-2-browser-lifecycle-20261228-r2. Set the same namespace and model in both terminals.
+
+### Terminal 1 — dedicated backend
 
 ```powershell
 $ErrorActionPreference = "Stop"
@@ -44,7 +94,9 @@ $env:RATELIMIT_LIMIT = "60/minute"
 .\.venv\Scripts\python.exe -m uvicorn Backend.app:app --reload --host 127.0.0.1 --port 8000
 ```
 
-In Terminal 2, set the **same exact namespace**:
+The higher rate limit is local test-server configuration only; it is not a production default or a change to RAG behavior.
+
+### Terminal 2 — focused regressions and live smoke
 
 ```powershell
 $ErrorActionPreference = "Stop"
@@ -55,47 +107,52 @@ $env:HF_EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-
 $env:RATELIMIT_LIMIT = "60/minute"
 
 .\.venv\Scripts\python.exe -m pytest -q tests/test_phase14_2_browser_lifecycle_smoke.py tests/test_extension_caption_ingestion.py tests/test_index_service.py tests/test_index_jobs.py tests/test_browser_transcript_ingestion.py
-
 if ($LASTEXITCODE -ne 0) {
-    throw "Phase 14.2 focused regression tests failed."
+    throw "Phase 14.2 focused smoke-runner regressions failed."
 }
 
 .\.venv\Scripts\python.exe scripts/phase14_2_browser_lifecycle_smoke.py --timeout-seconds 600 --poll-interval-seconds 1
-
 if ($LASTEXITCODE -ne 0) {
-    throw "Phase 14.2 browser lifecycle smoke failed. Preserve and inspect its timestamped report."
+    throw "Phase 14.2 live browser smoke failed. Preserve and inspect its timestamped report."
 }
 ```
 
-## Data and safety boundaries
+The runner refuses to reuse a namespace that already contains either smoke video index. Use a new suffix rather than deleting prior evidence or reusing an occupied namespace. Preserve every timestamped report, including failed attempts.
 
-- The runner requires a unique namespace beginning with `phase14-2-browser-lifecycle-`, the accepted multilingual embedding model, and chunk size/overlap 1000/200. Each fresh run must use a new suffix (for example, `phase14-2-browser-lifecycle-20261227-r2`); the runner refuses to reuse a namespace that already contains either test video index. Set exactly the same namespace in both PowerShell terminals.
-- It writes only to the Phase 14.2 vector-store namespace and matching isolated SQLite index-job database.
-- The two test video IDs have existing Phase 14.1 staged browser transcript files. The runner writes crash-recoverable hidden backups under `data/browser_transcripts/`, removes the original video-ID files while capturing, and restores the exact original bytes in a `finally` block after each run. Never manually delete or overwrite the Phase 14.1 staged files as a workaround.
-- If the Python process is forcibly terminated and leaves hidden backup files, restore them without launching Chromium. Keep the Phase 14.2 backend running with the **same namespace that created the backup** and the same embedding model, so recovery can verify that each index worker has reached a terminal state. For example, for the first run:
-  ```powershell
-  $env:RAG_INDEX_NAMESPACE = "phase14-2-browser-lifecycle-20261227"
-  $env:HF_EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
-  .\.venv\Scripts\python.exe scripts/phase14_2_browser_lifecycle_smoke.py --restore-staged-backups
-  ```
-  Use the namespace from the interrupted run's report or from the hidden backup directory; do not substitute a newer run suffix. Recovery checks every related backend job and restores files only after the job is `ready`, `failed`, or `missing`. If a job remains queued/building or the backend cannot be reached, the backup is left untouched. Once terminal state is confirmed, the runner atomically replaces the temporary Phase 14.2 staged capture with the preserved original Phase 14.1 bytes. If the backup belongs to a different namespace from the running backend, recovery refuses and leaves all files untouched.
-- A new timestamped report is created for each run; existing reports are never overwritten.
-- The report contains IDs, capture metadata, fingerprints, index status and safe extension diagnostics; it does not contain transcript text, cookies, timed-text URLs, or provider tokens.
-- The persistent Chromium profile is retained under the system temporary directory, keyed by extension version and background build ID. This makes diagnostics reproducible and avoids stale-worker confusion.
-- No `/chat` request is made, and there are no retrieval, generation, embedding, chunking, corpus or answer-quality changes.
+### Restore after forced interruption
 
-## What this smoke does not close
+Run recovery without launching another Chromium capture. Use the exact namespace that created the hidden backup, not a newer run suffix:
 
-This first browser smoke covers direct player capture, transcript-panel capture, same-video tab isolation under navigation, staged/indexed provenance and repeat-index reuse. It does not yet prove:
+```powershell
+$env:RAG_INDEX_NAMESPACE = "phase14-2-browser-lifecycle-20261227"
+$env:HF_EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+.\.venv\Scripts\python.exe scripts/phase14_2_browser_lifecycle_smoke.py --restore-staged-backups
+```
 
-- two different videos in parallel tabs;
-- simultaneous changed-fingerprint uploads and rebuild convergence;
-- worker interruption during capture, staging, embedding or persistence followed by process restart;
-- all stable caption/network/index failure codes and their rendered extension messages;
-- multi-tab service-worker suspension/restart and extension update races.
+The runner checks every related backend job and restores only when the job is ready, failed or missing. If the backend cannot be reached or a job remains queued/building, it leaves the backup untouched. Do not manually restore, remove or edit these files.
 
-These remain open acceptance work under issue #201. Phase 14.2 is not complete until every acceptance item in that issue is evidenced by deterministic regression tests and an appropriately scoped live report.
+## Current acceptance evidence and remaining work
 
-## Interpretation
+| Area | Evidence provided by these slices | Still required for issue #201 |
+|---|---|---|
+| Same-video, two-tab navigation isolation | Existing PR #204 Node flight regression; PR #206 real Chromium + actual FastAPI upload fixture | Latest-head CI pass and broader tab/page lifecycle cases |
+| Distinct acquisition routes and exact tracks | PR #205 live runner for English generated timed-text and Hindi publisher-uploaded panel tracks | Execute the live smoke and preserve its report |
+| Persisted provenance and index reuse | PR #205 runner checks metadata/fingerprint and repeat-index file hashes | Execute the live smoke against the isolated local backend |
+| Durable SQLite lease/revision behavior | PR #206 deterministic store-level tests | Real worker interruption/restart during staging, embedding, FAISS persistence and readiness finalization |
+| Different-video and concurrent work | Existing unit coverage for portions of the flight-key behavior | Real-browser different-video tabs, active-tab switching and changed-fingerprint concurrent rebuild convergence |
+| Extension/page lifecycle | The first deterministic same-video SPA navigation race | Delayed player/panel controls, page reload/close, extension service-worker suspension/restart and update races |
+| Failure UX and safe diagnostics | Runner diagnostic redaction tests and fail-closed exact-track behavior | Full stable-code/actionable-message matrix for disabled/no captions, unsupported language, unavailable video, timeouts, HTTP 429, upload and worker failures |
 
-A passing report proves only that the two selected public caption paths and the tested same-video tab-navigation race passed with this extension build and isolated backend namespace. It is not a claim of universal YouTube compatibility, Urdu support, or RAG answer factuality.
+The two PRs are enabling implementation and evidence tools, not a declaration that all acceptance criteria have passed. Keep issue #201 open until the live smoke report and the remaining browser, durable-worker and failure-UX criteria are reviewed against the issue.
+
+## Guardrails
+
+- Keep Phase 10.11 and Phase 11.0 manifests/reports unchanged.
+- Keep the Phase 14.1 manifest, reports, accepted indexes and staged transcript bytes unchanged.
+- Preserve every run report, including failures; use unique filenames and isolated RAG namespaces.
+- Preserve the accepted embedding model sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 and chunk size/overlap 1000/200.
+- Do not change retrieval, generation, answer-quality gates or production defaults to make lifecycle tests pass.
+- Do not relax transcript identity, video ID, language, track-variant, acquisition-route, timeline or fingerprint validation.
+- Do not add video-ID-specific production behavior or silently switch languages, track variants or acquisition routes.
+- Urdu remains unverified until an actual publisher-uploaded Urdu-script track passes end-to-end verification.
+- Captionless audio transcription remains out of scope pending a separate product, privacy and legal decision.
