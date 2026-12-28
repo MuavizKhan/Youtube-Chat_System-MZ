@@ -63,6 +63,20 @@ For successful captures, the runner checks the staged capture identity, acquisit
 
 **tests/test_phase14_2_browser_lifecycle_smoke.py** covers runner identity checks, backup/restore, interrupted-run recovery, diagnostic redaction and terminal-job restore gating. A green helper-test CI run does not mean that the live YouTube smoke has been executed.
 
+## First live-smoke diagnostics (2026-12-28)
+
+The first live report, `phase14_2_browser_lifecycle_smoke_20261228-112228_9326f067.json`, is preserved as a failed diagnostic run. It is not acceptance evidence:
+
+- English generated timed-text capture, transcript provenance, persisted index and metadata validation succeeded. The repeat-index request incorrectly supplied an explicit `languages=["en"]`, which did not match the language-priority list persisted by the browser transcript job and caused a rebuild instead of a reuse response.
+- Hindi publisher-uploaded transcript-panel capture and embedding completed (224 segments / 31 chunks). Publication failed at the final staging-directory rename with Windows `PermissionError: [WinError 5] Access is denied`. The traceback points to directory publication, not caption acquisition or embedding.
+- The runner confirmed that both backend jobs were terminal and restored the original staged transcript bytes; no stage restore remains pending.
+
+The follow-up hardens the two observed boundaries independently: bounded retries for transient access-denied directory renames, and a repeat-index request that omits `languages` so the backend honors the preferences recorded with the original index. It does not relax transcript identity, readiness, or file-hash checks.
+
+### Windows directory publication
+
+The index is still written and validated in a unique staging directory before it is published by a same-root directory rename. On Windows, transient access-denied errors from sync clients or real-time scanners are retried with a bounded backoff. If publication still fails, the worker fails closed; it must not report the index as ready. A repeated `WinError 5` in a OneDrive-synced checkout may indicate a persistent sync/antivirus/process lock. Preserve the report and backend traceback; for further isolation, run from a non-synced local checkout rather than deleting staging, backup, or index directories manually.
+
 ## Critical staging isolation boundary
 
 The vector-store path and SQLite index-job database are namespaced by RAG_INDEX_NAMESPACE, but the raw staging directory is not. In Backend/rag_system/browser_transcripts.py, BROWSER_TRANSCRIPT_DIRECTORY resolves to the shared repository path:
