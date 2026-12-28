@@ -430,14 +430,15 @@ def _repeat_index_reuse(
     base_url: str,
     *,
     video_id: str,
-    language: str,
     timeout_seconds: float,
 ) -> dict[str, Any]:
+    # Omit languages so the backend checks reuse against the preferences
+    # persisted with the original index rather than forcing a rebuild.
     response = _request_with_rate_limit_retry(
         base_url,
         "/index",
         method="POST",
-        payload={"video_id": video_id, "languages": [language]},
+        payload={"video_id": video_id},
         timeout_seconds=timeout_seconds,
     )
     if not _is_confirmed_index_reuse(response):
@@ -515,7 +516,6 @@ def _run_single_tab_case(
         repeat = _repeat_index_reuse(
             base_url,
             video_id=video_id,
-            language=preferences["language"],
             timeout_seconds=15.0,
         )
         hashes_after = _file_hashes(video_id)
@@ -664,7 +664,6 @@ def _run_same_video_tab_navigation_case(
         repeat = _repeat_index_reuse(
             base_url,
             video_id=video_id,
-            language=preferences["language"],
             timeout_seconds=15.0,
         )
         hashes_after = _file_hashes(video_id)
