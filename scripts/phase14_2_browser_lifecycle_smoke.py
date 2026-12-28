@@ -98,6 +98,16 @@ class StageBackup:
     original_fingerprint: str | None
 
 
+def _directory_has_entries(directory: Path) -> bool:
+    """Return whether a directory has visible entries; treat enumeration errors as non-empty."""
+    try:
+        with os.scandir(directory) as entries:
+            return next(entries, None) is not None
+    except OSError:
+        # An inaccessible/cloud-provider directory is not safe to classify as empty.
+        return True
+
+
 def _prune_empty_stage_backup_directories(namespace_dir: Path | None = None) -> None:
     """Remove empty recovery directories without touching any retained backup data."""
     if namespace_dir is not None:
@@ -383,7 +393,13 @@ def restore_pending_stage_backups_when_idle(
             # is safe; rmdir refuses to remove any folder containing backup data.
             other_namespace_dir.rmdir()
         except OSError:
-            unexpected.append(other_namespace_dir.name)
+            # Cloud Files/OneDrive may expose a directory placeholder that
+            # enumerates as empty but cannot be removed by this process. Keep
+            # that placeholder intact and allow a new namespace only when the
+            # directory has no visible backup entries. If enumeration fails
+            # or any entry exists, recovery remains fail-closed.
+            if _directory_has_entries(other_namespace_dir):
+                unexpected.append(other_namespace_dir.name)
     if unexpected:
         raise RuntimeError(
             "Staged transcript backups belong to a different Phase 14.2 namespace: "
