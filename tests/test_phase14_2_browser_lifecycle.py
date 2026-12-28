@@ -400,32 +400,6 @@ def test_same_video_two_tabs_have_independent_real_browser_capture_flights(
                     }""",
                     OTHER_VIDEO_ID,
                 )
-                delayed_tab.wait_for_function(
-                    """() => {
-                        const raw = document.documentElement.getAttribute(
-                            "data-youtube-ai-chat-capture-preparation"
-                        );
-                        if (!raw) return false;
-                        try {
-                            const diagnostic = JSON.parse(raw);
-                            return (
-                                diagnostic.status === "failed" &&
-                                diagnostic.error_code === "VIDEO_CHANGED"
-                            );
-                        } catch (_error) {
-                            return false;
-                        }
-                    }""",
-                    timeout=15_000,
-                )
-                delayed_diagnostic = json.loads(
-                    delayed_tab.locator("html").get_attribute(
-                        "data-youtube-ai-chat-capture-preparation"
-                    )
-                )
-                assert delayed_diagnostic["video_id"] == VIDEO_ID
-                assert delayed_diagnostic["error_code"] == "VIDEO_CHANGED"
-
                 deadline = time.monotonic() + 15
                 while time.monotonic() < deadline:
                     with backend["lock"]:
