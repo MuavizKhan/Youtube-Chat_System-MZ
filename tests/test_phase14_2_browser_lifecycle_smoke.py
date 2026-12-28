@@ -613,6 +613,17 @@ def test_restore_fails_closed_when_foreign_directory_cannot_be_enumerated(
 
     stale_namespace_dir = tmp_path / ".phase14-2-restore" / stale_namespace
     stale_namespace_dir.mkdir(parents=True)
+
+    # Exercise the fallback branch: Windows/OneDrive denied rmdir, then the
+    # directory scan itself failed and therefore must remain fail-closed.
+    original_rmdir = type(stale_namespace_dir).rmdir
+
+    def deny_stale_directory_removal(path):
+        if path == stale_namespace_dir:
+            raise PermissionError(5, "Access is denied", str(path))
+        return original_rmdir(path)
+
+    monkeypatch.setattr(type(stale_namespace_dir), "rmdir", deny_stale_directory_removal)
     monkeypatch.setattr(smoke, "_directory_has_entries", lambda _path: True)
 
     with pytest.raises(RuntimeError, match="different Phase 14.2 namespace"):
