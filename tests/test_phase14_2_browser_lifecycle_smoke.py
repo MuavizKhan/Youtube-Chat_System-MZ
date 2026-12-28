@@ -88,6 +88,8 @@ def test_stage_backup_restore_preserves_existing_phase14_1_bytes(
     smoke._restore_stage(backup)
     assert path.read_bytes() == original
     assert not backup.backup_path.exists()
+    assert not backup.backup_path.parent.exists()
+    assert not (tmp_path / ".phase14-2-restore").exists()
 
 def test_stage_restore_removes_new_temporary_stage_file(monkeypatch, tmp_path):
     video_id = "ZyXwVuTsRqP"
