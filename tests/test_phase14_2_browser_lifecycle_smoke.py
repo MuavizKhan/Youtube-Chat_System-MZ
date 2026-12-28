@@ -540,3 +540,26 @@ def test_restore_preserves_nonempty_directory_from_another_namespace(
 
     assert backup.read_bytes() == original
     assert stale_namespace_dir.is_dir()
+
+
+
+def test_restore_cleans_current_namespace_legacy_empty_directory(
+    monkeypatch,
+    tmp_path,
+):
+    namespace = "phase14-2-browser-lifecycle-empty-legacy-r1"
+    monkeypatch.setattr(smoke, "RAG_INDEX_NAMESPACE", namespace)
+    monkeypatch.setattr(smoke, "BROWSER_TRANSCRIPT_DIRECTORY", tmp_path)
+
+    backup_root = tmp_path / ".phase14-2-restore"
+    namespace_dir = backup_root / namespace
+    namespace_dir.mkdir(parents=True)
+
+    restored = smoke.restore_pending_stage_backups_when_idle(
+        "http://127.0.0.1:8000",
+        timeout_seconds=1,
+    )
+
+    assert restored == []
+    assert not namespace_dir.exists()
+    assert not backup_root.exists()
