@@ -173,17 +173,6 @@ def test_save_vector_store_fails_closed_after_persistent_directory_access_denied
     final_path = tmp_path / "abc123"
     publication_attempts = 0
 
-    def persistent_access_denied(source, destination):
-        nonlocal publication_attempts
-        if source.name.startswith(".abc123.staging-") and destination == final_path:
-            publication_attempts += 1
-            raise PermissionError(
-                errno.EACCES,
-                "simulated persistent Windows directory lock",
-                str(source),
-            )
-        return source.__class__.rename(source, destination)
-
     real_rename = Path.rename
 
     def controlled_rename(source, destination):
