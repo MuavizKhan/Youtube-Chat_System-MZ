@@ -437,3 +437,37 @@ def test_wait_for_preparation_waits_past_request_sent_until_upload_is_accepted(
 
     assert error is None
     assert diagnostic["preparation"]["status"] == "accepted"
+
+
+def test_repeat_index_reuse_uses_persisted_language_preferences(monkeypatch):
+    observed = {}
+
+    def fake_request(base_url, path, **kwargs):
+        observed["base_url"] = base_url
+        observed["path"] = path
+        observed.update(kwargs)
+        return {
+            "http_status": 200,
+            "payload": {
+                "state": "ready",
+                "action": "reuse",
+                "ready": True,
+            },
+        }
+
+    monkeypatch.setattr(smoke, "_request_with_rate_limit_retry", fake_request)
+
+    result = smoke._repeat_index_reuse(
+        "http://127.0.0.1:8000",
+        video_id="AbCdEfGhIjK",
+        timeout_seconds=15.0,
+    )
+
+    assert observed["path"] == "/index"
+    assert observed["method"] == "POST"
+    assert observed["payload"] == {"video_id": "AbCdEfGhIjK"}
+    assert "languages" not in observed["payload"]
+    assert result["state"] == "ready"
+    assert result["action"] == "reuse"
+    assert result["ready"] is True
+

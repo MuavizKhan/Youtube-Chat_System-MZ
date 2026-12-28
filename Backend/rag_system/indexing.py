@@ -20,15 +20,15 @@ FAISS vector store
 Local persistence
 """
 
+import errno
 import hashlib
-import re
-import shutil
-import uuid
-
-import threading
-
 import json
 import math
+import re
+import shutil
+import threading
+import time
+import uuid
 from typing import Optional
 
 from youtube_transcript_api._errors import IpBlocked, RequestBlocked
@@ -1439,6 +1439,39 @@ def validate_vector_store(
 # 9. SAVE VECTOR STORE
 # ============================================================
 
+_DIRECTORY_RENAME_MAX_ATTEMPTS = 6
+_DIRECTORY_RENAME_INITIAL_DELAY_SECONDS = 0.1
+_DIRECTORY_RENAME_MAX_DELAY_SECONDS = 1.6
+_RETRYABLE_DIRECTORY_RENAME_WINERRORS = {5, 32, 33}
+
+
+def _rename_directory_with_retry(source, destination) -> None:
+    """Publish or restore a directory despite brief Windows file-system locks.
+
+    Windows sync clients and real-time scanners can briefly deny a directory
+    rename after files have just been written. Retry only permission/access
+    errors, with a bounded delay. All other errors remain fail-fast.
+    """
+    for attempt in range(_DIRECTORY_RENAME_MAX_ATTEMPTS):
+        try:
+            source.rename(destination)
+            return
+        except PermissionError as error:
+            winerror = getattr(error, "winerror", None)
+            retryable = (
+                winerror in _RETRYABLE_DIRECTORY_RENAME_WINERRORS
+                or error.errno in {errno.EACCES, errno.EPERM}
+            )
+            if not retryable or attempt + 1 >= _DIRECTORY_RENAME_MAX_ATTEMPTS:
+                raise
+
+            delay = min(
+                _DIRECTORY_RENAME_INITIAL_DELAY_SECONDS * (2 ** attempt),
+                _DIRECTORY_RENAME_MAX_DELAY_SECONDS,
+            )
+            time.sleep(delay)
+
+
 def save_vector_store(
     vector_store,
     video_id: str,
@@ -1553,11 +1586,11 @@ def save_vector_store(
         backup_created = False
 
         if existing_index:
-            video_store_path.rename(backup_path)
+            _rename_directory_with_retry(video_store_path, backup_path)
             backup_created = True
 
         try:
-            staging_path.rename(video_store_path)
+            _rename_directory_with_retry(staging_path, video_store_path)
         except Exception:
             # The new index was not published.
             #
@@ -1570,7 +1603,7 @@ def save_vector_store(
                 and not video_store_path.exists()
             ):
                 try:
-                    backup_path.rename(video_store_path)
+                    _rename_directory_with_retry(backup_path, video_store_path)
                 except OSError as restore_error:
                     raise RuntimeError(
                         "Failed to publish the new vector store and "
