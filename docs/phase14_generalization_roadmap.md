@@ -123,7 +123,7 @@ Do not close issue #142 until its original criteria are demonstrably satisfied o
 
 ## Phase 14.1 — Unseen-video generalization corpus
 
-**In progress; execution tracked by [issue #199](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/199).** The frozen target matrix, admission rules, local procedure and exit criteria are in [the Phase 14.1 execution document](phase14_1_unseen_video_corpus.md).
+**Complete; PR #200 merged on 2026-12-27 and issue #199 closed.** The 30-case acceptance report `phase14_1_unseen_video_corpus_20261227-114106.json` records 30/30 successful cases, zero failures, 29 unique channels, complete language/track/timeline/domain/route coverage, and byte-identical index files after repeat `ready/reuse`. The frozen target matrix, admission rules, local procedure and exit criteria remain in [the Phase 14.1 execution document](phase14_1_unseen_video_corpus.md). The independent runner's HTTP-status/429 reliability fix was tested against the real local backend: two rate-limited cases recovered by honoring `Retry-After`, and the final run passed all 30.
 
 The acceptance target is 30 previously unregistered public videos plus six reserve candidates: ten each in English, Hindi and Arabic; five auto-generated and five publisher-uploaded tracks per language; and short/medium/long caption timelines distributed 3/4/3 per language. Six content domains receive five videos each. The corpus must use at least 15 channels (no more than two videos per channel), at least four speaking formats overall, and both browser acquisition routes at least twice per language.
 
@@ -135,7 +135,7 @@ A passing result means only that the selected 30 caption-accessible videos passe
 
 ## Phase 14.2 — Browser caption and indexing lifecycle reliability
 
-**Starts after the Phase 14.1 corpus and failure taxonomy exist.**
+**Active; acceptance tracked by [issue #201](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/201).** PR #204 merged the tab-scoped preparation-flight fix. PR #206 adds a deterministic real-Chromium extension-to-FastAPI upload regression and SQLite lease/revision recovery tests; its fixture replaces the durable index-service functions, so it does not perform FAISS indexing or simulate killing a worker during a build. PR #205 adds the complementary live YouTube smoke for direct timed-text and transcript-panel routes, real local indexing, persisted provenance, and repeat-index file-hash checks. The shared [Phase 14.2 runbook](phase14_2_browser_lifecycle.md) distinguishes CI evidence from live acceptance and documents that raw browser transcript staging is global rather than namespace-isolated. Keep issue #201 open until the live smoke report and remaining real-browser, worker-interruption, changed-fingerprint, and failure-UX criteria are evidenced.
 
 Exercise the real extension-to-backend route, not only direct backend indexing:
 
@@ -152,7 +152,7 @@ Add automated regression coverage for every reproduced root cause. Keep browser 
 
 ## Phase 14.3 — Production readiness
 
-**Starts after generalization and lifecycle reliability are stable.**
+**Queued; tracking issue [#202](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/202). Starts after Phase 14.2 lifecycle reliability is accepted.
 
 Review and implement, as separately scoped changes:
 
