@@ -320,7 +320,7 @@ def test_same_video_two_tabs_have_independent_real_browser_capture_flights(
         with sync_playwright() as playwright:
             context = None
             try:
-                    context = playwright.chromium.launch_persistent_context(
+                context = playwright.chromium.launch_persistent_context(
                     user_data_dir=str(tmp_path / "chromium-profile"),
                     headless=False,
                     viewport={"width": 1280, "height": 900},
