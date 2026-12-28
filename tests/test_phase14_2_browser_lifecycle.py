@@ -316,132 +316,160 @@ def test_same_video_two_tabs_have_independent_real_browser_capture_flights(
 ):
     backend = _start_real_fastapi_backend(monkeypatch)
     extension_dir = _prepare_test_extension(tmp_path, backend["port"])
-    context = None
-
     try:
         with sync_playwright() as playwright:
-            context = playwright.chromium.launch_persistent_context(
-                user_data_dir=str(tmp_path / "chromium-profile"),
-                headless=False,
-                viewport={"width": 1280, "height": 900},
-                args=[
-                    f"--disable-extensions-except={extension_dir}",
-                    f"--load-extension={extension_dir}",
-                    "--no-sandbox",
-                    "--disable-dev-shm-usage",
-                ],
-            )
+            context = None
+            try:
+                    context = playwright.chromium.launch_persistent_context(
+                    user_data_dir=str(tmp_path / "chromium-profile"),
+                    headless=False,
+                    viewport={"width": 1280, "height": 900},
+                    args=[
+                        f"--disable-extensions-except={extension_dir}",
+                        f"--load-extension={extension_dir}",
+                        "--no-sandbox",
+                        "--disable-dev-shm-usage",
+                    ],
+                )
 
-            if context.service_workers:
-                service_worker = context.service_workers[0]
-            else:
-                service_worker = context.wait_for_event(
-                    "serviceworker",
+                if context.service_workers:
+                    service_worker = context.service_workers[0]
+                else:
+                    service_worker = context.wait_for_event(
+                        "serviceworker",
+                        timeout=15_000,
+                    )
+                assert service_worker.url.startswith("chrome-extension://")
+                background_source = (
+                    EXTENSION_SOURCE / "background.js"
+                ).read_text(encoding="utf-8")
+                expected_build_id = re.search(
+                    r'const EXTENSION_BACKGROUND_BUILD_ID = "([^"]+)";',
+                    background_source,
+                )
+                assert expected_build_id is not None
+                assert service_worker.evaluate(
+                    "() => globalThis.__YTAI_BACKGROUND_BUILD_ID"
+                ) == expected_build_id.group(1)
+
+                # Exact-language capture resolves the iOS client version before
+                # reading the player. Seed the worker cache so this test remains
+                # offline and does not depend on the App Store.
+                service_worker.evaluate(
+                    """() => {
+                        cachedIOSClientVersion = "20.51.40";
+                        cachedIOSClientVersionExpiresAt = Date.now() + 60000;
+                        return cachedIOSClientVersion;
+                    }"""
+                )
+
+                delayed_tab = context.new_page()
+                _install_youtube_fixture_routes(
+                    delayed_tab,
+                    VIDEO_ID,
+                    capture_delay_ms=2_500,
+                )
+                delayed_tab.goto(_capture_url(VIDEO_ID), wait_until="domcontentloaded")
+                delayed_tab.locator("#youtube-ai-chat-launcher").wait_for(timeout=15_000)
+                delayed_tab.locator("#youtube-ai-chat-launcher").click()
+                delayed_tab.wait_for_function(
+                    "window.__YTAI_TEST_CAPTURE_STARTED === true",
+                    timeout=10_000,
+                )
+
+                independent_tab = context.new_page()
+                _install_youtube_fixture_routes(
+                    independent_tab,
+                    VIDEO_ID,
+                    capture_delay_ms=0,
+                )
+                independent_tab.goto(_capture_url(VIDEO_ID), wait_until="domcontentloaded")
+                independent_tab.locator("#youtube-ai-chat-launcher").wait_for(timeout=15_000)
+                independent_tab.locator("#youtube-ai-chat-launcher").click()
+                independent_tab.wait_for_function(
+                    "window.__YTAI_TEST_CAPTURE_STARTED === true",
+                    timeout=5_000,
+                )
+
+                # The first tab is still waiting on its delayed player response.
+                # Navigate only that tab away; the second tab must continue its
+                # same-video capture and upload independently.
+                delayed_tab.evaluate(
+                    """otherVideoId => {
+                        history.pushState({}, "", "/watch?v=" + otherVideoId);
+                    }""",
+                    OTHER_VIDEO_ID,
+                )
+                delayed_tab.wait_for_function(
+                    """() => {
+                        const raw = document.documentElement.getAttribute(
+                            "data-youtube-ai-chat-capture-preparation"
+                        );
+                        if (!raw) return false;
+                        try {
+                            const diagnostic = JSON.parse(raw);
+                            return (
+                                diagnostic.status === "failed" &&
+                                diagnostic.error_code === "VIDEO_CHANGED"
+                            );
+                        } catch (_error) {
+                            return false;
+                        }
+                    }""",
                     timeout=15_000,
                 )
-            assert service_worker.url.startswith("chrome-extension://")
-            background_source = (
-                EXTENSION_SOURCE / "background.js"
-            ).read_text(encoding="utf-8")
-            expected_build_id = re.search(
-                r'const EXTENSION_BACKGROUND_BUILD_ID = "([^"]+)";',
-                background_source,
-            )
-            assert expected_build_id is not None
-            assert service_worker.evaluate(
-                "() => globalThis.__YTAI_BACKGROUND_BUILD_ID"
-            ) == expected_build_id.group(1)
+                delayed_diagnostic = json.loads(
+                    delayed_tab.locator("html").get_attribute(
+                        "data-youtube-ai-chat-capture-preparation"
+                    )
+                )
+                assert delayed_diagnostic["video_id"] == VIDEO_ID
+                assert delayed_diagnostic["error_code"] == "VIDEO_CHANGED"
 
-            # Exact-language capture resolves the iOS client version before
-            # reading the player. Seed the worker cache so this test remains
-            # offline and does not depend on the App Store.
-            service_worker.evaluate(
-                """() => {
-                    cachedIOSClientVersion = "20.51.40";
-                    cachedIOSClientVersionExpiresAt = Date.now() + 60000;
-                    return cachedIOSClientVersion;
-                }"""
-            )
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline:
+                    with backend["lock"]:
+                        if backend["submissions"]:
+                            break
+                    independent_tab.wait_for_timeout(100)
 
-            delayed_tab = context.new_page()
-            _install_youtube_fixture_routes(
-                delayed_tab,
-                VIDEO_ID,
-                capture_delay_ms=2_500,
-            )
-            delayed_tab.goto(_capture_url(VIDEO_ID), wait_until="domcontentloaded")
-            delayed_tab.locator("#youtube-ai-chat-launcher").wait_for(timeout=15_000)
-            delayed_tab.locator("#youtube-ai-chat-launcher").click()
-            delayed_tab.wait_for_function(
-                "window.__YTAI_TEST_CAPTURE_STARTED === true",
-                timeout=10_000,
-            )
-
-            independent_tab = context.new_page()
-            _install_youtube_fixture_routes(
-                independent_tab,
-                VIDEO_ID,
-                capture_delay_ms=0,
-            )
-            independent_tab.goto(_capture_url(VIDEO_ID), wait_until="domcontentloaded")
-            independent_tab.locator("#youtube-ai-chat-launcher").wait_for(timeout=15_000)
-            independent_tab.locator("#youtube-ai-chat-launcher").click()
-            independent_tab.wait_for_function(
-                "window.__YTAI_TEST_CAPTURE_STARTED === true",
-                timeout=5_000,
-            )
-
-            # The first tab is still waiting on its delayed player response.
-            # Navigate only that tab away; the second tab must continue its
-            # same-video capture and upload independently.
-            delayed_tab.evaluate(
-                """otherVideoId => {
-                    history.pushState({}, "", "/watch?v=" + otherVideoId);
-                }""",
-                OTHER_VIDEO_ID,
-            )
-
-            deadline = time.monotonic() + 15
-            while time.monotonic() < deadline:
                 with backend["lock"]:
-                    if backend["submissions"]:
-                        break
-                independent_tab.wait_for_timeout(100)
+                    submissions = list(backend["submissions"])
+                    fallback_posts = list(backend["fallback_posts"])
 
-            with backend["lock"]:
-                submissions = list(backend["submissions"])
-                fallback_posts = list(backend["fallback_posts"])
+                assert len(submissions) == 1, (
+                    "Only the independent second tab should upload browser captions; "
+                    f"observed {len(submissions)} uploads."
+                )
+                assert fallback_posts == [], (
+                    "The exact-track VIDEO_CHANGED case must fail closed instead of "
+                    "falling back to a different server-selected transcript."
+                )
 
-            assert len(submissions) == 1, (
-                "Only the independent second tab should upload browser captions; "
-                f"observed {len(submissions)} uploads."
-            )
-            assert fallback_posts == [], (
-                "The exact-track VIDEO_CHANGED case must fail closed instead of "
-                "falling back to a different server-selected transcript."
-            )
+                submission = submissions[0]["submission"]
+                assert submission["video_id"] == VIDEO_ID
+                assert submission["language_code"] == "en"
+                assert submission["is_generated"] is False
+                assert submission["acquisition_method"] == "youtube_player_timedtext"
+                assert submission["snippets"][0]["text"] == CAPTION_TEXT
+                assert re.fullmatch(r"[0-9a-f]{64}", submissions[0]["fingerprint"])
 
-            submission = submissions[0]["submission"]
-            assert submission["video_id"] == VIDEO_ID
-            assert submission["language_code"] == "en"
-            assert submission["is_generated"] is False
-            assert submission["acquisition_method"] == "youtube_player_timedtext"
-            assert submission["snippets"][0]["text"] == CAPTION_TEXT
-            assert re.fullmatch(r"[0-9a-f]{64}", submissions[0]["fingerprint"])
+                # The persisted fingerprint input is stable and the API contract
+                # received exactly the selected video/track from the second tab.
+                from Backend.rag_system.browser_transcripts import (
+                    BrowserTranscriptSubmission,
+                    fingerprint_browser_transcript,
+                )
 
-            # The persisted fingerprint input is stable and the API contract
-            # received exactly the selected video/track from the second tab.
-            from Backend.rag_system.browser_transcripts import (
-                BrowserTranscriptSubmission,
-                fingerprint_browser_transcript,
-            )
+                validated = BrowserTranscriptSubmission.model_validate(submission)
+                assert fingerprint_browser_transcript(validated) == submissions[0]["fingerprint"]
 
-            validated = BrowserTranscriptSubmission.model_validate(submission)
-            assert fingerprint_browser_transcript(validated) == submissions[0]["fingerprint"]
-
+            finally:
+                if context is not None:
+                    context.close()
     finally:
-        if context is not None:
-            context.close()
         backend["server"].should_exit = True
-        backend["thread"].join(timeout=5)
-        backend["listener"].close()
+        try:
+            backend["thread"].join(timeout=5)
+        finally:
+            backend["listener"].close()
