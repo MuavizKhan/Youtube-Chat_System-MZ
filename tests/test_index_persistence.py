@@ -1,3 +1,4 @@
+import errno
 import json
 from pathlib import Path
 
@@ -121,6 +122,94 @@ def test_save_vector_store_preserves_existing_index_when_staged_save_fails(
         metadata = json.load(file)
 
     assert metadata == existing_metadata
+
+def test_save_vector_store_retries_transient_directory_access_denied(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.setattr(indexing, "VECTOR_STORE_ROOT", tmp_path)
+    monkeypatch.setattr(indexing.time, "sleep", lambda _seconds: None)
+
+    final_path = tmp_path / "abc123"
+    real_rename = Path.rename
+    publication_attempts = 0
+
+    def transient_access_denied(source, destination):
+        nonlocal publication_attempts
+        if source.name.startswith(".abc123.staging-") and destination == final_path:
+            publication_attempts += 1
+            if publication_attempts == 1:
+                raise PermissionError(
+                    errno.EACCES,
+                    "simulated transient Windows directory lock",
+                    str(source),
+                )
+        return real_rename(source, destination)
+
+    monkeypatch.setattr(Path, "rename", transient_access_denied)
+
+    saved_path = indexing.save_vector_store(
+        FakeVectorStore(),
+        "abc123",
+        _chunks(),
+    )
+
+    assert saved_path == final_path
+    assert publication_attempts == 2
+    assert (final_path / "index.faiss").read_bytes() == b"fake-faiss"
+    assert (final_path / "index.pkl").read_bytes() == b"fake-pickle"
+    assert (final_path / "metadata.json").is_file()
+    assert not list(tmp_path.glob(".abc123.staging-*"))
+    assert not list(tmp_path.glob(".abc123.backup-*"))
+
+
+def test_save_vector_store_fails_closed_after_persistent_directory_access_denied(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.setattr(indexing, "VECTOR_STORE_ROOT", tmp_path)
+    monkeypatch.setattr(indexing.time, "sleep", lambda _seconds: None)
+
+    final_path = tmp_path / "abc123"
+    publication_attempts = 0
+
+    def persistent_access_denied(source, destination):
+        nonlocal publication_attempts
+        if source.name.startswith(".abc123.staging-") and destination == final_path:
+            publication_attempts += 1
+            raise PermissionError(
+                errno.EACCES,
+                "simulated persistent Windows directory lock",
+                str(source),
+            )
+        return source.__class__.rename(source, destination)
+
+    real_rename = Path.rename
+
+    def controlled_rename(source, destination):
+        nonlocal publication_attempts
+        if source.name.startswith(".abc123.staging-") and destination == final_path:
+            publication_attempts += 1
+            raise PermissionError(
+                errno.EACCES,
+                "simulated persistent Windows directory lock",
+                str(source),
+            )
+        return real_rename(source, destination)
+
+    monkeypatch.setattr(Path, "rename", controlled_rename)
+
+    with pytest.raises(PermissionError, match="persistent Windows directory lock"):
+        indexing.save_vector_store(
+            FakeVectorStore(),
+            "abc123",
+            _chunks(),
+        )
+
+    assert publication_attempts == indexing._DIRECTORY_RENAME_MAX_ATTEMPTS
+    assert not final_path.exists()
+    assert not list(tmp_path.glob(".abc123.staging-*"))
+
 
 def test_save_vector_store_creates_valid_index(tmp_path, monkeypatch):
     monkeypatch.setattr(
