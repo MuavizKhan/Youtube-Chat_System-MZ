@@ -1119,6 +1119,18 @@ def test_closing_tab_during_pending_capture_does_not_poison_surviving_video_tab(
             False,
         ),
         (
+            "private_video_login_required",
+            "youtube_player_timedtext",
+            "VIDEO_UNAVAILABLE",
+            "This YouTube video is unavailable",
+            0,
+            200,
+            "LOGIN_REQUIRED",
+            None,
+            False,
+            False,
+        ),
+        (
             "timedtext_route_unavailable",
             "youtube_player_timedtext",
             "REQUESTED_CAPTURE_METHOD_UNAVAILABLE",
