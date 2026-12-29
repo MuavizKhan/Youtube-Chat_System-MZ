@@ -740,4 +740,6 @@ index_service._run_index_job(video_id)
     assert {"index.faiss", "index.pkl", "metadata.json"}.issubset(
         {item.name for item in (vector_root / VIDEO_ID).iterdir()}
     )
-    assert browser_transcripts.load_browser_transcript(VIDEO_ID) is None
+    restored_submission = browser_transcripts.load_browser_transcript(VIDEO_ID)
+    assert restored_submission is not None
+    assert fingerprint_browser_transcript(restored_submission) == expected_fingerprint
