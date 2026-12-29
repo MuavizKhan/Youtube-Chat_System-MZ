@@ -91,12 +91,15 @@ def test_extension_content_script_is_safe_to_inject_more_than_once():
 def test_browser_caption_failure_is_visible_when_server_fallback_fails():
     background = BACKGROUND.read_text(encoding="utf-8")
 
-    assert 'error.errorCode = capture?.code || "BROWSER_CAPTURE_FAILED"' in background
+    assert "function buildBrowserCaptureError(capture)" in background
+    assert "error.errorCode = errorCode" in background
+    assert "const safeBrowserFailure = buildBrowserCaptureError({" in background
     assert "browserFailure = {" in background
     assert "stage: browserFailureStage" in background
-    assert "Browser transcript " in background
+    assert "message: safeBrowserFailure.message" in background
     assert "BROWSER_TRANSCRIPT_UPLOAD_FAILED" in background
-    assert "browserErrorCode: browserFailure.code" in background
+    assert "browserErrorMessage: browserFailure.message" in background
+    assert "JSON.stringify(capture.browser_diagnostic)" not in background
 
 @pytest.mark.unit
 def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks():
@@ -187,7 +190,8 @@ def test_browser_capture_uses_youtubes_native_transcript_panel_for_gated_tracks(
     assert "TRANSCRIPT_PANEL_NOT_OPENED" in background
     assert "expandedPanels.length === 1 ? expandedPanels[0] : null" not in background
     assert "browser_diagnostic: diagnostic" in background
-    assert "Panel discovery diagnostic: " in background
+    assert "Panel discovery diagnostic: " not in background
+    assert "message: safeBrowserFailure.message" in background
     assert "ytd-watch-metadata ytd-text-inline-expander#description-inline-expander #expand" in background
     assert "findShowTranscriptButton" in background
     assert "findPanelScroller" in background
@@ -239,10 +243,10 @@ def test_modern_panel_discovery_diagnostic_survives_the_exact_track_failure_hand
     background = BACKGROUND.read_text(encoding="utf-8")
 
     assert "browser_diagnostic: panelCapture.browser_diagnostic || null" in background
-    assert "error.browserDiagnostic = capture?.browser_diagnostic || null" in background
-    assert "browser_diagnostic: browserError?.browserDiagnostic || null" in background
-    assert "browser_diagnostic: browserFailure?.browser_diagnostic || null" in background
+    assert "error.browserDiagnostic = (" in background
+    assert "capture?.browser_diagnostic" in background
     assert "browser_diagnostic: browserFailure" in background
+    assert "browser_diagnostic: safeBrowserFailure.browserDiagnostic" not in background
 
 
 @pytest.mark.unit
