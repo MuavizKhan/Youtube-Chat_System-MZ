@@ -663,7 +663,7 @@ def test_no_caption_track_failure_is_safe_and_exact_track_request_fails_closed(
                 page.wait_for_function(
                     """() => {
                         const status = document.querySelector("#index-status");
-                        return status && /NO_CAPTION_TRACKS|requested browser caption track/i.test(
+                        return status && /REQUESTED_CAPTION_TRACK_NOT_FOUND|requested browser caption track/i.test(
                             status.textContent || ""
                         );
                     }""",
@@ -671,8 +671,8 @@ def test_no_caption_track_failure_is_safe_and_exact_track_request_fails_closed(
                 )
 
                 visible_status = page.locator("#index-status").inner_text()
-                assert "NO_CAPTION_TRACKS" in visible_status
-                assert "Choose a video with captions and retry" in visible_status
+                assert "REQUESTED_CAPTION_TRACK_NOT_FOUND" in visible_status
+                assert "does not expose the requested language and caption type" in visible_status
                 assert "C:\\Users" not in visible_status
                 assert "Bearer " not in visible_status
                 assert "traceback" not in visible_status.lower()
