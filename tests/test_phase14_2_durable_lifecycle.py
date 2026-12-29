@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 import time
 
 import pytest
 
+from Backend.rag_system import index_service
+from Backend.rag_system.indexing import IndexAction, IndexState
 from Backend.rag_system.index_jobs import (
     JOB_BUILDING,
     JOB_QUEUED,
@@ -182,3 +186,252 @@ def test_backend_startup_recovery_dispatches_expired_browser_index_job(
     assert recovered.browser_transcript_fingerprint == "e" * 64
     assert [job.job_id for job in dispatched] == [original.job_id]
 
+
+
+
+@pytest.mark.unit
+def test_identical_active_browser_revision_keeps_one_durable_job(tmp_path):
+    store = IndexJobStore(tmp_path / "identical_revision.sqlite3")
+    first = store.enqueue_browser_transcript(
+        VIDEO_ID,
+        action="create",
+        fingerprint="1" * 64,
+    )
+    duplicate = store.enqueue_browser_transcript(
+        VIDEO_ID,
+        action="create",
+        fingerprint="1" * 64,
+    )
+
+    assert duplicate.job_id == first.job_id
+    assert duplicate.status == JOB_QUEUED
+    assert duplicate.browser_transcript_fingerprint == "1" * 64
+    assert store.get(VIDEO_ID).job_id == first.job_id
+
+
+@pytest.mark.unit
+def test_changed_browser_revision_after_ready_queues_a_new_rebuild(tmp_path):
+    store = IndexJobStore(tmp_path / "changed_after_ready.sqlite3")
+    first = store.enqueue_browser_transcript(
+        VIDEO_ID,
+        action="create",
+        fingerprint="2" * 64,
+    )
+    claimed = store.claim(VIDEO_ID, worker_id="first-worker")
+
+    assert claimed is not None
+    assert store.mark_ready(
+        first.job_id,
+        worker_id="first-worker",
+        action="create",
+        indexed_transcript_fingerprint="2" * 64,
+    )
+
+    rebuild = store.enqueue_browser_transcript(
+        VIDEO_ID,
+        action="rebuild",
+        fingerprint="3" * 64,
+    )
+
+    assert rebuild.job_id != first.job_id
+    assert rebuild.status == JOB_QUEUED
+    assert rebuild.action == "rebuild"
+    assert rebuild.attempt == 0
+    assert rebuild.browser_transcript_fingerprint == "3" * 64
+
+
+@pytest.mark.unit
+def test_sqlite_worker_reconciles_new_browser_revision_before_ready(
+    tmp_path,
+    monkeypatch,
+):
+    database = tmp_path / "worker_revision_convergence.sqlite3"
+    store = IndexJobStore(database, lease_seconds=60)
+    old_fingerprint = "4" * 64
+    new_fingerprint = "5" * 64
+    queued = store.enqueue_browser_transcript(
+        VIDEO_ID,
+        action="create",
+        fingerprint=old_fingerprint,
+    )
+
+    build_calls = []
+    provenance = {
+        "source": "youtube_browser_captions",
+        "fingerprint": old_fingerprint,
+    }
+
+    def build(_video_id, languages=None, force_rebuild=False):
+        build_calls.append(force_rebuild)
+        if len(build_calls) == 1:
+            revised = store.enqueue_browser_transcript(
+                VIDEO_ID,
+                action="rebuild",
+                fingerprint=new_fingerprint,
+            )
+            assert revised.job_id == queued.job_id
+            assert revised.status == JOB_BUILDING
+        else:
+            provenance["fingerprint"] = new_fingerprint
+        return object(), IndexAction.CREATE
+
+    monkeypatch.setattr(index_service, "_JOB_STORE", store)
+    monkeypatch.setattr(index_service, "_WORKER_ID", "phase14-2-revision-worker")
+    monkeypatch.setattr(index_service, "ensure_index_with_action", build)
+    monkeypatch.setattr(
+        index_service,
+        "get_index_state",
+        lambda _video_id: IndexState.VALID,
+    )
+    monkeypatch.setattr(
+        index_service,
+        "get_index_transcript_provenance",
+        lambda _video_id: dict(provenance),
+    )
+
+    index_service._run_index_job(VIDEO_ID)
+
+    finished = store.get(VIDEO_ID)
+    assert build_calls == [False, True]
+    assert finished is not None
+    assert finished.job_id == queued.job_id
+    assert finished.status == JOB_READY
+    assert finished.browser_transcript_fingerprint == new_fingerprint
+
+
+@pytest.mark.unit
+def test_killed_worker_process_recovers_same_sqlite_job_after_restart(
+    tmp_path,
+    monkeypatch,
+):
+    database = tmp_path / "killed_worker.sqlite3"
+    marker = tmp_path / "worker-claimed.json"
+    original_fingerprint = "6" * 64
+    store = IndexJobStore(database, lease_seconds=60)
+    queued = store.enqueue_browser_transcript(
+        VIDEO_ID,
+        action="create",
+        fingerprint=original_fingerprint,
+    )
+
+    child_script = r"""
+import json
+import sys
+import time
+from pathlib import Path
+from Backend.rag_system.index_jobs import IndexJobStore
+
+database_path, marker_path, video_id = sys.argv[1:4]
+store = IndexJobStore(database_path, lease_seconds=60)
+claimed = store.claim(video_id, worker_id="phase14-2-child-worker")
+if claimed is None:
+    raise SystemExit("child could not claim the queued index job")
+Path(marker_path).write_text(
+    json.dumps({
+        "job_id": claimed.job_id,
+        "fingerprint": claimed.browser_transcript_fingerprint,
+        "attempt": claimed.attempt,
+    }),
+    encoding="utf-8",
+)
+while True:
+    time.sleep(0.1)
+"""
+    repository_root = Path(__file__).resolve().parents[1]
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            child_script,
+            str(database),
+            str(marker),
+            VIDEO_ID,
+        ],
+        cwd=repository_root,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+    try:
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline and not marker.exists():
+            if process.poll() is not None:
+                stdout, stderr = process.communicate(timeout=2)
+                pytest.fail(
+                    "Worker subprocess exited before acquiring its lease. "
+                    f"stdout={stdout!r}; stderr={stderr!r}"
+                )
+            time.sleep(0.05)
+
+        assert marker.is_file(), "Worker subprocess did not reach the claimed-job boundary."
+        marker_payload = __import__("json").loads(marker.read_text(encoding="utf-8"))
+        assert marker_payload == {
+            "job_id": queued.job_id,
+            "fingerprint": original_fingerprint,
+            "attempt": 1,
+        }
+    finally:
+        if process.poll() is None:
+            process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+
+    restarted_store = IndexJobStore(database, lease_seconds=60)
+    still_building = restarted_store.get(VIDEO_ID)
+    assert still_building is not None
+    assert still_building.status == JOB_BUILDING
+    assert still_building.job_id == queued.job_id
+    assert still_building.browser_transcript_fingerprint == original_fingerprint
+
+    # A fresh worker must not steal a lease that the killed process still has
+    # on record. Once the lease expires, startup recovery makes it dispatchable.
+    assert restarted_store.claim(
+        VIDEO_ID,
+        worker_id="premature-replacement",
+    ) is None
+    expired_at = time.time() - 1
+    with restarted_store._managed_connection() as connection:
+        connection.execute(
+            "UPDATE index_jobs SET lease_until = ?, updated_at = ? WHERE video_id = ?",
+            (expired_at, expired_at, VIDEO_ID),
+        )
+
+    dispatched = []
+    monkeypatch.setattr(index_service, "_JOB_STORE", restarted_store)
+    monkeypatch.setattr(
+        index_service,
+        "_dispatch_available_jobs",
+        lambda: dispatched.extend(restarted_store.list_queued(limit=8)),
+    )
+    index_service.recover_index_jobs()
+
+    assert [job.job_id for job in dispatched] == [queued.job_id]
+    recovered = restarted_store.get(VIDEO_ID)
+    assert recovered is not None
+    assert recovered.status == JOB_QUEUED
+    assert recovered.worker_id is None
+    assert recovered.browser_transcript_fingerprint == original_fingerprint
+
+    replacement = restarted_store.claim(
+        VIDEO_ID,
+        worker_id="phase14-2-replacement-worker",
+    )
+    assert replacement is not None
+    assert replacement.job_id == queued.job_id
+    assert replacement.status == JOB_BUILDING
+    assert replacement.attempt == 2
+    assert replacement.browser_transcript_fingerprint == original_fingerprint
+    assert restarted_store.mark_ready(
+        replacement.job_id,
+        worker_id="phase14-2-replacement-worker",
+        action="create",
+        indexed_transcript_fingerprint=original_fingerprint,
+    )
+    completed = restarted_store.get(VIDEO_ID)
+    assert completed is not None
+    assert completed.status == JOB_READY
+    assert completed.browser_transcript_fingerprint == original_fingerprint
