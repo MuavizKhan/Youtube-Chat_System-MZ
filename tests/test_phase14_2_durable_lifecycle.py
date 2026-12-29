@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -560,7 +561,7 @@ indexing._rename_directory_with_retry = block_after_staged_faiss_is_valid
 index_service._run_index_job(video_id)
 """
     repository_root = Path(__file__).resolve().parents[1]
-    child_environment = dict(__import__("os").environ)
+    child_environment = dict(os.environ)
     child_environment["INDEX_JOB_DB_PATH"] = str(database)
     process = subprocess.Popen(
         [
