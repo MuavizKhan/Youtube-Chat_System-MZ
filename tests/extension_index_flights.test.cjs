@@ -33,10 +33,22 @@ function deferred() {
     return { promise, resolve };
 }
 
+function extractTabCancellationFunction(source) {
+    const start = source.indexOf("function cancelIndexPreparationFlightsForTab(");
+    const end = source.indexOf(
+        "\n\nchrome.tabs.onRemoved.addListener",
+        start
+    );
+    assert.notEqual(start, -1, "The tab-removal cancellation handler must exist.");
+    assert.ok(end > start, "The tab-removal handler must end before listener registration.");
+    return source.slice(start, end);
+}
+
 function createHarness() {
     const calls = [];
     const sandbox = {
         indexPreparationFlights: new Map(),
+        indexPreparationFlightStates: new Map(),
         resolveCaptionCapturePreferences(_pageUrl, preferences) {
             return {
                 valid: true,
@@ -71,10 +83,19 @@ function createHarness() {
         sandbox,
         { filename: "background-dispatcher-under-test.js" }
     );
+    const cancellationSource = extractTabCancellationFunction(BACKGROUND_SOURCE);
+    vm.runInNewContext(
+        cancellationSource +
+            "\nthis.cancelIndexPreparationFlightsForTab = cancelIndexPreparationFlightsForTab;",
+        sandbox,
+        { filename: "background-tab-cancellation-under-test.js" }
+    );
 
     return {
         calls,
         flights: sandbox.indexPreparationFlights,
+        flightStates: sandbox.indexPreparationFlightStates,
+        cancelForTab: sandbox.cancelIndexPreparationFlightsForTab,
         dispatch: sandbox.dispatchIndexPreparation
     };
 }
@@ -175,6 +196,54 @@ test("a navigation failure in one tab does not poison another tab's same-video c
     assert.equal(tab202.value.state, "queued");
     assert.equal(harness.flights.size, 0);
 });
+
+test("closing one tab cancels only its own in-flight preparation flight", async () => {
+    const harness = createHarness();
+    const responses = [];
+
+    dispatch(harness, {
+        videoId: VIDEO_ID,
+        tabId: 101,
+        preferences: EXACT_TRACK,
+        onResponse: (value) => responses.push({ tabId: 101, value })
+    });
+    dispatch(harness, {
+        videoId: VIDEO_ID,
+        tabId: 202,
+        preferences: EXACT_TRACK,
+        onResponse: (value) => responses.push({ tabId: 202, value })
+    });
+
+    assert.equal(harness.flights.size, 2);
+    assert.equal(harness.flightStates.size, 2);
+
+    harness.cancelForTab(101);
+    await flushMicrotasks();
+
+    assert.equal(harness.flights.size, 1);
+    assert.equal(harness.flightStates.size, 1);
+    assert.deepEqual(
+        Array.from(harness.flightStates.values()).map((state) => state.tabId),
+        [202]
+    );
+    const closedTabResponse = responses.find((item) => item.tabId === 101);
+    assert.equal(closedTabResponse.value.success, false);
+    assert.equal(closedTabResponse.value.error_code, "BROWSER_TAB_CLOSED");
+
+    // The surviving tab's original promise remains pending and can complete normally.
+    harness.calls.find((call) => call.tabId === 202).complete({
+        success: true,
+        state: "queued"
+    });
+    await flushMicrotasks();
+
+    const survivingTabResponse = responses.find((item) => item.tabId === 202);
+    assert.equal(survivingTabResponse.value.success, true);
+    assert.equal(survivingTabResponse.value.state, "queued");
+    assert.equal(harness.flights.size, 0);
+    assert.equal(harness.flightStates.size, 0);
+});
+
 
 test("different videos or track preferences never share an in-flight capture", () => {
     const harness = createHarness();
