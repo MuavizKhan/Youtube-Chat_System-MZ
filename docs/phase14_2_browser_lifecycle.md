@@ -94,7 +94,7 @@ If the process is forcibly interrupted and hidden backups remain, keep the Phase
 
 ## Live smoke procedure (Windows PowerShell)
 
-Use a fresh namespace for each independent run. The first-run namespace is shown below; for a later run use a new suffix such as phase14-2-browser-lifecycle-20261228-r2. Set the same namespace and model in both terminals.
+Use a distinct namespace for deterministic regression tests and for every live smoke run. The test namespace is disposable test state; the live namespace must be empty before the backend starts. Set the same live namespace in the backend and smoke-runner terminals only. Never reuse a namespace that already contains an index or job database, and never delete an existing index to make a smoke run pass.
 
 ### Terminal 1 — dedicated backend
 
@@ -102,7 +102,14 @@ Use a fresh namespace for each independent run. The first-run namespace is shown
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath "C:\Users\Muaviz Khan\OneDrive\Desktop\All Projects\Youtube_Video_ChatSystem"
 
-$env:RAG_INDEX_NAMESPACE = "phase14-2-browser-lifecycle-20261227"
+$liveNamespace = "phase14-2-browser-lifecycle-20261229-r4"
+$vectorRoot = Join-Path $PWD "Backend\rag_system\vector_stores\experiments\$liveNamespace"
+$jobDatabase = Join-Path $PWD "Backend\rag_system\index_jobs_$liveNamespace.sqlite3"
+if ((Test-Path -LiteralPath $vectorRoot) -or (Test-Path -LiteralPath $jobDatabase)) {
+    throw "The live namespace is already present. Choose a new suffix (r5, r6, ...) without deleting existing evidence."
+}
+Remove-Item Env:INDEX_JOB_DB_PATH -ErrorAction SilentlyContinue
+$env:RAG_INDEX_NAMESPACE = $liveNamespace
 $env:HF_EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 $env:RATELIMIT_LIMIT = "60/minute"
 
@@ -117,7 +124,10 @@ The higher rate limit is local test-server configuration only; it is not a produ
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath "C:\Users\Muaviz Khan\OneDrive\Desktop\All Projects\Youtube_Video_ChatSystem"
 
-$env:RAG_INDEX_NAMESPACE = "phase14-2-browser-lifecycle-20261227"
+$liveNamespace = "phase14-2-browser-lifecycle-20261229-r4"
+$testNamespace = "phase14-2-browser-lifecycle-tests-20261229"
+Remove-Item Env:INDEX_JOB_DB_PATH -ErrorAction SilentlyContinue
+$env:RAG_INDEX_NAMESPACE = $testNamespace
 $env:HF_EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 $env:RATELIMIT_LIMIT = "60/minute"
 
@@ -125,6 +135,9 @@ $env:RATELIMIT_LIMIT = "60/minute"
 if ($LASTEXITCODE -ne 0) {
     throw "Phase 14.2 focused smoke-runner regressions failed."
 }
+
+Remove-Item Env:INDEX_JOB_DB_PATH -ErrorAction SilentlyContinue
+$env:RAG_INDEX_NAMESPACE = $liveNamespace
 
 .\.venv\Scripts\python.exe scripts/phase14_2_browser_lifecycle_smoke.py --timeout-seconds 600 --poll-interval-seconds 1
 if ($LASTEXITCODE -ne 0) {
@@ -134,12 +147,20 @@ if ($LASTEXITCODE -ne 0) {
 
 The runner refuses to reuse a namespace that already contains either smoke video index. Use a new suffix rather than deleting prior evidence or reusing an occupied namespace. Preserve every timestamped report, including failed attempts.
 
+
+
+### Live r3 namespace-collision diagnostic — 2026-12-29
+
+The attempted r3 run is preserved at `evaluation_reports/phase14_2_browser_lifecycle_smoke_20261229-123009_51c21830.json`. It stopped during runner preflight with `quality_passed=false`, zero cases, and zero failed cases because `sCiG6rlk2Bc` already had a directory at `VECTOR_STORE_ROOT / video_id` inside `phase14-2-browser-lifecycle-20261229-r3`. In `_run()`, this check occurs before Chromium launch and before the runner snapshots either staged transcript; this report is a namespace-collision diagnostic, not a caption/indexing attempt or a product failure. The run reported no pending stage restore.
+
+The runner's fail-closed check is intentional. Preserve the r3 directory and report; do not delete or reuse them. The five focused pytest modules in the recorded command do not reference either live smoke video ID, so the available source does not attribute the existing English index to that test command. The local logs do not establish which earlier process populated r3.
+
 ### Restore after forced interruption
 
 Run recovery without launching another Chromium capture. Use the exact namespace that created the hidden backup, not a newer run suffix:
 
 ```powershell
-$env:RAG_INDEX_NAMESPACE = "phase14-2-browser-lifecycle-20261227"
+$env:RAG_INDEX_NAMESPACE = "phase14-2-browser-lifecycle-20261229-r4"
 $env:HF_EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 .\.venv\Scripts\python.exe scripts/phase14_2_browser_lifecycle_smoke.py --restore-staged-backups
 ```
