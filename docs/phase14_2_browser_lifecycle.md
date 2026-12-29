@@ -2,8 +2,9 @@
 
 **Tracking issue:** [#201](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/201)  
 **Merged prerequisite:** PR #204 — tab-scoped browser preparation flights  
-**Implementation slices:** PR #206 (deterministic browser/SQLite regression tests) and PR #205 (live YouTube-to-index smoke)  
-**Status:** In progress. The two PRs are complementary evidence layers; neither alone closes issue #201.
+**Merged foundation:** PRs #205, #206, #209, #210 and #211.  
+**Single completion PR:** [#212](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/pull/212) — all remaining Phase 14.2 revisions stay in this umbrella PR.  
+**Status:** In progress. The successful r2 live smoke is accepted baseline; see [final acceptance tracker](phase14_2_final_acceptance.md) for the four remaining gates and evidence boundaries.
 
 ## Purpose and evidence boundaries
 
@@ -147,17 +148,21 @@ The runner checks every related backend job and restores only when the job is re
 
 ## Current acceptance evidence and remaining work
 
-| Area | Evidence provided by these slices | Still required for issue #201 |
-|---|---|---|
-| Same-video, two-tab navigation isolation | Existing PR #204 Node flight regression; PR #206 real Chromium + actual FastAPI upload fixture | Latest-head CI pass and broader tab/page lifecycle cases |
-| Distinct acquisition routes and exact tracks | PR #205 live runner for English generated timed-text and Hindi publisher-uploaded panel tracks | Execute the live smoke and preserve its report |
-| Persisted provenance and index reuse | PR #205 runner checks metadata/fingerprint and repeat-index file hashes | Execute the live smoke against the isolated local backend |
-| Durable SQLite lease/revision behavior | PR #206 deterministic store-level tests | Real worker interruption/restart during staging, embedding, FAISS persistence and readiness finalization |
-| Different-video and concurrent work | Existing unit coverage for portions of the flight-key behavior | Real-browser different-video tabs, active-tab switching and changed-fingerprint concurrent rebuild convergence |
-| Extension/page lifecycle | The first deterministic same-video SPA navigation race | Delayed player/panel controls, page reload/close, extension service-worker suspension/restart and update races |
-| Failure UX and safe diagnostics | Runner diagnostic redaction tests and fail-closed exact-track behavior | Full stable-code/actionable-message matrix for disabled/no captions, unsupported language, unavailable video, timeouts, HTTP 429, upload and worker failures |
+The successful r2 live report is preserved as `evaluation_reports/phase14_2_browser_lifecycle_smoke_20261229-043027_aa8575b3.json`. It passed the English timed-text and Hindi transcript-panel live indexing cases, including repeat `ready/reuse`, unchanged original staged files and completed stage restoration. Main CI after PR #211 passed on `2f4e23d0388ec321bb9e3e8af078ed862d7ca55a`.
 
-The two PRs are enabling implementation and evidence tools, not a declaration that all acceptance criteria have passed. Keep issue #201 open until the live smoke report and the remaining browser, durable-worker and failure-UX criteria are reviewed against the issue.
+All new Phase 14.2 changes below are being developed in the single umbrella PR #212. Do not open a separate Phase 14.2 PR for an individual follow-up.
+
+| Area | New PR #212 evidence | Remaining acceptance work |
+|---|---|---|
+| Same-video navigation isolation | Existing Node dispatcher regression; existing real Chromium same-video + FastAPI upload test; r2 live same-video tab A navigation / tab B success | Latest umbrella-PR CI and remaining page/service-worker lifecycle cases |
+| Different-video tab isolation | New Playwright test uses two different IDs and distinct caption payloads, delays one request, then asserts exact independent uploads/fingerprints at the real FastAPI route | Exact-head CI and local Windows execution |
+| Fingerprint convergence | New SQLite tests cover identical active revision coalescing, post-ready changed fingerprint queueing a rebuild, and in-flight revision reconciliation before readiness | Exact-head CI; inspect any race exposed by the test suite |
+| Durable process recovery | New child-process test kills the actual index worker inside an injected build boundary, then verifies durable lease recovery and a replacement attempt | Exact-head CI; this is not an actual embedding/FAISS persistence crash test |
+| Real indexing/provenance | r2 live test used real SentenceTransformers embeddings and FAISS; repeat requests reused indexes | Any new persistence-changing fix needs a fresh isolated Windows namespace/report |
+| Failure UX / diagnostic safety | New safe browser-capture error mapping; new Node test proves local paths, tokens and raw diagnostic text are not appended to public error/UI descriptions | Full browser-visible negative matrix for captions disabled/missing, unavailable video, route/timeout, backend/upload and worker errors |
+| Extension lifecycle | Existing same-video race and new different-video concurrency regression | Delayed player/panel UI, page close/reload, service-worker suspension/restart/update scenarios where deterministic |
+
+The new umbrella-PR CI was still running at the time of this update. No completion claim is made until exact-head CI and remaining local/live evidence are reviewed. Keep issue #201 open until every applicable acceptance item is satisfied.
 
 ## Guardrails
 
