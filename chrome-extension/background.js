@@ -4341,9 +4341,18 @@ function dispatchIndexPreparation(videoId, tabId, pageUrl, messagePreferences, s
         pending.then(clearFlight, clearFlight);
     }
 
+    const responseFlightState = indexPreparationFlightStates.get(flightKey);
     pending.then(
-        (result) => sendResponse(withExtensionBuildInfo(result)),
+        (result) => {
+            if (responseFlightState?.cancelled) {
+                return;
+            }
+            sendResponse(withExtensionBuildInfo(result));
+        },
         (error) => {
+            if (responseFlightState?.cancelled) {
+                return;
+            }
             const safeError = buildBrowserCaptureError({
                 code: error?.errorCode
             });
