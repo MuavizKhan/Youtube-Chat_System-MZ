@@ -3,7 +3,7 @@
 **Tracking issue:** [#201](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/201)  
 **Single umbrella PR:** [Phase 14.2: complete lifecycle acceptance matrix](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/pull/212)  
 **Branch:** `phase/14-2-final-acceptance-20261229`  
-**Status:** In progress — r2 live smoke is accepted baseline; remaining gates below are open.
+**Status:** In progress — r2 live smoke is accepted baseline; A–D regression implementation has been added on this branch and awaits exact-head CI/local validation. Live FAISS interruption evidence and broader negative-UX coverage remain open.
 
 This document is the source of truth for the remaining Phase 14.2 work. All implementation, regression tests, corrections and documentation updates for Issue #201 stay in the single umbrella PR above. Do not open separate PRs for individual Phase 14.2 findings while that PR is open.
 
@@ -44,7 +44,7 @@ Required deterministic browser assertions:
 
 Also cover inverse navigation order and tab closure while pending where the harness can make the race deterministic.
 
-**Evidence:** CI Playwright test plus report/assertions that retain both tab outcomes. No live YouTube dependency in CI.
+**Implementation added to PR #212:** `test_different_video_tabs_upload_only_their_own_transcript_identity` launches the real unpacked extension in Chromium, uses two distinct YouTube-origin fixtures with different captions and overlapping timed-text requests, and asserts both exact FastAPI uploads, video IDs, route/track identity and independently recomputed fingerprints. It asserts no server fallback. **Pending:** exact-head CI and local Windows execution of the Playwright test.
 
 ### B — Fingerprint and revision convergence
 
@@ -59,7 +59,7 @@ Required deterministic assertions:
 
 Retain the existing test proving the readiness compare-and-swap rejects a stale fingerprint; add service-level convergence and API-contract coverage where missing.
 
-**Evidence:** deterministic SQLite/service tests. Keep the live r2 report separate and do not overwrite its namespace or report.
+**Implementation added to PR #212:** tests cover identical active fingerprint job coalescing, a changed fingerprint after ready queueing a new rebuild, and worker reconciliation when a new browser revision arrives during a build. The existing stale-readiness compare-and-swap regression remains. **Pending:** exact-head CI and any additional service/API race discovered by those tests. r2 remains immutable.
 
 ### C — Durable interruption and restart
 
@@ -75,7 +75,7 @@ Required assertions:
 
 Where practical, exercise the real worker service using injected deterministic build boundaries. Keep Windows directory publication and recovery protections fail-closed. Do not delete original stage backups or index backup directories to make a test pass.
 
-**Evidence:** process-level regression test and exact-head CI. Any actual local embedding/FAISS interruption must use a fresh namespace and preserve the full report/logs.
+**Implementation added to PR #212:** `test_killed_worker_process_recovers_same_sqlite_job_after_restart` starts a child process running the real `_run_index_job`, blocks inside the worker build boundary, forcibly terminates that process, then verifies SQLite state survives, a live lease is not stolen, expired-lease recovery redispatches the same job, and a replacement worker can mark the matching fingerprint ready. The build function is injected; this does **not** kill a process during real model embedding or FAISS directory publication. **Still required:** exact-head CI and, if the acceptance review requires physical persistence-boundary proof, a separate fresh-namespace local Windows interruption run with a preserved diagnostic report.
 
 ### D — Failure taxonomy and extension UX
 
@@ -101,7 +101,7 @@ For each scenario assert:
 
 Do not weaken the existing generic backend error redaction. Browser diagnostics may be preserved in restricted test/report fields but must not leak into ordinary user-visible UI.
 
-**Evidence:** parameterized backend/extension tests and browser-level UI assertions for representative capture, upload and index failure states.
+**Implementation added to PR #212:** `buildBrowserCaptureError` maps known capture failures to actionable safe messages, normalizes unknown codes, and retains structured browser diagnostics separately. The former raw `JSON.stringify(browser_diagnostic)` append was removed. A new Node regression verifies local paths, bearer credentials, raw provider responses and tracebacks do not appear in public errors or the content-script diagnostic description. CI now runs this test. **Still required:** full negative-path browser/UI matrix (disabled/no captions, unavailable video, timed-text/panel errors, timeout, backend/upload failure and worker failure), with stable codes and actionable visible messages.
 
 ## Global guardrails
 
@@ -115,10 +115,10 @@ Do not weaken the existing generic backend error redaction. Browser diagnostics 
 
 ## Completion / closure checklist
 
-- [ ] A — Cross-video tab isolation passes deterministic Chromium/HTTP integration tests.
-- [ ] B — Identical reuse and changed-fingerprint convergence pass deterministic service/SQLite tests.
-- [ ] C — Abrupt worker-process interruption/restart and lease recovery pass.
-- [ ] D — Failure-code and safe extension-UX matrix passes.
+- [ ] A — Cross-video tab isolation passes deterministic Chromium/HTTP integration tests and local Windows execution.
+- [ ] B — Identical reuse and changed-fingerprint convergence pass deterministic service/SQLite tests and exact-head CI.
+- [ ] C — Abrupt worker-process interruption/restart and lease recovery pass; real embedding/FAISS interruption evidence is separately reviewed or explicitly scoped out.
+- [ ] D — Full failure-code and safe extension-UX matrix passes through browser/extension-visible states.
 - [ ] Full backend CI and real Chromium lifecycle CI pass on the final umbrella-PR head.
 - [ ] Fresh-namespace local Windows verification is run for any changes that affect actual indexing/persistence/recovery; every report is preserved.
 - [ ] Phase 14.2 runbook and roadmap reflect the final evidence and limitations.
