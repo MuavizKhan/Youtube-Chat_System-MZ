@@ -686,6 +686,16 @@ function buildBrowserCaptureError(capture) {
         : "BROWSER_CAPTURE_FAILED";
 
     const publicMessages = {
+        NO_CAPTION_TRACKS:
+            "No usable YouTube caption track was exposed for this video. Choose a video with captions and retry.",
+        REQUESTED_CAPTION_TRACK_NOT_FOUND:
+            "This video does not expose the requested language and caption type. Choose a video with that exact caption track and retry.",
+        TRANSCRIPT_PANEL_NOT_FOUND:
+            "The YouTube transcript panel was unavailable. Retry once or use a video with an accessible caption track.",
+        CAPTION_FETCH_FAILED:
+            "YouTube did not return the selected caption track. Retry once or choose another video.",
+        BROWSER_CAPTURE_TIMEOUT:
+            "Caption capture took too long. Retry once; if the problem continues, choose another video.",
         VIDEO_CHANGED:
             "The YouTube video changed during caption capture. Return to the intended video and retry.",
         REQUESTED_CAPTION_TRACK_AMBIGUOUS:
