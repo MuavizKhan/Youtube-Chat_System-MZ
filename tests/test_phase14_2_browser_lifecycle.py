@@ -1011,6 +1011,15 @@ def test_closing_tab_during_pending_capture_does_not_poison_surviving_video_tab(
                 # its timed-text request is still delayed; the other tab must finish.
                 closed_tab.close()
 
+                # Tab A's own service-worker flight must be removed promptly,
+                # while Tab B remains the only pending preparation.
+                cancellation_deadline = time.monotonic() + 2
+                while time.monotonic() < cancellation_deadline:
+                    if service_worker.evaluate("() => indexPreparationFlights.size") == 1:
+                        break
+                    surviving_tab.wait_for_timeout(50)
+                assert service_worker.evaluate("() => indexPreparationFlights.size") == 1
+
                 deadline = time.monotonic() + 20
                 while time.monotonic() < deadline:
                     with backend["lock"]:
