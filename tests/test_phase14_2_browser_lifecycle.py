@@ -1072,8 +1072,22 @@ def test_closing_tab_during_pending_capture_does_not_poison_surviving_video_tab(
         "timed_text_status",
         "playability_status",
         "capture_timeout_ms",
+        "captions_disabled",
+        "include_incomplete_transcript_panel",
     ),
     [
+        (
+            "captions_disabled",
+            "youtube_player_timedtext",
+            "TRANSCRIPTS_DISABLED",
+            "This video has captions disabled",
+            0,
+            200,
+            "OK",
+            None,
+            True,
+            False,
+        ),
         (
             "unavailable_video",
             "youtube_player_timedtext",
@@ -1083,6 +1097,8 @@ def test_closing_tab_during_pending_capture_does_not_poison_surviving_video_tab(
             200,
             "ERROR",
             None,
+            False,
+            False,
         ),
         (
             "timedtext_route_unavailable",
@@ -1093,16 +1109,20 @@ def test_closing_tab_during_pending_capture_does_not_poison_surviving_video_tab(
             503,
             "OK",
             None,
+            False,
+            False,
         ),
         (
-            "transcript_panel_unavailable",
+            "transcript_panel_incomplete",
             "youtube_transcript_panel",
-            "NO_TRANSCRIPT_CONTROL",
-            "did not expose a transcript control",
+            "TRANSCRIPT_PANEL_INCOMPLETE",
+            "did not expose a complete transcript",
             0,
             200,
             "OK",
             None,
+            False,
+            True,
         ),
         (
             "browser_capture_timeout",
@@ -1113,6 +1133,8 @@ def test_closing_tab_during_pending_capture_does_not_poison_surviving_video_tab(
             200,
             "OK",
             150,
+            False,
+            False,
         ),
     ],
 )
@@ -1125,6 +1147,8 @@ def test_browser_acquisition_failure_matrix_is_visible_and_fails_closed(
     timed_text_status,
     playability_status,
     capture_timeout_ms,
+    captions_disabled,
+    include_incomplete_transcript_panel,
     tmp_path,
     monkeypatch,
 ):
@@ -1148,6 +1172,8 @@ def test_browser_acquisition_failure_matrix_is_visible_and_fails_closed(
                     capture_delay_ms=capture_delay_ms,
                     playability_status=playability_status,
                     timed_text_status=timed_text_status,
+                    captions_disabled=captions_disabled,
+                    include_incomplete_transcript_panel=include_incomplete_transcript_panel,
                 )
                 page.goto(
                     _capture_url(VIDEO_ID, acquisition_method=acquisition_method),
