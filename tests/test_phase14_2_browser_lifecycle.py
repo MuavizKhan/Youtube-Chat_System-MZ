@@ -1131,6 +1131,18 @@ def test_closing_tab_during_pending_capture_does_not_poison_surviving_video_tab(
             False,
         ),
         (
+            "transcript_panel_unavailable",
+            "youtube_transcript_panel",
+            "NO_TRANSCRIPT_CONTROL",
+            "did not expose a transcript control",
+            0,
+            200,
+            "OK",
+            None,
+            False,
+            False,
+        ),
+        (
             "transcript_panel_incomplete",
             "youtube_transcript_panel",
             "TRANSCRIPT_PANEL_INCOMPLETE",
