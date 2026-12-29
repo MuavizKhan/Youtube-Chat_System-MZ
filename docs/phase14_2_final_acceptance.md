@@ -3,7 +3,7 @@
 **Tracking issue:** [#201](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/201)  
 **Single umbrella PR:** [Phase 14.2: complete lifecycle acceptance matrix](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/pull/212)  
 **Branch:** `phase/14-2-final-acceptance-20261229`  
-**Status:** In progress — r2 live smoke is accepted baseline; A–D regression implementation has been added on this branch and awaits exact-head CI/local validation. PR #212's extension identity is `1.5.27` / `phase14-2-final-acceptance-20261229-r1` so local reloads and reports can distinguish it from r2's `1.5.26` build.
+**Status:** In progress — r2 live smoke is the accepted baseline. Source-code head `91b572290e94608b63eeba34cadcc9be18610d91` passed exact-head CI and Windows full/focused/Node validation. The r3 attempt was a zero-case namespace-collision preflight; a fresh r4 live smoke remains pending. The explicit pending-tab-close case and the full browser-visible failure matrix are still open. PR #212's extension identity is `1.5.27` / `phase14-2-final-acceptance-20261229-r1` so local reloads and reports can distinguish it from r2's `1.5.26` build.
 
 This document is the source of truth for the remaining Phase 14.2 work. All implementation, regression tests, corrections and documentation updates for Issue #201 stay in the single umbrella PR above. Do not open separate PRs for individual Phase 14.2 findings while that PR is open.
 
@@ -41,6 +41,8 @@ This is a namespace-collision diagnostic, not evidence of failure in caption acq
 
 Main CI run [#52349498830](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52349498830) passed both the backend test job and the Real Chromium extension lifecycle job on merge commit `2f4e23d0388ec321bb9e3e8af078ed862d7ca55a`.
 
+PR #212 exact-source-head CI run [#52502050960](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52502050960) also passed both the backend and Real Chromium jobs on code head `91b572290e94608b63eeba34cadcc9be18610d91`. The subsequent commits recorded here are documentation-only; the workflow is being re-evaluated on the updated PR head.
+
 ## Remaining acceptance tracks
 
 ### A — Cross-video tab isolation
@@ -57,7 +59,7 @@ Required deterministic browser assertions:
 
 Also cover inverse navigation order and tab closure while pending where the harness can make the race deterministic.
 
-**Implementation added to PR #212:** `test_different_video_tabs_upload_only_their_own_transcript_identity` and `test_different_video_tab_navigation_does_not_poison_surviving_tab` launches the real unpacked extension in Chromium, uses two distinct YouTube-origin fixtures with different captions and overlapping timed-text requests, and asserts both exact FastAPI uploads, video IDs, route/track identity and independently recomputed fingerprints. It asserts no server fallback. **Pending:** exact-head CI and local Windows execution of the Playwright test.
+**Implementation added to PR #212:** `test_different_video_tabs_upload_only_their_own_transcript_identity` and `test_different_video_tab_navigation_does_not_poison_surviving_tab` launch the real unpacked extension in Chromium, use two distinct YouTube-origin fixtures with different captions and overlapping timed-text requests, and assert both exact FastAPI uploads, video IDs, route/track identity and independently recomputed fingerprints. They assert no server fallback. **Verified:** exact-source-head CI run #52502050960 passed, and the focused Windows lifecycle set passed 53 tests with the Playwright/Chromium cases executed. **Still pending:** explicit tab closure while a capture is pending.
 
 ### B — Fingerprint and revision convergence
 
@@ -72,7 +74,7 @@ Required deterministic assertions:
 
 Retain the existing test proving the readiness compare-and-swap rejects a stale fingerprint. PR #212 also adds service-level tests for identical ready-revision reuse without restaging/dispatch and a changed ready browser revision queuing a rebuild, alongside SQLite active-job coalescing and in-flight worker reconciliation.
 
-**Implementation added to PR #212:** tests cover identical active fingerprint job coalescing, identical already-ready browser revisions returning without restage/requeue, a changed fingerprint after ready queueing a new rebuild, and worker reconciliation when a new browser revision arrives during a build. The existing stale-readiness compare-and-swap regression remains. **Pending:** exact-head CI and any additional service/API race discovered by those tests. r2 remains immutable.
+**Implementation added to PR #212:** tests cover identical active fingerprint job coalescing, identical already-ready browser revisions returning without restage/requeue, a changed fingerprint after ready queueing a new rebuild, and worker reconciliation when a new browser revision arrives during a build. The existing stale-readiness compare-and-swap regression remains. **Verified:** exact-source-head CI run #52502050960 and local Windows full/focused suites passed; no additional race was exposed by these tests. r2 remains immutable.
 
 ### C — Durable interruption and restart
 
@@ -88,7 +90,7 @@ Required assertions:
 
 Where practical, exercise the real worker service using injected deterministic build boundaries. Keep Windows directory publication and recovery protections fail-closed. Do not delete original stage backups or index backup directories to make a test pass.
 
-**Implementation added to PR #212:** `test_killed_worker_process_recovers_same_sqlite_job_after_restart` kills the actual `_run_index_job` child process inside an injected worker-build boundary and verifies persisted SQLite lease recovery. A second parameterized subprocess regression kills the worker (1) inside a deterministic `embed_documents` boundary and (2) after actual FAISS `save_local` files plus metadata have validated in the staging directory but before the final publish rename. The replacement worker recovers the same job, re-embeds using deterministic test vectors, publishes a real FAISS directory, and verifies `ready`, valid index state and exact browser transcript fingerprint provenance. The embedding vectors are test doubles; this does not prove a process crash during the production Hugging Face model's own internal execution. **Pending:** exact-head CI and local Windows execution.
+**Implementation added to PR #212:** `test_killed_worker_process_recovers_same_sqlite_job_after_restart` kills the actual `_run_index_job` child process inside an injected worker-build boundary and verifies persisted SQLite lease recovery. A second parameterized subprocess regression kills the worker (1) inside a deterministic `embed_documents` boundary and (2) after actual FAISS `save_local` files plus metadata have validated in the staging directory but before the final publish rename. The replacement worker recovers the same job, re-embeds using deterministic test vectors, publishes a real FAISS directory, and verifies `ready`, valid index state and exact browser transcript fingerprint provenance. **Verified:** the three targeted subprocess recovery cases passed on local Windows; exact-source-head CI run #52502050960 also passed. The embedding vectors are test doubles, so this does not prove a process crash during the production Hugging Face model's own internal execution.
 
 ### D — Failure taxonomy and extension UX
 
@@ -129,8 +131,8 @@ Do not weaken the existing generic backend error redaction. Browser diagnostics 
 ## Completion / closure checklist
 
 - [ ] A — Cross-video tab isolation passes deterministic Chromium/HTTP integration tests and local Windows execution.
-- [ ] B — Identical reuse and changed-fingerprint convergence pass deterministic service/SQLite tests and exact-head CI.
-- [ ] C — Abrupt worker-process interruption/restart and lease recovery pass; real embedding/FAISS interruption evidence is separately reviewed or explicitly scoped out.
+- [x] B — Identical reuse and changed-fingerprint convergence pass deterministic service/SQLite tests and exact-source-head CI.
+- [x] C — Abrupt worker-process interruption/restart and lease recovery pass; embedding/FAISS fault injection uses deterministic embedding doubles and is explicitly scoped as such.
 - [ ] D — Full failure-code and safe extension-UX matrix passes through browser/extension-visible states.
 - [ ] Full backend CI and real Chromium lifecycle CI pass on the final umbrella-PR head.
 - [ ] Fresh-namespace local Windows verification is run for any changes that affect actual indexing/persistence/recovery; every report is preserved.
