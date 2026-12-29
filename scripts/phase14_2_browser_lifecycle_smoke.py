@@ -197,7 +197,8 @@ _SAFE_BROWSER_DIAGNOSTIC_KEYS = {
     "panel_language_evidence", "panel_segment_count", "panel_final_coverage",
     "panel_track_confirmed_by_dom", "track_identity_source", "panel_api",
     "parser_error_code", "track_validation", "panel_api_attempt",
-    "modern_panel_api", "diagnostic", "fallback", "status", "method",
+    "modern_panel_api", "browser_diagnostic", "diagnostic", "fallback",
+    "status", "stage", "code", "method",
     "video_id", "witness_video_matches", "witness_language_matches",
     "witness_variant_matches", "panel_language_matches", "panel_variant_matches",
     "witness_track_id_available", "response_track_matches_witness",
@@ -213,8 +214,8 @@ _SAFE_BROWSER_DIAGNOSTIC_KEYS = {
 }
 
 _SAFE_BROWSER_DIAGNOSTIC_NESTED_KEYS = {
-    "track_validation", "panel_api_attempt", "modern_panel_api", "diagnostic",
-    "player_selected_track", "player_selected_track_match", "requested_track",
+    "track_validation", "panel_api_attempt", "modern_panel_api",
+    "browser_diagnostic", "diagnostic", "player_selected_track", "player_selected_track_match", "requested_track",
     "panel_language_evidence", "panel_segment_counts",
 }
 
@@ -249,7 +250,7 @@ def _safe_browser_diagnostic_value(key: str, value: Any, depth: int = 0) -> Any:
             return value if re.fullmatch(r"[A-Za-z0-9-]{1,24}", value) else None
         if key in {"requested_generated"}:
             return None
-        if key in {"reason", "parser_error_code"}:
+        if key in {"reason", "parser_error_code", "code"}:
             pattern = r"[A-Za-z][A-Za-z0-9_]{0,119}"
             return value if re.fullmatch(pattern, value) else None
         if key in {"panel_language", "label"}:
@@ -262,7 +263,7 @@ def _safe_browser_diagnostic_value(key: str, value: Any, depth: int = 0) -> Any:
             } else None
         if key in {
             "source", "track_identity_source", "panel_track_identity_source",
-            "panel_dom_variant", "fallback", "status", "method",
+            "panel_dom_variant", "fallback", "status", "stage", "method",
         }:
             return value if re.fullmatch(r"[A-Za-z0-9_./-]{1,100}", value) else None
         if key in {"panel_target_id", "panel_data_target_id"}:
