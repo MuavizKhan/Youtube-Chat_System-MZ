@@ -126,6 +126,79 @@ def test_safe_preparation_diagnostic_drops_raw_and_untrusted_fields():
     assert "example.invalid" not in serialized
     assert "SECRET" not in serialized
 
+def test_safe_preparation_retains_track_mismatch_evidence_without_raw_payloads():
+    diagnostic = {
+        "preparation": {
+            "status": "failed",
+            "error_code": "TRANSCRIPT_PANEL_TRACK_MISMATCH",
+            "extension_version": "1.5.28",
+            "background_build_id": "phase14-2-final-acceptance-20261229-r2",
+            "browser_diagnostic": {
+                "reason": "modern_panel_selected_track_mismatch",
+                "requested_language": "hi",
+                "requested_generated": False,
+                "requested_track_vss_id": ".hi",
+                "selected_track_vss_id": ".en",
+                "selected_track_evidence": [
+                    {
+                        "language_code": "en",
+                        "track_kind": "standard",
+                        "source": "selected_track_node",
+                    }
+                ],
+                "panel_api_attempt": {
+                    "reason": "modern_panel_selected_track_mismatch",
+                    "selected_track_vss_id": ".en",
+                    "request_body": {"secret": "DO_NOT_REPORT_SECRET"},
+                },
+                "track_validation": {
+                    "status": "failed",
+                    "witness_video_matches": True,
+                    "witness_language_matches": True,
+                    "witness_variant_matches": True,
+                    "ordered_text_alignment_matches": False,
+                    "panel_shingle_coverage": 0.91,
+                    "transcript_text": "DO_NOT_REPORT_TRANSCRIPT_SENTINEL",
+                },
+                "timedtext_url": "https://example.invalid/?pot=SECRET",
+                "cookies": "DO_NOT_REPORT_COOKIE",
+                "raw_response": "DO_NOT_REPORT_RAW_RESPONSE",
+            },
+            "transcript_text": "DO_NOT_REPORT_TRANSCRIPT_SENTINEL",
+        }
+    }
+
+    safe = smoke._safe_preparation(diagnostic)
+    serialized = json.dumps(safe)
+
+    assert safe["error_code"] == "TRANSCRIPT_PANEL_TRACK_MISMATCH"
+    assert safe["browser_diagnostic"]["reason"] == "modern_panel_selected_track_mismatch"
+    assert safe["browser_diagnostic"]["requested_language"] == "hi"
+    assert safe["browser_diagnostic"]["requested_generated"] is False
+    assert safe["browser_diagnostic"]["requested_track_vss_id"] == ".hi"
+    assert safe["browser_diagnostic"]["selected_track_vss_id"] == ".en"
+    assert safe["browser_diagnostic"]["selected_track_evidence"] == [
+        {
+            "language_code": "en",
+            "track_kind": "standard",
+            "source": "selected_track_node",
+        }
+    ]
+    assert safe["browser_diagnostic"]["track_validation"]["ordered_text_alignment_matches"] is False
+    assert safe["browser_diagnostic"]["track_validation"]["panel_shingle_coverage"] == 0.91
+    for forbidden in (
+        "DO_NOT_REPORT_SECRET",
+        "DO_NOT_REPORT_TRANSCRIPT_SENTINEL",
+        "DO_NOT_REPORT_COOKIE",
+        "DO_NOT_REPORT_RAW_RESPONSE",
+        "example.invalid",
+        "timedtext_url",
+        "request_body",
+        "raw_response",
+    ):
+        assert forbidden not in serialized
+
+
 def test_restore_pending_stage_backup_recovers_original_file(monkeypatch, tmp_path):
     video_id = "LmNoPqRsTuv"
     namespace = "phase14-2-browser-lifecycle-test1"
