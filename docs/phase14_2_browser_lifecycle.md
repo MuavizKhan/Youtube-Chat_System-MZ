@@ -4,7 +4,7 @@
 **Merged prerequisite:** PR #204 — tab-scoped browser preparation flights  
 **Merged foundation:** PRs #205, #206, #209, #210 and #211.  
 **Single completion PR:** [#212](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/pull/212) — all remaining Phase 14.2 revisions stay in this umbrella PR.  
-**Status:** In progress. The successful r2 live smoke is accepted baseline; see [final acceptance tracker](phase14_2_final_acceptance.md) for the four remaining gates and evidence boundaries.
+**Candidate extension identity in PR #212:** version `1.5.27`, background build `phase14-2-final-acceptance-20261229-r1`. **Status:** In progress. The successful r2 live smoke is accepted baseline; see [final acceptance tracker](phase14_2_final_acceptance.md) for the four remaining gates and evidence boundaries.
 
 ## Purpose and evidence boundaries
 
