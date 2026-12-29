@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from Backend.rag_system import browser_transcripts, index_service, indexing
+from Backend.rag_system import browser_transcripts, index_service, indexing, retrieval
 from Backend.rag_system.browser_transcripts import (
     BrowserTranscriptSubmission,
     fingerprint_browser_transcript,
@@ -477,6 +477,24 @@ def test_killed_worker_during_embedding_or_faiss_publication_recovers_valid_inde
         staged_root,
     )
     monkeypatch.setattr(indexing, "VECTOR_STORE_ROOT", vector_root)
+    monkeypatch.setattr(retrieval, "VECTOR_STORE_ROOT", vector_root)
+    retrieval.load_vector_store.cache_clear()
+
+    class DeterministicEmbeddings:
+        def embed_documents(self, texts):
+            return [
+                [1.0, float((index % 7) + 1), 0.5, 0.25]
+                for index, _text in enumerate(texts)
+            ]
+
+        def embed_query(self, _text):
+            return [1.0, 1.0, 0.5, 0.25]
+
+    monkeypatch.setattr(
+        retrieval,
+        "create_embedding_model",
+        lambda: DeterministicEmbeddings(),
+    )
     monkeypatch.setattr(
         indexing,
         "EMBEDDING_MODEL",
@@ -513,13 +531,15 @@ from pathlib import Path
 database_path, stage_root, vector_root, marker_path, video_id, interrupt_at = sys.argv[1:7]
 os.environ["INDEX_JOB_DB_PATH"] = database_path
 
-from Backend.rag_system import browser_transcripts, index_service, indexing
+from Backend.rag_system import browser_transcripts, index_service, indexing, retrieval
 from Backend.rag_system.index_jobs import IndexJobStore
 
 index_service._JOB_STORE = IndexJobStore(database_path, lease_seconds=60)
 index_service._WORKER_ID = "phase14-2-faiss-interruption-worker"
 browser_transcripts.BROWSER_TRANSCRIPT_DIRECTORY = Path(stage_root)
 indexing.VECTOR_STORE_ROOT = Path(vector_root)
+retrieval.VECTOR_STORE_ROOT = Path(vector_root)
+retrieval.load_vector_store.cache_clear()
 indexing.EMBEDDING_MODEL = "phase14-2-deterministic-test-embeddings"
 
 class DeterministicEmbeddings:
@@ -545,6 +565,7 @@ class DeterministicEmbeddings:
         return [1.0, 1.0, 0.5, 0.25]
 
 indexing.create_embedding_model = lambda: DeterministicEmbeddings()
+retrieval.create_embedding_model = lambda: DeterministicEmbeddings()
 original_rename = indexing._rename_directory_with_retry
 final_index_path = Path(vector_root) / video_id
 
@@ -690,6 +711,12 @@ index_service._run_index_job(video_id)
         "create_embedding_model",
         lambda: DeterministicEmbeddings(),
     )
+    monkeypatch.setattr(
+        retrieval,
+        "create_embedding_model",
+        lambda: DeterministicEmbeddings(),
+    )
+    retrieval.load_vector_store.cache_clear()
     monkeypatch.setattr(index_service, "_JOB_STORE", restarted_store)
     monkeypatch.setattr(
         index_service,
