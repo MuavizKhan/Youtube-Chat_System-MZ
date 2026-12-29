@@ -209,13 +209,20 @@ test("closing one tab cancels only its own in-flight preparation flight", async 
     });
     dispatch(harness, {
         videoId: VIDEO_ID,
+        tabId: 101,
+        preferences: { language: "hi", generated: true },
+        onResponse: (value) => responses.push({ tabId: 101, value })
+    });
+    dispatch(harness, {
+        videoId: VIDEO_ID,
         tabId: 202,
         preferences: EXACT_TRACK,
         onResponse: (value) => responses.push({ tabId: 202, value })
     });
 
-    assert.equal(harness.flights.size, 2);
-    assert.equal(harness.flightStates.size, 2);
+    assert.equal(harness.calls.length, 3);
+    assert.equal(harness.flights.size, 3);
+    assert.equal(harness.flightStates.size, 3);
 
     const closedFlightState = Array.from(harness.flightStates.values())
         .find((state) => state.tabId === 101);
