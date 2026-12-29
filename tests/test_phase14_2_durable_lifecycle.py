@@ -496,7 +496,7 @@ def test_killed_worker_during_embedding_or_faiss_publication_recovers_valid_inde
     )
     stage_browser_transcript(submission)
     expected_fingerprint = fingerprint_browser_transcript(submission)
-    store = IndexJobStore(database, lease_seconds=2)
+    store = IndexJobStore(database, lease_seconds=60)
     queued = store.enqueue_browser_transcript(
         VIDEO_ID,
         action="create",
@@ -516,7 +516,7 @@ os.environ["INDEX_JOB_DB_PATH"] = database_path
 from Backend.rag_system import browser_transcripts, index_service, indexing
 from Backend.rag_system.index_jobs import IndexJobStore
 
-index_service._JOB_STORE = IndexJobStore(database_path, lease_seconds=2)
+index_service._JOB_STORE = IndexJobStore(database_path, lease_seconds=60)
 index_service._WORKER_ID = "phase14-2-faiss-interruption-worker"
 browser_transcripts.BROWSER_TRANSCRIPT_DIRECTORY = Path(stage_root)
 indexing.VECTOR_STORE_ROOT = Path(vector_root)
@@ -655,9 +655,19 @@ index_service._run_index_job(video_id)
     # while still exercising the actual LangChain FAISS save and directory publish.
     interrupted_job = store.get(VIDEO_ID)
     assert interrupted_job is not None
-    time.sleep(max(0.0, interrupted_job.lease_until - time.time()) + 0.2)
+    assert interrupted_job.status == JOB_BUILDING
 
-    restarted_store = IndexJobStore(database, lease_seconds=2)
+    # Expire the lease explicitly after the child has been terminated. This
+    # models the restart boundary without making the test depend on a short
+    # wall-clock lease while real FAISS serialization runs.
+    expired_at = time.time() - 1
+    with store._managed_connection() as connection:
+        connection.execute(
+            "UPDATE index_jobs SET lease_until = ?, updated_at = ? WHERE video_id = ?",
+            (expired_at, expired_at, VIDEO_ID),
+        )
+
+    restarted_store = IndexJobStore(database, lease_seconds=60)
     assert restarted_store.recover_expired_jobs() == 1
     recovered = restarted_store.get(VIDEO_ID)
     assert recovered is not None
