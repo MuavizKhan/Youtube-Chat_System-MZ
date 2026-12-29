@@ -24,6 +24,19 @@ Report:
 
 This is live browser-to-local-backend evidence with real embeddings and FAISS persistence. It is not evidence for changed-fingerprint rebuild, different-video concurrency, process interruption, or the full extension failure UX matrix.
 
+### Windows validation and r3 namespace-collision diagnostic — 2026-12-29
+
+Local Windows validation was run against code head `91b572290e94608b63eeba34cadcc9be18610d91`:
+
+- Full backend suite: **1,834 passed**, 79 warnings.
+- Focused Phase 14.2 lifecycle set: **53 passed**, 8 warnings; the actual Playwright/Chromium browser tests executed.
+- Smoke-runner and related focused regression set: **128 passed**, 8 warnings.
+- Node extension-flight tests: **4 passed**; safe browser-failure mapping/redaction tests: **4 passed**.
+
+These tests do not change the accepted live r2 evidence. The subsequent r3 live attempt is preserved at `evaluation_reports/phase14_2_browser_lifecycle_smoke_20261229-123009_51c21830.json` and reports `quality_passed=false`, `case_count=0`, `failed_case_count=0`, and no pending stage restores. The source-level cause is the intentional preflight guard in `scripts/phase14_2_browser_lifecycle_smoke.py::_run()`: before Chromium launch or stage backup, it refuses to proceed if `VECTOR_STORE_ROOT / video_id` already exists for either fixed smoke video. The conflicting entry was the English video `sCiG6rlk2Bc` in namespace `phase14-2-browser-lifecycle-20261229-r3`.
+
+This is a namespace-collision diagnostic, not evidence of failure in caption acquisition, embeddings, FAISS publication, or worker recovery. The focused pytest files do not reference the smoke video IDs; the exact earlier process that populated the r3 directory is not established by the report. Preserve the index and report. The next live attempt must use a new verified-empty namespace (r4 or a later unused suffix), while regression tests use a separate test namespace. Do not weaken the guard or delete existing index evidence.
+
 ### CI baseline after PR #211
 
 Main CI run [#52349498830](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52349498830) passed both the backend test job and the Real Chromium extension lifecycle job on merge commit `2f4e23d0388ec321bb9e3e8af078ed862d7ca55a`.
