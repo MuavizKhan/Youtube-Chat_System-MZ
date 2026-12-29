@@ -176,7 +176,8 @@ def _capture_preferences(case: dict[str, Any]) -> dict[str, Any]:
 
 
 _SAFE_BROWSER_DIAGNOSTIC_KEYS = {
-    "reason", "requested_language", "requested_generated",
+    "reason", "requested_language", "language_code", "requested_generated",
+    "kind", "track_kind", "source", "vss_id", "label",
     "requested_track_vss_id", "selected_track_vss_id", "matching_track_count",
     "selected_video_id", "expected_video_id", "selected_track_evidence",
     "selected_track_evidence_count", "resolved_track_count",
