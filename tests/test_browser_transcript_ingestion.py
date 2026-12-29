@@ -397,3 +397,125 @@ def test_index_status_reports_video_metadata_availability(monkeypatch):
     payload = response.json()
     assert payload["ready"] is True
     assert payload["video_metadata_available"] is True
+
+
+
+@pytest.mark.unit
+def test_identical_ready_browser_revision_returns_existing_index_without_restage(
+    monkeypatch,
+):
+    submission = make_submission(acquisition_method="youtube_player_timedtext")
+    fingerprint = fingerprint_browser_transcript(submission)
+    ready = index_service.IndexStatus(
+        video_id=VIDEO_ID,
+        state="ready",
+        action="reuse",
+        ready=True,
+        job_id="existing-ready-browser-job",
+    )
+
+    monkeypatch.setattr(index_service, "get_index_status", lambda _video_id: ready)
+    monkeypatch.setattr(
+        index_service,
+        "get_index_transcript_provenance",
+        lambda _video_id: {
+            "source": "youtube_browser_captions",
+            "fingerprint": fingerprint,
+        },
+    )
+    monkeypatch.setattr(
+        index_service,
+        "stage_browser_transcript",
+        lambda _submission: pytest.fail("An identical ready revision must not be restaged."),
+    )
+    monkeypatch.setattr(
+        index_service,
+        "_JOB_STORE",
+        SimpleNamespace(
+            enqueue_browser_transcript=lambda *args, **kwargs: pytest.fail(
+                "An identical ready revision must not enqueue another job."
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        index_service,
+        "_dispatch_video",
+        lambda _video_id: pytest.fail(
+            "An identical ready revision must not dispatch another worker."
+        ),
+    )
+
+    assert index_service.submit_browser_transcript(submission) == ready
+
+
+@pytest.mark.unit
+def test_changed_ready_browser_revision_queues_rebuild_against_new_fingerprint(
+    monkeypatch,
+):
+    original = make_submission(
+        acquisition_method="youtube_player_timedtext",
+    )
+    changed = make_submission(
+        acquisition_method="youtube_player_timedtext",
+        snippets=[
+            {"text": "Revised caption content", "start": 0.0, "duration": 1.2},
+            {"text": "Second caption", "start": 1.2, "duration": 2.0},
+        ],
+    )
+    original_fingerprint = fingerprint_browser_transcript(original)
+    changed_fingerprint = fingerprint_browser_transcript(changed)
+    ready = index_service.IndexStatus(
+        video_id=VIDEO_ID,
+        state="ready",
+        action="reuse",
+        ready=True,
+    )
+    staged = []
+    enqueued = []
+    dispatched = []
+
+    monkeypatch.setattr(index_service, "get_index_status", lambda _video_id: ready)
+    monkeypatch.setattr(
+        index_service,
+        "get_index_transcript_provenance",
+        lambda _video_id: {
+            "source": "youtube_browser_captions",
+            "fingerprint": original_fingerprint,
+        },
+    )
+    monkeypatch.setattr(
+        index_service,
+        "stage_browser_transcript",
+        lambda item: staged.append(item),
+    )
+    monkeypatch.setattr(
+        index_service,
+        "get_index_state",
+        lambda _video_id: indexing.IndexState.VALID,
+    )
+
+    class ChangedRevisionStore:
+        def enqueue_browser_transcript(self, video_id, action, fingerprint):
+            enqueued.append((video_id, action, fingerprint))
+            return SimpleNamespace(
+                job_id="changed-browser-revision-job",
+                status="queued",
+                action=action,
+            )
+
+    monkeypatch.setattr(index_service, "_JOB_STORE", ChangedRevisionStore())
+    monkeypatch.setattr(
+        index_service,
+        "_dispatch_video",
+        lambda video_id: dispatched.append(video_id),
+    )
+
+    result = index_service.submit_browser_transcript(changed)
+
+    assert result.state == "queued"
+    assert result.action == "rebuild"
+    assert result.job_id == "changed-browser-revision-job"
+    assert staged == [changed]
+    assert enqueued == [(VIDEO_ID, "rebuild", changed_fingerprint)]
+    assert changed_fingerprint != original_fingerprint
+    assert dispatched == [VIDEO_ID]
