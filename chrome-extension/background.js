@@ -702,8 +702,6 @@ function buildBrowserCaptureError(capture) {
             "The browser transcript upload timed out while contacting the local backend. Check that FastAPI is running, then retry.",
         BROWSER_TRANSCRIPT_UPLOAD_RATE_LIMITED:
             "The local backend is temporarily rate-limiting transcript uploads. Wait briefly, then retry.",
-        BROWSER_TRANSCRIPT_UPLOAD_RATE_LIMITED:
-            "The local backend is temporarily rate-limiting transcript uploads. Wait briefly, then retry.",
         TRANSCRIPTS_DISABLED:
             "This video has captions disabled. Enable captions or choose another video with captions.",
         NO_SUPPORTED_TRANSCRIPT:
