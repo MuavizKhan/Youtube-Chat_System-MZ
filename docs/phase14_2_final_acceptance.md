@@ -44,7 +44,7 @@ Required deterministic browser assertions:
 
 Also cover inverse navigation order and tab closure while pending where the harness can make the race deterministic.
 
-**Implementation added to PR #212:** `test_different_video_tabs_upload_only_their_own_transcript_identity` launches the real unpacked extension in Chromium, uses two distinct YouTube-origin fixtures with different captions and overlapping timed-text requests, and asserts both exact FastAPI uploads, video IDs, route/track identity and independently recomputed fingerprints. It asserts no server fallback. **Pending:** exact-head CI and local Windows execution of the Playwright test.
+**Implementation added to PR #212:** `test_different_video_tabs_upload_only_their_own_transcript_identity` and `test_different_video_tab_navigation_does_not_poison_surviving_tab` launches the real unpacked extension in Chromium, uses two distinct YouTube-origin fixtures with different captions and overlapping timed-text requests, and asserts both exact FastAPI uploads, video IDs, route/track identity and independently recomputed fingerprints. It asserts no server fallback. **Pending:** exact-head CI and local Windows execution of the Playwright test.
 
 ### B — Fingerprint and revision convergence
 
