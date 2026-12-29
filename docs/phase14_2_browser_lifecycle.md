@@ -155,7 +155,7 @@ All new Phase 14.2 changes below are being developed in the single umbrella PR #
 | Area | New PR #212 evidence | Remaining acceptance work |
 |---|---|---|
 | Same-video navigation isolation | Existing Node dispatcher regression; existing real Chromium same-video + FastAPI upload test; r2 live same-video tab A navigation / tab B success | Latest umbrella-PR CI and remaining page/service-worker lifecycle cases |
-| Different-video tab isolation | New Playwright test uses two different IDs and distinct caption payloads, delays one request, then asserts exact independent uploads/fingerprints at the real FastAPI route | Exact-head CI and local Windows execution |
+| Different-video tab isolation | New Playwright test uses two different IDs and distinct caption payloads, delays one request, then asserts exact independent uploads/fingerprints at the real FastAPI route | Exact-head CI and local Windows execution; different-video tab-close/navigation race still needs coverage |
 | Fingerprint convergence | New SQLite tests cover identical active revision coalescing, post-ready changed fingerprint queueing a rebuild, and in-flight revision reconciliation before readiness | Exact-head CI; inspect any race exposed by the test suite |
 | Durable process recovery | New child-process test kills the actual index worker inside an injected build boundary, then verifies durable lease recovery and a replacement attempt | Exact-head CI; this is not an actual embedding/FAISS persistence crash test |
 | Real indexing/provenance | r2 live test used real SentenceTransformers embeddings and FAISS; repeat requests reused indexes | Any new persistence-changing fix needs a fresh isolated Windows namespace/report |
