@@ -256,7 +256,21 @@ def test_index_preparation_flights_are_scoped_to_originating_tab():
     assert "const indexPreparationFlights = new Map()" in background
     assert "function dispatchIndexPreparation(videoId, tabId, pageUrl, messagePreferences, sendResponse)" in background
     assert "dispatchIndexPreparation(" in background
-    assert "async function handleIndexPreparation(videoId, tabId, capturePreferences, sendResponse)" in background
+    assert "const indexPreparationFlightStates = new Map()" in background
+    assert "function cancelIndexPreparationFlightsForTab(tabId)" in background
+    assert "chrome.tabs.onRemoved.addListener(cancelIndexPreparationFlightsForTab)" in background
+    assert re.search(
+        r"async function handleIndexPreparation\\(\\s*"
+        r"videoId,\\s*tabId,\\s*capturePreferences,\\s*sendResponse,\\s*"
+        r"flightState\\s*=\\s*null\\s*\\)",
+        background,
+    )
+    assert re.search(
+        r"void handleIndexPreparation\\(\\s*videoId,\\s*tabId,\\s*"
+        r"capturePreferences,\\s*resolveFlight,\\s*flightState\\s*\\)",
+        background,
+    )
+    assert "flightState.requestController?.abort()" in background
     assert (
         'const flightKey = videoId + ":" + String(tabId) + ":" + '
         'JSON.stringify(capturePreferences)'
