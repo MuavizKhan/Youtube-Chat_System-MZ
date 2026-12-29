@@ -37,6 +37,21 @@ function loadBrowserCaptureErrorBuilder() {
     return sandbox.buildBrowserCaptureError;
 }
 
+function loadBrowserTranscriptUploadErrorBuilder() {
+    const source = extractFunction(
+        BACKGROUND_SOURCE,
+        "function buildBrowserTranscriptUploadError(",
+        "\n\nasync function postBrowserTranscript("
+    );
+    const sandbox = {};
+    vm.runInNewContext(
+        source + "\nthis.buildBrowserTranscriptUploadError = buildBrowserTranscriptUploadError;",
+        sandbox,
+        { filename: "background-safe-upload-error-under-test.js" }
+    );
+    return sandbox.buildBrowserTranscriptUploadError;
+}
+
 function loadDiagnosticDescription() {
     const source = extractFunction(
         CONTENT_SOURCE,
@@ -125,6 +140,19 @@ test("caption availability and exact-track failures have actionable public messa
         assert.match(error.message, item.expected);
         assert.doesNotMatch(error.message, /Private YouTube|private|secret-token/i);
     }
+});
+
+test("upload errors are mapped to safe retry guidance without backend details", () => {
+    const buildError = loadBrowserTranscriptUploadErrorBuilder();
+    const rejected = buildError(false);
+    assert.equal(rejected.errorCode, "BROWSER_TRANSCRIPT_UPLOAD_FAILED");
+    assert.match(rejected.message, /local backend could not accept.*check backend availability/i);
+    assert.doesNotMatch(rejected.message, /HTTP|422|detail|traceback|C:\\\\Users|token/i);
+
+    const timedOut = buildError(true);
+    assert.equal(timedOut.errorCode, "BROWSER_TRANSCRIPT_UPLOAD_TIMEOUT");
+    assert.match(timedOut.message, /upload timed out.*FastAPI is running/i);
+    assert.doesNotMatch(timedOut.message, /response body|traceback|C:\\\\Users|token/i);
 });
 
 test("unknown browser error codes receive a stable generic code and message", () => {
