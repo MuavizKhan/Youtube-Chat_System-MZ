@@ -181,8 +181,14 @@ _SAFE_BROWSER_DIAGNOSTIC_KEYS = {
     "kind", "track_kind", "source", "vss_id", "label",
     "requested_track_vss_id", "selected_track_vss_id", "matching_track_count",
     "selected_video_id", "expected_video_id", "selected_track_evidence",
-    "selected_track_evidence_count", "resolved_track_count",
-    "player_selection_confirmed", "player_selected_track",
+    "selected_track_evidence_count", "matching_track_evidence_count",
+    "resolved_track_count", "selected_track_metadata_proven",
+    "player_selection_confirmed", "player_set_option_available",
+    "player_get_option_available", "player_selection_attempted",
+    "panel_visible", "player_selected_track", "player_selected_track_match",
+    "requested_track", "player_available_track_candidates",
+    "player_eligible_requested_track_candidates", "panel_segment_counts",
+    "modern", "legacy",
     "exact_player_track_witness_available", "panel_language",
     "panel_track_label_match", "panel_track_match_count",
     "panel_track_match_ambiguous", "panel_track_match_candidates",
@@ -208,11 +214,13 @@ _SAFE_BROWSER_DIAGNOSTIC_KEYS = {
 
 _SAFE_BROWSER_DIAGNOSTIC_NESTED_KEYS = {
     "track_validation", "panel_api_attempt", "modern_panel_api", "diagnostic",
-    "player_selected_track", "panel_language_evidence",
+    "player_selected_track", "player_selected_track_match", "requested_track",
+    "panel_language_evidence", "panel_segment_counts",
 }
 
 _SAFE_BROWSER_DIAGNOSTIC_LIST_KEYS = {
     "selected_track_evidence", "panel_track_match_candidates",
+    "player_available_track_candidates", "player_eligible_requested_track_candidates",
 }
 
 
@@ -286,7 +294,9 @@ def _safe_browser_diagnostic(value: Any, *, depth: int = 0) -> dict[str, Any] | 
         if key not in _SAFE_BROWSER_DIAGNOSTIC_KEYS:
             continue
         if key == "requested_generated" or key in {
-            "player_selection_confirmed", "exact_player_track_witness_available",
+            "player_selection_confirmed", "player_set_option_available",
+            "player_get_option_available", "player_selection_attempted", "panel_visible",
+            "selected_track_metadata_proven", "exact_player_track_witness_available",
             "panel_track_label_match", "panel_track_match_ambiguous",
             "panel_track_confirmed_by_dom", "witness_video_matches",
             "witness_language_matches", "witness_variant_matches",
