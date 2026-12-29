@@ -109,8 +109,8 @@ def test_safe_preparation_diagnostic_drops_raw_and_untrusted_fields():
         "preparation": {
             "status": "accepted",
             "error_code": None,
-            "extension_version": "1.5.26",
-            "background_build_id": "phase14-2-tab-scoped-index-preparation-r1",
+            "extension_version": "1.5.27",
+            "background_build_id": "phase14-2-final-acceptance-20261229-r1",
             "runtime_error": None,
             "transcript_text": "DO_NOT_REPORT_TRANSCRIPT_SENTINEL",
             "timedtext_url": "https://example.invalid/?pot=SECRET",
@@ -419,8 +419,8 @@ def test_wait_for_preparation_waits_past_request_sent_until_upload_is_accepted(
             "preparation": {
                 "status": "accepted",
                 "error_code": None,
-                "extension_version": "1.5.26",
-                "background_build_id": "phase14-2-tab-scoped-index-preparation-r1",
+                "extension_version": "1.5.27",
+                "background_build_id": "phase14-2-final-acceptance-20261229-r1",
             },
         },
     ])
