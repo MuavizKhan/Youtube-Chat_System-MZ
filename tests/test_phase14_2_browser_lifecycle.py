@@ -37,8 +37,16 @@ CAPTURE_QUERY = {
 CAPTION_TEXT = "The deterministic browser fixture captured this caption."
 
 
-def _capture_url(video_id: str) -> str:
-    query = urlencode({"v": video_id, **CAPTURE_QUERY})
+def _capture_url(
+    video_id: str,
+    *,
+    acquisition_method: str = "youtube_player_timedtext",
+) -> str:
+    query = urlencode({
+        "v": video_id,
+        **CAPTURE_QUERY,
+        "ytai_capture_method": acquisition_method,
+    })
     return f"https://www.youtube.com/watch?{query}"
 
 
@@ -48,6 +56,7 @@ def _player_fixture_html(
     capture_delay_ms: int,
     caption_text: str = CAPTION_TEXT,
     include_captions: bool = True,
+    playability_status: str = "OK",
 ) -> str:
     timed_text_url = (
         "https://www.youtube.com/api/timedtext?"
@@ -59,7 +68,7 @@ def _player_fixture_html(
             "title": "Phase 14.2 deterministic browser fixture",
             "shortDescription": "A local fixture; no live YouTube content is used.",
         },
-        "playabilityStatus": {"status": "OK"},
+        "playabilityStatus": {"status": playability_status},
         "captions": {
             "playerCaptionsTracklistRenderer": {
                 "captionTracks": (
@@ -143,6 +152,8 @@ def _install_youtube_fixture_routes(
     capture_delay_ms: int,
     caption_text: str = CAPTION_TEXT,
     include_captions: bool = True,
+    playability_status: str = "OK",
+    timed_text_status: int = 200,
 ) -> None:
     def handle_route(route) -> None:
         parsed = urlsplit(route.request.url)
@@ -155,6 +166,7 @@ def _install_youtube_fixture_routes(
                     capture_delay_ms=capture_delay_ms,
                     caption_text=caption_text,
                     include_captions=include_captions,
+                    playability_status=playability_status,
                 ),
             )
             return
@@ -169,9 +181,13 @@ def _install_youtube_fixture_routes(
                 )
                 return
             route.fulfill(
-                status=200,
+                status=timed_text_status,
                 content_type="application/json; charset=utf-8",
-                body=_timed_text_json(caption_text),
+                body=(
+                    _timed_text_json(caption_text)
+                    if 200 <= timed_text_status < 300
+                    else json.dumps({"error": "fixture_timed_text_unavailable"})
+                ),
             )
             return
 
@@ -208,7 +224,12 @@ def _prepare_test_extension(tmp_path: Path, backend_port: int) -> Path:
     return extension_dir
 
 
-def _start_real_fastapi_backend(monkeypatch):
+def _start_real_fastapi_backend(
+    monkeypatch,
+    *,
+    upload_rejection: dict | None = None,
+    index_status_failure: dict | None = None,
+):
     """Start the repository's FastAPI app on an ephemeral localhost port.
 
     The HTTP route, Pydantic validation, middleware and response contract are
@@ -216,6 +237,7 @@ def _start_real_fastapi_backend(monkeypatch):
     vector index or start an embedding worker.
     """
     import uvicorn
+    from fastapi import HTTPException
 
     import Backend.app as app_module
     from Backend.rag_system.browser_transcripts import fingerprint_browser_transcript
@@ -225,6 +247,11 @@ def _start_real_fastapi_backend(monkeypatch):
     records_lock = threading.Lock()
 
     def fake_submit_browser_transcript(submission):
+        if upload_rejection is not None:
+            raise HTTPException(
+                status_code=int(upload_rejection["status_code"]),
+                detail=upload_rejection["detail"],
+            )
         fingerprint = fingerprint_browser_transcript(submission)
         with records_lock:
             recorded_submissions.append(
@@ -251,6 +278,16 @@ def _start_real_fastapi_backend(monkeypatch):
             ready = any(
                 item["submission"]["video_id"] == video_id
                 for item in recorded_submissions
+            )
+        if ready and index_status_failure is not None:
+            return SimpleNamespace(
+                video_id=video_id,
+                state="failed",
+                action="retry",
+                ready=False,
+                job_id="phase14-2-browser-fixture-job",
+                error_code=index_status_failure["error_code"],
+                error_message=index_status_failure["error_message"],
             )
         return SimpleNamespace(
             video_id=video_id,
