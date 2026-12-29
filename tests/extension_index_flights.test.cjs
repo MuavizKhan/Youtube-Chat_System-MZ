@@ -224,10 +224,32 @@ test("closing one tab cancels only its own in-flight preparation flight", async 
     assert.equal(harness.flights.size, 3);
     assert.equal(harness.flightStates.size, 3);
 
-    const closedFlightState = Array.from(harness.flightStates.values())
-        .find((state) => state.tabId === 101);
+    const closedFlightStates = Array.from(harness.flightStates.values())
+        .filter((state) => state.tabId === 101);
+    const survivingFlightState = Array.from(harness.flightStates.values())
+        .find((state) => state.tabId === 202);
+    const cancellationControllers = closedFlightStates.map(() => ({
+        aborted: false,
+        abort() {
+            this.aborted = true;
+        }
+    }));
+    closedFlightStates.forEach((state, index) => {
+        state.requestController = cancellationControllers[index];
+    });
+    const survivingController = {
+        aborted: false,
+        abort() {
+            this.aborted = true;
+        }
+    };
+    survivingFlightState.requestController = survivingController;
+
     harness.cancelForTab(101);
-    assert.equal(closedFlightState.cancelled, true);
+    assert.ok(closedFlightStates.every((state) => state.cancelled));
+    assert.ok(cancellationControllers.every((controller) => controller.aborted));
+    assert.equal(survivingFlightState.cancelled, false);
+    assert.equal(survivingController.aborted, false);
     await flushMicrotasks();
 
     assert.equal(harness.flights.size, 1);
