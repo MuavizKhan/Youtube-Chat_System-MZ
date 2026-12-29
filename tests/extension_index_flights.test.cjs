@@ -217,7 +217,10 @@ test("closing one tab cancels only its own in-flight preparation flight", async 
     assert.equal(harness.flights.size, 2);
     assert.equal(harness.flightStates.size, 2);
 
+    const closedFlightState = Array.from(harness.flightStates.values())
+        .find((state) => state.tabId === 101);
     harness.cancelForTab(101);
+    assert.equal(closedFlightState.cancelled, true);
     await flushMicrotasks();
 
     assert.equal(harness.flights.size, 1);
@@ -226,9 +229,11 @@ test("closing one tab cancels only its own in-flight preparation flight", async 
         Array.from(harness.flightStates.values()).map((state) => state.tabId),
         [202]
     );
-    const closedTabResponse = responses.find((item) => item.tabId === 101);
-    assert.equal(closedTabResponse.value.success, false);
-    assert.equal(closedTabResponse.value.error_code, "BROWSER_TAB_CLOSED");
+    assert.equal(
+        responses.some((item) => item.tabId === 101),
+        false,
+        "A removed tab must not receive a late runtime response."
+    );
 
     // The surviving tab's original promise remains pending and can complete normally.
     harness.calls.find((call) => call.tabId === 202).complete({
