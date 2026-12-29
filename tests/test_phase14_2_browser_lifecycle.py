@@ -849,3 +849,434 @@ def test_different_video_tab_navigation_does_not_poison_surviving_tab(
             backend["thread"].join(timeout=5)
         finally:
             backend["listener"].close()
+
+
+def _launch_browser_fixture_context(
+    playwright,
+    tmp_path: Path,
+    extension_dir: Path,
+    profile_name: str,
+    *,
+    capture_timeout_ms: int | None = None,
+):
+    context = playwright.chromium.launch_persistent_context(
+        user_data_dir=str(tmp_path / profile_name),
+        headless=False,
+        viewport={"width": 1280, "height": 900},
+        args=[
+            f"--disable-extensions-except={extension_dir}",
+            f"--load-extension={extension_dir}",
+            "--no-sandbox",
+            "--disable-dev-shm-usage",
+        ],
+    )
+    if context.service_workers:
+        service_worker = context.service_workers[0]
+    else:
+        service_worker = context.wait_for_event("serviceworker", timeout=15_000)
+    assert service_worker.url.startswith("chrome-extension://")
+    service_worker.evaluate(
+        """() => {
+            cachedIOSClientVersion = "20.51.40";
+            cachedIOSClientVersionExpiresAt = Date.now() + 60000;
+            return cachedIOSClientVersion;
+        }"""
+    )
+    if capture_timeout_ms is not None:
+        service_worker.evaluate(
+            f"() => {{ browserCaptureTimeoutMs = {int(capture_timeout_ms)}; }}"
+        )
+    return context, service_worker
+
+
+def _wait_for_visible_browser_error(page, error_code: str, timeout_ms: int = 30_000) -> str:
+    page.wait_for_function(
+        """expectedCode => {
+            const status = document.querySelector("#index-status");
+            return status && (status.textContent || "").includes(expectedCode);
+        }""",
+        arg=error_code,
+        timeout=timeout_ms,
+    )
+    return page.locator("#index-status").inner_text()
+
+
+def _assert_safe_browser_error(visible_status: str, expected_message: str) -> None:
+    assert expected_message.lower() in visible_status.lower()
+    for forbidden in (
+        "C:\\Users",
+        "Bearer secret-value",
+        "secret-value",
+        "INTERNAL-DIAGNOSTIC-MARKER",
+        "provider-private-traceback",
+        "response_body",
+    ):
+        assert forbidden.lower() not in visible_status.lower()
+
+
+def _assert_no_browser_capture_or_fallback(backend) -> None:
+    with backend["lock"]:
+        assert backend["submissions"] == []
+        assert backend["fallback_posts"] == []
+
+
+def _stop_real_fastapi_backend(backend) -> None:
+    backend["server"].should_exit = True
+    try:
+        backend["thread"].join(timeout=5)
+    finally:
+        backend["listener"].close()
+
+
+def _unused_local_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        return int(listener.getsockname()[1])
+
+
+def test_closing_tab_during_pending_capture_does_not_poison_surviving_video_tab(
+    tmp_path,
+    monkeypatch,
+):
+    """A closed tab must not upload late captions or block another tab's flight."""
+    backend = _start_real_fastapi_backend(monkeypatch)
+    extension_dir = _prepare_test_extension(tmp_path, backend["port"])
+    closed_tab_caption = "This caption must never upload after its tab is closed."
+    surviving_caption = "The surviving tab uploads only its own caption after the other tab closes."
+
+    try:
+        with sync_playwright() as playwright:
+            context = None
+            try:
+                context, service_worker = _launch_browser_fixture_context(
+                    playwright,
+                    tmp_path,
+                    extension_dir,
+                    "closed-pending-tab-profile",
+                    capture_timeout_ms=5_000,
+                )
+
+                closed_tab = context.new_page()
+                _install_youtube_fixture_routes(
+                    closed_tab,
+                    VIDEO_ID,
+                    capture_delay_ms=8_000,
+                    caption_text=closed_tab_caption,
+                )
+                closed_tab.goto(_capture_url(VIDEO_ID), wait_until="domcontentloaded")
+                closed_tab.locator("#youtube-ai-chat-launcher").wait_for(timeout=15_000)
+                closed_tab.locator("#youtube-ai-chat-launcher").click()
+                closed_tab.wait_for_function(
+                    "window.__YTAI_TEST_CAPTURE_STARTED === true",
+                    timeout=10_000,
+                )
+
+                surviving_tab = context.new_page()
+                _install_youtube_fixture_routes(
+                    surviving_tab,
+                    OTHER_VIDEO_ID,
+                    capture_delay_ms=1_000,
+                    caption_text=surviving_caption,
+                )
+                surviving_tab.goto(
+                    _capture_url(OTHER_VIDEO_ID),
+                    wait_until="domcontentloaded",
+                )
+                surviving_tab.locator("#youtube-ai-chat-launcher").wait_for(timeout=15_000)
+                surviving_tab.locator("#youtube-ai-chat-launcher").click()
+                surviving_tab.wait_for_function(
+                    "window.__YTAI_TEST_CAPTURE_STARTED === true",
+                    timeout=10_000,
+                )
+
+                # Both browser captures have started. Destroy the first tab while
+                # its timed-text request is still delayed; the other tab must finish.
+                closed_tab.close()
+
+                deadline = time.monotonic() + 20
+                while time.monotonic() < deadline:
+                    with backend["lock"]:
+                        if backend["submissions"]:
+                            break
+                    surviving_tab.wait_for_timeout(100)
+
+                # Wait beyond the closed tab's original response delay. A stale
+                # completion must not produce a second browser-transcript upload.
+                surviving_tab.wait_for_timeout(7_500)
+
+                with backend["lock"]:
+                    submissions = list(backend["submissions"])
+                    fallback_posts = list(backend["fallback_posts"])
+
+                assert fallback_posts == []
+                assert len(submissions) == 1, (
+                    "Closing the pending tab must suppress its late upload while "
+                    "the surviving tab uploads exactly once."
+                )
+                submission = submissions[0]["submission"]
+                assert submission["video_id"] == OTHER_VIDEO_ID
+                assert submission["language_code"] == "en"
+                assert submission["is_generated"] is False
+                assert submission["acquisition_method"] == "youtube_player_timedtext"
+                assert submission["snippets"][0]["text"] == surviving_caption
+                assert closed_tab_caption not in json.dumps(submission)
+
+                from Backend.rag_system.browser_transcripts import (
+                    BrowserTranscriptSubmission,
+                    fingerprint_browser_transcript,
+                )
+
+                validated = BrowserTranscriptSubmission.model_validate(submission)
+                assert submissions[0]["fingerprint"] == fingerprint_browser_transcript(validated)
+                assert re.fullmatch(r"[0-9a-f]{64}", submissions[0]["fingerprint"])
+
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline:
+                    if service_worker.evaluate("() => indexPreparationFlights.size") == 0:
+                        break
+                    surviving_tab.wait_for_timeout(100)
+                assert service_worker.evaluate("() => indexPreparationFlights.size") == 0
+
+            finally:
+                if context is not None:
+                    context.close()
+    finally:
+        _stop_real_fastapi_backend(backend)
+
+
+@pytest.mark.parametrize(
+    (
+        "scenario",
+        "acquisition_method",
+        "expected_code",
+        "expected_message",
+        "capture_delay_ms",
+        "timed_text_status",
+        "playability_status",
+        "capture_timeout_ms",
+    ),
+    [
+        (
+            "unavailable_video",
+            "youtube_player_timedtext",
+            "VIDEO_UNAVAILABLE",
+            "This YouTube video is unavailable",
+            0,
+            200,
+            "ERROR",
+            None,
+        ),
+        (
+            "timedtext_route_unavailable",
+            "youtube_player_timedtext",
+            "REQUESTED_CAPTURE_METHOD_UNAVAILABLE",
+            "will not silently switch routes",
+            0,
+            503,
+            "OK",
+            None,
+        ),
+        (
+            "transcript_panel_unavailable",
+            "youtube_transcript_panel",
+            "NO_TRANSCRIPT_CONTROL",
+            "did not expose a transcript control",
+            0,
+            200,
+            "OK",
+            None,
+        ),
+        (
+            "browser_capture_timeout",
+            "youtube_player_timedtext",
+            "BROWSER_CAPTURE_TIMEOUT",
+            "Caption capture took too long",
+            2_000,
+            200,
+            "OK",
+            150,
+        ),
+    ],
+)
+def test_browser_acquisition_failure_matrix_is_visible_and_fails_closed(
+    scenario,
+    acquisition_method,
+    expected_code,
+    expected_message,
+    capture_delay_ms,
+    timed_text_status,
+    playability_status,
+    capture_timeout_ms,
+    tmp_path,
+    monkeypatch,
+):
+    backend = _start_real_fastapi_backend(monkeypatch)
+    extension_dir = _prepare_test_extension(tmp_path, backend["port"])
+    try:
+        with sync_playwright() as playwright:
+            context = None
+            try:
+                context, _service_worker = _launch_browser_fixture_context(
+                    playwright,
+                    tmp_path,
+                    extension_dir,
+                    f"{scenario}-profile",
+                    capture_timeout_ms=capture_timeout_ms,
+                )
+                page = context.new_page()
+                _install_youtube_fixture_routes(
+                    page,
+                    VIDEO_ID,
+                    capture_delay_ms=capture_delay_ms,
+                    playability_status=playability_status,
+                    timed_text_status=timed_text_status,
+                )
+                page.goto(
+                    _capture_url(VIDEO_ID, acquisition_method=acquisition_method),
+                    wait_until="domcontentloaded",
+                )
+                page.locator("#youtube-ai-chat-launcher").wait_for(timeout=15_000)
+                page.locator("#youtube-ai-chat-launcher").click()
+
+                visible_status = _wait_for_visible_browser_error(page, expected_code)
+                assert expected_code in visible_status
+                _assert_safe_browser_error(visible_status, expected_message)
+
+                if scenario == "browser_capture_timeout":
+                    # Let the deliberately delayed page request finish after the
+                    # extension has timed out; it must never be uploaded late.
+                    page.wait_for_timeout(capture_delay_ms + 250)
+
+                _assert_no_browser_capture_or_fallback(backend)
+
+            finally:
+                if context is not None:
+                    context.close()
+    finally:
+        _stop_real_fastapi_backend(backend)
+
+
+@pytest.mark.parametrize("backend_mode", ["upload_rejected", "backend_offline"])
+def test_browser_upload_failures_are_visible_safe_and_never_fallback(
+    backend_mode,
+    tmp_path,
+    monkeypatch,
+):
+    backend = None
+    if backend_mode == "upload_rejected":
+        backend = _start_real_fastapi_backend(
+            monkeypatch,
+            upload_rejection={
+                "status_code": 503,
+                "detail": {
+                    "error": "upload_rejected",
+                    "message": (
+                        "INTERNAL-DIAGNOSTIC-MARKER C:\\Users\\private\\stage.json "
+                        "Bearer secret-value provider-private-traceback"
+                    ),
+                },
+            },
+        )
+        backend_port = backend["port"]
+    else:
+        # A closed loopback port models FastAPI being unavailable. The extension
+        # still performs its real browser acquisition before the upload fails.
+        backend_port = _unused_local_port()
+
+    extension_dir = _prepare_test_extension(tmp_path, backend_port)
+    try:
+        with sync_playwright() as playwright:
+            context = None
+            try:
+                context, _service_worker = _launch_browser_fixture_context(
+                    playwright,
+                    tmp_path,
+                    extension_dir,
+                    f"{backend_mode}-profile",
+                )
+                page = context.new_page()
+                _install_youtube_fixture_routes(
+                    page,
+                    VIDEO_ID,
+                    capture_delay_ms=0,
+                )
+                page.goto(_capture_url(VIDEO_ID), wait_until="domcontentloaded")
+                page.locator("#youtube-ai-chat-launcher").wait_for(timeout=15_000)
+                page.locator("#youtube-ai-chat-launcher").click()
+
+                visible_status = _wait_for_visible_browser_error(
+                    page,
+                    "BROWSER_TRANSCRIPT_UPLOAD_FAILED",
+                )
+                assert "BROWSER_TRANSCRIPT_UPLOAD_FAILED" in visible_status
+                _assert_safe_browser_error(
+                    visible_status,
+                    "local backend could not accept the browser transcript",
+                )
+
+                if backend is not None:
+                    _assert_no_browser_capture_or_fallback(backend)
+
+            finally:
+                if context is not None:
+                    context.close()
+    finally:
+        if backend is not None:
+            _stop_real_fastapi_backend(backend)
+
+
+def test_index_worker_failure_is_visible_with_stable_safe_code(
+    tmp_path,
+    monkeypatch,
+):
+    safe_worker_message = (
+        "Video preparation failed unexpectedly. Retry once; if it persists, "
+        "try another accessible YouTube video with captions in English, Hindi, Urdu, or Arabic."
+    )
+    backend = _start_real_fastapi_backend(
+        monkeypatch,
+        index_status_failure={
+            "error_code": "INDEX_PREPARATION_FAILED",
+            "error_message": safe_worker_message,
+        },
+    )
+    extension_dir = _prepare_test_extension(tmp_path, backend["port"])
+    try:
+        with sync_playwright() as playwright:
+            context = None
+            try:
+                context, _service_worker = _launch_browser_fixture_context(
+                    playwright,
+                    tmp_path,
+                    extension_dir,
+                    "index-worker-failure-profile",
+                )
+                page = context.new_page()
+                _install_youtube_fixture_routes(
+                    page,
+                    VIDEO_ID,
+                    capture_delay_ms=0,
+                )
+                page.goto(_capture_url(VIDEO_ID), wait_until="domcontentloaded")
+                page.locator("#youtube-ai-chat-launcher").wait_for(timeout=15_000)
+                page.locator("#youtube-ai-chat-launcher").click()
+
+                visible_status = _wait_for_visible_browser_error(
+                    page,
+                    "INDEX_PREPARATION_FAILED",
+                )
+                assert "INDEX_PREPARATION_FAILED" in visible_status
+                _assert_safe_browser_error(
+                    visible_status,
+                    "Video preparation failed unexpectedly",
+                )
+
+                with backend["lock"]:
+                    assert len(backend["submissions"]) == 1
+                    assert backend["fallback_posts"] == []
+
+            finally:
+                if context is not None:
+                    context.close()
+    finally:
+        _stop_real_fastapi_backend(backend)
