@@ -38,14 +38,20 @@ function loadBrowserCaptureErrorBuilder() {
 }
 
 function loadBrowserTranscriptUploadErrorBuilder() {
-    const source = extractFunction(
+    const captureSource = extractFunction(
+        BACKGROUND_SOURCE,
+        "function buildBrowserCaptureError(",
+        "\n\nasync function fetchBrowserTranscriptFromTab("
+    );
+    const uploadSource = extractFunction(
         BACKGROUND_SOURCE,
         "function buildBrowserTranscriptUploadError(",
         "\n\nasync function postBrowserTranscript("
     );
     const sandbox = {};
     vm.runInNewContext(
-        source + "\nthis.buildBrowserTranscriptUploadError = buildBrowserTranscriptUploadError;",
+        captureSource + "\n\n" + uploadSource +
+        "\nthis.buildBrowserTranscriptUploadError = buildBrowserTranscriptUploadError;",
         sandbox,
         { filename: "background-safe-upload-error-under-test.js" }
     );
