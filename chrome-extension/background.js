@@ -131,7 +131,7 @@ const indexPreparationFlights = new Map();
 // Bound the browser-side player/panel capture so a stuck page script cannot
 // leave a preparation flight pending indefinitely. Tests lower this value in
 // the service worker to exercise the same timeout path without long sleeps.
-let browserCaptureTimeoutMs = 45_000;
+let browserCaptureTimeoutMs = 75_000;
 
 async function injectFreshYouTubeContentScript(tabId) {
     if (typeof tabId !== "number" || !chrome.scripting?.executeScript) {
