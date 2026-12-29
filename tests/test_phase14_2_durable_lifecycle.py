@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 import subprocess
 import sys
 import time
@@ -365,7 +367,7 @@ while True:
             time.sleep(0.05)
 
         assert marker.is_file(), "Worker subprocess did not reach the claimed-job boundary."
-        marker_payload = __import__("json").loads(marker.read_text(encoding="utf-8"))
+        marker_payload = json.loads(marker.read_text(encoding="utf-8"))
         assert marker_payload == {
             "job_id": queued.job_id,
             "fingerprint": original_fingerprint,
