@@ -135,20 +135,27 @@ A passing result means only that the selected 30 caption-accessible videos passe
 
 ## Phase 14.2 — Browser caption and indexing lifecycle reliability
 
-**Active; acceptance tracked by [issue #201](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/201).** PR #204 merged the tab-scoped preparation-flight fix. PR #206 adds a deterministic real-Chromium extension-to-FastAPI upload regression and SQLite lease/revision recovery tests; its fixture replaces the durable index-service functions, so it does not perform FAISS indexing or simulate killing a worker during a build. PR #205 adds the complementary live YouTube smoke for direct timed-text and transcript-panel routes, real local indexing, persisted provenance, and repeat-index file-hash checks. The shared [Phase 14.2 runbook](phase14_2_browser_lifecycle.md) distinguishes CI evidence from live acceptance and documents that raw browser transcript staging is global rather than namespace-isolated. Keep issue #201 open until the live smoke report and remaining real-browser, worker-interruption, changed-fingerprint, and failure-UX criteria are evidenced.
+**Active; acceptance tracked by [issue #201](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/201).** The merged foundation includes PR #204 (tab-scoped capture flights), #206 (deterministic Chromium-to-FastAPI upload and SQLite lifecycle tests), #205 (live browser/real-index smoke runner), and Windows recovery/publication hardening in #209–#211.
 
-Exercise the real extension-to-backend route, not only direct backend indexing:
+**Latest live baseline:** 2026-12-29 r2 smoke passed both real local-index cases:
+- EN auto-generated captions via `youtube_player_timedtext` (89 segments / 9 chunks);
+- HI publisher-uploaded captions via `youtube_transcript_panel` (224 segments / 31 chunks);
+- both indexes reached `ready`, both repeat requests returned `ready/reuse`, source staged files were unchanged, and stage restore completed with no pending backups.
+The preserved report is `evaluation_reports/phase14_2_browser_lifecycle_smoke_20261229-043027_aa8575b3.json`.
 
-- YouTube player response with direct timed-text captions;
-- transcript-panel capture when direct caption retrieval is gated;
-- caption panel loading/virtualization and video navigation races;
-- multiple tabs and duplicate prepare requests;
-- retry, timeout, worker restart, and interrupted durable jobs;
-- changed caption fingerprints and rebuild/reuse decisions;
-- unsupported language, disabled captions, unavailable video, and no-caption outcomes;
-- safe, actionable extension messages without internal tracebacks, paths, or secrets.
+**Single completion PR:** [#212 — Phase 14.2: complete lifecycle acceptance matrix](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/pull/212), branch `phase/14-2-final-acceptance-20261229`. All remaining revisions and fixes for issue #201 belong in this one umbrella PR; do not open additional Phase 14.2 PRs while it is active.
 
-Add automated regression coverage for every reproduced root cause. Keep browser acquisition, durable job processing, transcript provenance, and RAG answer acceptance as separately observable stages.
+The four remaining verification tracks are:
+1. Different-video and cross-tab isolation using real Chromium tabs, distinct caption content and the actual FastAPI upload route.
+2. Identical-fingerprint idempotency and changed-fingerprint rebuild/reconciliation, including preventing stale workers from marking the latest revision ready.
+3. Abrupt worker-process interruption, durable SQLite lease recovery and truthful replacement-worker completion. Be explicit about whether interruption occurs at a deterministic build boundary or during actual embedding/FAISS persistence.
+4. Stable failure codes and safe actionable extension UX for caption, route, timeout, backend/upload and indexing failures, without exposing paths, credentials, raw provider responses or tracebacks.
+
+PR #212 currently contains regression implementation for all four tracks: a different-video Chromium fixture test; SQLite fingerprint convergence tests; a subprocess test that kills the real worker inside an injected build boundary and verifies lease recovery; and safe browser capture error mapping with Node redaction tests wired into CI. These are **implementation in progress**, not completed acceptance until exact-head CI passes and the local/live evidence is reviewed. The process test does not simulate a crash during real embeddings or FAISS directory publication; the failure tests do not yet constitute the entire browser-visible negative matrix.
+
+Keep browser acquisition, durable job processing, transcript provenance, persisted index integrity and answer-quality acceptance as separately observable stages. Preserve the Phase 14.1 corpus and all prior evidence. Do not alter the accepted embedding model/chunk configuration, retrieval, prompting, generation or Phase 10.11/11 baselines. Keep issue #201 open until the single PR's acceptance checklist and required local evidence are complete.
+
+The [Phase 14.2 runbook](phase14_2_browser_lifecycle.md) and [final acceptance tracker](phase14_2_final_acceptance.md) carry the detailed test matrix, report lineage and safety constraints.
 
 ## Phase 14.3 — Production readiness
 
