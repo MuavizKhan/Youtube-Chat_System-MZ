@@ -260,14 +260,14 @@ def test_index_preparation_flights_are_scoped_to_originating_tab():
     assert "function cancelIndexPreparationFlightsForTab(tabId)" in background
     assert "chrome.tabs.onRemoved.addListener(cancelIndexPreparationFlightsForTab)" in background
     assert re.search(
-        r"async function handleIndexPreparation\\(\\s*"
-        r"videoId,\\s*tabId,\\s*capturePreferences,\\s*sendResponse,\\s*"
-        r"flightState\\s*=\\s*null\\s*\\)",
+        r"async function handleIndexPreparation\(\s*"
+        r"videoId,\s*tabId,\s*capturePreferences,\s*sendResponse,\s*"
+        r"flightState\s*=\s*null\s*\)",
         background,
     )
     assert re.search(
-        r"void handleIndexPreparation\\(\\s*videoId,\\s*tabId,\\s*"
-        r"capturePreferences,\\s*resolveFlight,\\s*flightState\\s*\\)",
+        r"void handleIndexPreparation\(\s*videoId,\s*tabId,\s*"
+        r"capturePreferences,\s*resolveFlight,\s*flightState\s*\)",
         background,
     )
     assert "flightState.requestController?.abort()" in background
