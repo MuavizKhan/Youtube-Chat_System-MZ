@@ -3,7 +3,7 @@
 **Tracking issue:** [#201](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/201)  
 **Single umbrella PR:** [Phase 14.2: complete lifecycle acceptance matrix](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/pull/212)  
 **Branch:** `phase/14-2-final-acceptance-20261229`  
-**Status:** In progress — r2 live smoke is accepted baseline; A–D regression implementation has been added on this branch and awaits exact-head CI/local validation. Live FAISS interruption evidence and broader negative-UX coverage remain open.
+**Status:** In progress — r2 live smoke is accepted baseline; A–D regression implementation has been added on this branch and awaits exact-head CI/local validation. PR #212's extension identity is `1.5.27` / `phase14-2-final-acceptance-20261229-r1` so local reloads and reports can distinguish it from r2's `1.5.26` build.
 
 This document is the source of truth for the remaining Phase 14.2 work. All implementation, regression tests, corrections and documentation updates for Issue #201 stay in the single umbrella PR above. Do not open separate PRs for individual Phase 14.2 findings while that PR is open.
 
