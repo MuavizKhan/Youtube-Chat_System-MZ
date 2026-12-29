@@ -4051,7 +4051,8 @@ async function postBrowserTranscript(transcript) {
     } catch (error) {
         if (
             error?.errorCode === "BROWSER_TRANSCRIPT_UPLOAD_FAILED" ||
-            error?.errorCode === "BROWSER_TRANSCRIPT_UPLOAD_TIMEOUT"
+            error?.errorCode === "BROWSER_TRANSCRIPT_UPLOAD_TIMEOUT" ||
+            error?.errorCode === "BROWSER_TRANSCRIPT_UPLOAD_RATE_LIMITED"
         ) {
             throw error;
         }
