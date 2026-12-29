@@ -87,6 +87,46 @@ test("browser capture diagnostics stay separate from public actionable errors", 
     assert.equal(error.browserDiagnostic.selected_track_vss_id, ".en");
 });
 
+test("caption availability and exact-track failures have actionable public messages", () => {
+    const buildError = loadBrowserCaptureErrorBuilder();
+    const cases = [
+        {
+            code: "NO_CAPTION_TRACKS",
+            expected: /no usable YouTube caption track.*choose a video with captions/i
+        },
+        {
+            code: "REQUESTED_CAPTION_TRACK_NOT_FOUND",
+            expected: /does not expose the requested language and caption type/i
+        },
+        {
+            code: "TRANSCRIPT_PANEL_NOT_FOUND",
+            expected: /transcript panel was unavailable/i
+        },
+        {
+            code: "CAPTION_FETCH_FAILED",
+            expected: /did not return the selected caption track/i
+        },
+        {
+            code: "BROWSER_CAPTURE_TIMEOUT",
+            expected: /took too long.*retry once/i
+        }
+    ];
+
+    for (const item of cases) {
+        const error = buildError({
+            code: item.code,
+            message: "Private YouTube/internal diagnostic text",
+            browser_diagnostic: {
+                local_path: "C:\\\\private\\\\stage.json",
+                token: "secret-token"
+            }
+        });
+        assert.equal(error.errorCode, item.code);
+        assert.match(error.message, item.expected);
+        assert.doesNotMatch(error.message, /Private YouTube|private|secret-token/i);
+    }
+});
+
 test("unknown browser error codes receive a stable generic code and message", () => {
     const buildError = loadBrowserCaptureErrorBuilder();
     const error = buildError({
