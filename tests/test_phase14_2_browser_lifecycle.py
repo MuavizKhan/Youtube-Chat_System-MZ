@@ -1028,6 +1028,7 @@ def test_closing_tab_during_pending_capture_does_not_poison_surviving_video_tab(
                         break
                     surviving_tab.wait_for_timeout(50)
                 assert service_worker.evaluate("() => indexPreparationFlights.size") == 1
+                assert service_worker.evaluate("() => indexPreparationFlightStates.size") == 1
 
                 deadline = time.monotonic() + 20
                 while time.monotonic() < deadline:
@@ -1072,6 +1073,7 @@ def test_closing_tab_during_pending_capture_does_not_poison_surviving_video_tab(
                         break
                     surviving_tab.wait_for_timeout(100)
                 assert service_worker.evaluate("() => indexPreparationFlights.size") == 0
+                assert service_worker.evaluate("() => indexPreparationFlightStates.size") == 0
 
             finally:
                 if context is not None:
