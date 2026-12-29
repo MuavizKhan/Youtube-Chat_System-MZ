@@ -4,7 +4,7 @@
 **Merged prerequisite:** PR #204 — tab-scoped browser preparation flights  
 **Merged foundation:** PRs #205, #206, #209, #210 and #211.  
 **Single completion PR:** [#212](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/pull/212) — all remaining Phase 14.2 revisions stay in this umbrella PR.  
-**Candidate extension identity in PR #212:** version `1.5.27`, background build `phase14-2-final-acceptance-20261229-r1`. **Status:** In progress. r2 is the accepted live baseline; source-code head `91b5722` passed exact-head CI and local Windows validation. The later r3 attempt stopped at a zero-case namespace preflight, and a fresh r4 live run remains pending. See [final acceptance tracker](phase14_2_final_acceptance.md) for the remaining gates and evidence boundaries.
+**Candidate extension identity in PR #212:** version `1.5.27`, background build `phase14-2-final-acceptance-20261229-r1`. **Status:** In progress. r2 and r4 are accepted live baselines. r4 passed on 2026-12-29 with real SentenceTransformers embeddings and FAISS, exact EN/HI track identity, repeat `ready/reuse`, byte-identical index files and completed stage restoration. PR #212 CI passed on the latest documentation head; see [final acceptance tracker](phase14_2_final_acceptance.md) for the remaining A and D gates.
 
 ## Purpose and evidence boundaries
 
@@ -102,7 +102,7 @@ Use a distinct namespace for deterministic regression tests and for every live s
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath "C:\Users\Muaviz Khan\OneDrive\Desktop\All Projects\Youtube_Video_ChatSystem"
 
-$liveNamespace = "phase14-2-browser-lifecycle-20261229-r4"
+$liveNamespace = "phase14-2-browser-lifecycle-20261229-r5"
 $vectorRoot = Join-Path $PWD "Backend\rag_system\vector_stores\experiments\$liveNamespace"
 $jobDatabase = Join-Path $PWD "Backend\rag_system\index_jobs_$liveNamespace.sqlite3"
 if (
@@ -130,7 +130,7 @@ The higher rate limit is local test-server configuration only; it is not a produ
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath "C:\Users\Muaviz Khan\OneDrive\Desktop\All Projects\Youtube_Video_ChatSystem"
 
-$liveNamespace = "phase14-2-browser-lifecycle-20261229-r4"
+$liveNamespace = "phase14-2-browser-lifecycle-20261229-r5"
 $testNamespace = "phase14-2-browser-lifecycle-tests-20261229"
 Remove-Item Env:INDEX_JOB_DB_PATH -ErrorAction SilentlyContinue
 $env:RAG_INDEX_NAMESPACE = $testNamespace
@@ -161,12 +161,25 @@ The attempted r3 run is preserved at `evaluation_reports/phase14_2_browser_lifec
 
 The runner's fail-closed check is intentional. Preserve the r3 directory and report; do not delete or reuse them. The five focused pytest modules in the recorded command do not reference either live smoke video ID, so the available source does not attribute the existing English index to that test command. The local logs do not establish which earlier process populated r3.
 
+### Live r4 smoke — 2026-12-29
+
+Report: `evaluation_reports/phase14_2_browser_lifecycle_smoke_20261229-130642_c0a7f341.json`
+
+- `quality_passed=true`; two cases, zero failed cases, no fatal error.
+- English auto-generated track, `youtube_player_timedtext`: 89 segments; exact browser transcript fingerprint matched the pre-run staged backup; index `ready/create`, repeat `ready/reuse`.
+- Hindi publisher-uploaded track, `youtube_transcript_panel`: 224 segments; exact browser transcript fingerprint matched the pre-run staged backup; the two-tab same-video test observed overlapping preparation, Tab A navigated away, and Tab B completed; index `ready/create`, repeat `ready/reuse`.
+- Both cases reported unchanged persisted FAISS/index metadata files after repeat reuse. Backend logs show each browser transcript upload was accepted with HTTP 202, the configured SentenceTransformers model was loaded, FAISS indexes were saved, and the jobs completed with the matching browser transcript fingerprint.
+- Both backend states were terminal `ready`; the original staged transcript backups were restored, `stage_restore_completed=true`, and `stage_restore_pending=[]`.
+- Extension identity loaded by Chromium matched the candidate: version `1.5.27`, background build `phase14-2-final-acceptance-20261229-r1`.
+
+This closes the fresh-namespace live browser-to-real-index verification for the fixed EN/HI smoke cases. It does not replace the distinct-video concurrency fixtures or cover the outstanding tab-close and full failure-UX matrix.
+
 ### Restore after forced interruption
 
 Run recovery without launching another Chromium capture. Use the exact namespace that created the hidden backup, not a newer run suffix:
 
 ```powershell
-$env:RAG_INDEX_NAMESPACE = "phase14-2-browser-lifecycle-20261229-r4"
+$env:RAG_INDEX_NAMESPACE = "phase14-2-browser-lifecycle-20261229-r5"
 $env:HF_EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 .\.venv\Scripts\python.exe scripts/phase14_2_browser_lifecycle_smoke.py --restore-staged-backups
 ```
