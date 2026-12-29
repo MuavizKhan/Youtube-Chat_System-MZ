@@ -1007,8 +1007,9 @@ def test_closing_tab_during_pending_capture_does_not_poison_surviving_video_tab(
                     timeout=10_000,
                 )
 
-                # Both browser captures have started. Destroy the first tab while
-                # its timed-text request is still delayed; the other tab must finish.
+                # Both browser captures have started. Confirm both independent
+                # flights exist before destroying Tab A during its delayed request.
+                assert service_worker.evaluate("() => indexPreparationFlights.size") == 2
                 closed_tab.close()
 
                 # Tab A's own service-worker flight must be removed promptly,
