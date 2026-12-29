@@ -4,7 +4,7 @@
 **Merged prerequisite:** PR #204 — tab-scoped browser preparation flights  
 **Merged foundation:** PRs #205, #206, #209, #210 and #211.  
 **Single completion PR:** [#212](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/pull/212) — all remaining Phase 14.2 revisions stay in this umbrella PR.  
-**Candidate extension identity in PR #212:** version `1.5.27`, background build `phase14-2-final-acceptance-20261229-r1`. **Status:** In progress. r2 and r4 are accepted live baselines. r4 passed on 2026-12-29 with real SentenceTransformers embeddings and FAISS, exact EN/HI track identity, repeat `ready/reuse`, byte-identical index files and completed stage restoration. PR #212 CI passed on the latest documentation head; see [final acceptance tracker](phase14_2_final_acceptance.md) for the remaining A and D gates.
+**Candidate extension identity in PR #212:** version `1.5.28`, background build `phase14-2-final-acceptance-20261229-r2`. **Status:** In progress. r2 and r4 are accepted live baselines. The PR now also contains A's real Chromium close-while-pending test and D's browser-visible failure matrix; both require exact-head CI and local Windows verification. The 75-second outer browser-capture bound is intentionally longer than bounded player/panel sub-operations so it does not pre-empt legitimate transcript-panel discovery.
 
 ## Purpose and evidence boundaries
 
@@ -173,6 +173,18 @@ Report: `evaluation_reports/phase14_2_browser_lifecycle_smoke_20261229-130642_c0
 - Extension identity loaded by Chromium matched the candidate: version `1.5.27`, background build `phase14-2-final-acceptance-20261229-r1`.
 
 This closes the fresh-namespace live browser-to-real-index verification for the fixed EN/HI smoke cases. It does not replace the distinct-video concurrency fixtures or cover the outstanding tab-close and full failure-UX matrix.
+
+### PR #212 A/D lifecycle implementation — 2026-12-29 (verification pending)
+
+The candidate extension identity has advanced to version `1.5.28`, background build `phase14-2-final-acceptance-20261229-r2` so reports/diagnostics distinguish the new behavior from the previous candidate.
+
+**A — Close a tab while its capture is pending:** `test_closing_tab_during_pending_capture_does_not_poison_surviving_video_tab` runs two different video tabs in real Chromium against the actual FastAPI browser-transcript route. Tab A's response is deliberately delayed; Tab B captures a distinct caption. Tab A is closed after its player capture begins. The test waits past the old response delay and asserts exactly one upload (Tab B), the expected video ID/caption/fingerprint, no server fallback, and an empty service-worker preparation-flight map. This supplements the existing cross-video concurrency and navigation-away cases.
+
+**D — Browser-visible failure matrix:** new fixtures drive actual extension UI status for explicit captions-disabled, non-playable player response, forced timed-text route HTTP 503, incomplete transcript panel, bounded browser-capture timeout, HTTP upload rejection with hostile response text, backend offline, and index-worker failure. Each test checks a stable error code and actionable fixed public message; sensitive diagnostics/paths/tokens/tracebacks must not be visible. Exact track requests must fail closed without either a browser upload or server-selected transcript fallback. The content script now shows only a validated uppercase error code for durable worker failures.
+
+The background worker classifies YouTube's explicit `captionsDisabled` and non-`OK` playability states, and wraps browser acquisition in a 75-second outer timeout. The existing internal timeouts remain; the outer ceiling is deliberately larger than the bounded panel/player sub-operations. Node tests separately continue to verify error normalization and redaction.
+
+The new browser suite has been added to `tests/test_phase14_2_browser_lifecycle.py`. **Do not mark A/D accepted until the latest-head backend + Real Chromium CI and the local Windows Playwright run both pass.**
 
 ### Restore after forced interruption
 
