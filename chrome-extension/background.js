@@ -679,6 +679,52 @@ async function parseCaptionXmlInIsolatedWorld(tabId, videoId, rawXml) {
     return parsed.snippets;
 }
 
+function buildBrowserCaptureError(capture) {
+    const suppliedCode = String(capture?.code || "");
+    const errorCode = /^[A-Z][A-Z0-9_]{0,63}$/.test(suppliedCode)
+        ? suppliedCode
+        : "BROWSER_CAPTURE_FAILED";
+
+    const publicMessages = {
+        VIDEO_CHANGED:
+            "The YouTube video changed during caption capture. Return to the intended video and retry.",
+        REQUESTED_CAPTION_TRACK_AMBIGUOUS:
+            "The requested caption track could not be selected unambiguously. Choose a video with one matching track and retry.",
+        TRANSCRIPT_PANEL_TRACK_MISMATCH:
+            "The transcript panel could not be verified against the selected caption track. Retry or use another video.",
+        TRANSCRIPT_PANEL_PARSE_FAILED:
+            "The YouTube transcript panel could not be read completely. Retry or use another video.",
+        TRANSCRIPT_PANEL_DURATION_UNKNOWN:
+            "YouTube did not provide enough video-duration information to verify transcript coverage.",
+        CAPTION_LIMIT_EXCEEDED:
+            "This caption track exceeds the current indexing limit. Try a shorter video.",
+        CAPTION_XML_NO_SEGMENTS:
+            "The selected caption track did not contain usable timestamped captions.",
+        CAPTION_RESPONSE_NOT_XML:
+            "YouTube returned an unsupported caption response. Retry or use another video.",
+        CAPTION_XML_PARSE_FAILED:
+            "The selected caption track could not be parsed. Retry or use another video.",
+        CAPTION_RESPONSE_TOO_LARGE:
+            "The selected caption response exceeds the current safety limit. Try another video."
+    };
+
+    const error = new Error(
+        publicMessages[errorCode] ||
+        "The requested browser caption track could not be captured. Confirm that captions are available and retry."
+    );
+    error.errorCode = errorCode;
+    // Keep structured capture evidence separate from the public error string.
+    // The content script displays only the stable code and safe message.
+    error.browserDiagnostic = (
+        capture?.browser_diagnostic &&
+        typeof capture.browser_diagnostic === "object"
+    )
+        ? capture.browser_diagnostic
+        : null;
+    return error;
+}
+
+
 async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences = {}) {
     if (typeof tabId !== "number" || !chrome.scripting?.executeScript) {
         throw new Error("Browser caption capture is unavailable in this extension context.");
@@ -3603,17 +3649,7 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
 
     let capture = mainFrameResult.result;
     if (!capture || capture.ok !== true) {
-        const diagnostic = capture?.browser_diagnostic
-            ? " Panel discovery diagnostic: " +
-                JSON.stringify(capture.browser_diagnostic)
-            : "";
-        const error = new Error(
-            (capture?.message || "The YouTube player did not provide captions.") +
-            diagnostic
-        );
-        error.errorCode = capture?.code || "BROWSER_CAPTURE_FAILED";
-        error.browserDiagnostic = capture?.browser_diagnostic || null;
-        throw error;
+        throw buildBrowserCaptureError(capture);
     }
     if (capture.video_id !== videoId) {
         const error = new Error("The browser returned captions for a different YouTube video.");
