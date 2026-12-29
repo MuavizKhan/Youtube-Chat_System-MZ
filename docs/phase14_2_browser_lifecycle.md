@@ -4,7 +4,7 @@
 **Merged prerequisite:** PR #204 — tab-scoped browser preparation flights  
 **Merged foundation:** PRs #205, #206, #209, #210 and #211.  
 **Single completion PR:** [#212](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/pull/212) — all remaining Phase 14.2 revisions stay in this umbrella PR.  
-**Candidate extension identity in PR #212:** version `1.5.27`, background build `phase14-2-final-acceptance-20261229-r1`. **Status:** In progress. The successful r2 live smoke is accepted baseline; see [final acceptance tracker](phase14_2_final_acceptance.md) for the four remaining gates and evidence boundaries.
+**Candidate extension identity in PR #212:** version `1.5.27`, background build `phase14-2-final-acceptance-20261229-r1`. **Status:** In progress. r2 is the accepted live baseline; source-code head `91b5722` passed exact-head CI and local Windows validation. The later r3 attempt stopped at a zero-case namespace preflight, and a fresh r4 live run remains pending. See [final acceptance tracker](phase14_2_final_acceptance.md) for the remaining gates and evidence boundaries.
 
 ## Purpose and evidence boundaries
 
@@ -105,7 +105,13 @@ Set-Location -LiteralPath "C:\Users\Muaviz Khan\OneDrive\Desktop\All Projects\Yo
 $liveNamespace = "phase14-2-browser-lifecycle-20261229-r4"
 $vectorRoot = Join-Path $PWD "Backend\rag_system\vector_stores\experiments\$liveNamespace"
 $jobDatabase = Join-Path $PWD "Backend\rag_system\index_jobs_$liveNamespace.sqlite3"
-if ((Test-Path -LiteralPath $vectorRoot) -or (Test-Path -LiteralPath $jobDatabase)) {
+if (
+    (Test-Path -LiteralPath $vectorRoot) -or
+    (Test-Path -LiteralPath $jobDatabase) -or
+    (Test-Path -LiteralPath "$jobDatabase-wal") -or
+    (Test-Path -LiteralPath "$jobDatabase-shm") -or
+    (Test-Path -LiteralPath (Join-Path $PWD "data\browser_transcripts\.phase14-2-restore\$liveNamespace"))
+) {
     throw "The live namespace is already present. Choose a new suffix (r5, r6, ...) without deleting existing evidence."
 }
 Remove-Item Env:INDEX_JOB_DB_PATH -ErrorAction SilentlyContinue
@@ -183,7 +189,7 @@ All new Phase 14.2 changes below are being developed in the single umbrella PR #
 | Failure UX / diagnostic safety | New safe browser-capture error mapping; new Node test proves local paths, tokens and raw diagnostic text are not appended to public error/UI descriptions | Full browser-visible negative matrix for captions disabled/missing, unavailable video, route/timeout, backend/upload and worker errors |
 | Extension lifecycle | Existing same-video race and new different-video concurrency regression | Delayed player/panel UI, page close/reload, service-worker suspension/restart/update scenarios where deterministic |
 
-The new umbrella-PR CI was still running at the time of this update. No completion claim is made until exact-head CI and remaining local/live evidence are reviewed. Keep issue #201 open until every applicable acceptance item is satisfied.
+PR #212 exact-source-head CI run [#52502050960](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52502050960) passed the backend and Real Chromium jobs on code head `91b572290e94608b63eeba34cadcc9be18610d91`. Local Windows validation on that code head also passed the full suite (1,834 tests), the focused lifecycle set (53 tests), the smoke-runner/helper set (128 tests), and both Node suites (4 tests each). The documentation-only follow-up commits are being checked by CI on the updated PR head. The live r4 verification and the remaining acceptance items are still required. Keep issue #201 open until every applicable acceptance item is satisfied.
 
 ## Guardrails
 
