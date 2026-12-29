@@ -696,6 +696,10 @@ function buildBrowserCaptureError(capture) {
             "YouTube did not return the selected caption track. Retry once or choose another video.",
         BROWSER_CAPTURE_TIMEOUT:
             "Caption capture took too long. Retry once; if the problem continues, choose another video.",
+        BROWSER_TRANSCRIPT_UPLOAD_FAILED:
+            "The local backend could not accept the browser transcript. Check backend availability and retry.",
+        BROWSER_TRANSCRIPT_UPLOAD_TIMEOUT:
+            "The browser transcript upload timed out while contacting the local backend. Check that FastAPI is running, then retry.",
         VIDEO_CHANGED:
             "The YouTube video changed during caption capture. Return to the intended video and retry.",
         REQUESTED_CAPTION_TRACK_AMBIGUOUS:
@@ -3966,6 +3970,19 @@ async function fetchIndexStatusForPreparation(videoId) {
 }
 
 
+function buildBrowserTranscriptUploadError(timedOut = false) {
+    const error = new Error(
+        timedOut
+            ? "The browser transcript upload timed out while contacting the local backend. Check that FastAPI is running, then retry."
+            : "The local backend could not accept the browser transcript. Check backend availability and retry."
+    );
+    error.errorCode = timedOut
+        ? "BROWSER_TRANSCRIPT_UPLOAD_TIMEOUT"
+        : "BROWSER_TRANSCRIPT_UPLOAD_FAILED";
+    return error;
+}
+
+
 async function postBrowserTranscript(transcript) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 60000);
@@ -3979,15 +3996,23 @@ async function postBrowserTranscript(transcript) {
             body: JSON.stringify(transcript),
             signal: controller.signal
         });
-        const data = await parseResponse(response);
+        // Do not propagate raw response bodies or provider/framework details
+        // into the content-script error channel.
+        await parseResponse(response);
         if (!response.ok) {
-            throw new Error(
-                data?.error_message ||
-                extractBackendError(data) ||
-                ("Browser transcript upload failed (HTTP " + response.status + ").")
-            );
+            throw buildBrowserTranscriptUploadError(false);
         }
-        return data;
+        return await response.json();
+    } catch (error) {
+        if (
+            error?.errorCode === "BROWSER_TRANSCRIPT_UPLOAD_FAILED" ||
+            error?.errorCode === "BROWSER_TRANSCRIPT_UPLOAD_TIMEOUT"
+        ) {
+            throw error;
+        }
+        throw buildBrowserTranscriptUploadError(
+            error?.name === "AbortError"
+        );
     } finally {
         clearTimeout(timeoutId);
     }
