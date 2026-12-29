@@ -143,6 +143,8 @@ A passing result means only that the selected 30 caption-accessible videos passe
 - both indexes reached `ready`, both repeat requests returned `ready/reuse`, source staged files were unchanged, and stage restore completed with no pending backups.
 The preserved report is `evaluation_reports/phase14_2_browser_lifecycle_smoke_20261229-043027_aa8575b3.json`.
 
+A later r3 attempt on 2026-12-29 is preserved as the diagnostic report `evaluation_reports/phase14_2_browser_lifecycle_smoke_20261229-123009_51c21830.json`. It stopped before Chromium launch because the fixed English smoke video's index directory already existed in the selected r3 namespace; zero live cases ran and no stage restore was pending. This is a namespace collision, not a caption/indexing failure. Preserve that namespace and report. The runbook now isolates regression-test state from the live-smoke namespace and requires a verified-empty new suffix for each live run.
+
 **Single completion PR:** [#212 — Phase 14.2: complete lifecycle acceptance matrix](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/pull/212), branch `phase/14-2-final-acceptance-20261229`. Candidate extension identity is version `1.5.27`, background build `phase14-2-final-acceptance-20261229-r1`. All remaining revisions and fixes for issue #201 belong in this one umbrella PR; do not open additional Phase 14.2 PRs while it is active.
 
 The four remaining verification tracks are:
