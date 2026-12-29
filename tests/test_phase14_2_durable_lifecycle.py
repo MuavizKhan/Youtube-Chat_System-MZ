@@ -10,7 +10,12 @@ import time
 
 import pytest
 
-from Backend.rag_system import index_service
+from Backend.rag_system import browser_transcripts, index_service, indexing
+from Backend.rag_system.browser_transcripts import (
+    BrowserTranscriptSubmission,
+    fingerprint_browser_transcript,
+    stage_browser_transcript,
+)
 from Backend.rag_system.indexing import IndexAction, IndexState
 from Backend.rag_system.index_jobs import (
     JOB_BUILDING,
@@ -450,3 +455,221 @@ index_service._run_index_job(video_id)
     assert completed is not None
     assert completed.status == JOB_READY
     assert completed.browser_transcript_fingerprint == original_fingerprint
+
+
+
+@pytest.mark.unit
+def test_killed_worker_during_faiss_publication_recovers_and_publishes_valid_index(
+    tmp_path,
+    monkeypatch,
+):
+    """Kill after real FAISS staging/metadata, before the atomic publish rename."""
+    database = tmp_path / "faiss_interruption.sqlite3"
+    staged_root = tmp_path / "browser-transcripts"
+    vector_root = tmp_path / "vector-stores"
+    marker = tmp_path / "faiss-staged-before-publish.json"
+    monkeypatch.setattr(
+        browser_transcripts,
+        "BROWSER_TRANSCRIPT_DIRECTORY",
+        staged_root,
+    )
+    monkeypatch.setattr(indexing, "VECTOR_STORE_ROOT", vector_root)
+    monkeypatch.setattr(
+        indexing,
+        "EMBEDDING_MODEL",
+        "phase14-2-deterministic-test-embeddings",
+    )
+
+    submission = BrowserTranscriptSubmission(
+        video_id=VIDEO_ID,
+        language="English",
+        language_code="en",
+        is_generated=False,
+        acquisition_method="youtube_player_timedtext",
+        snippets=[
+            {"text": "A persisted browser caption for process-restart testing.", "start": 0.0, "duration": 2.0},
+            {"text": "A second caption verifies ordered transcript provenance.", "start": 2.0, "duration": 2.5},
+        ],
+    )
+    stage_browser_transcript(submission)
+    expected_fingerprint = fingerprint_browser_transcript(submission)
+    store = IndexJobStore(database, lease_seconds=2)
+    queued = store.enqueue_browser_transcript(
+        VIDEO_ID,
+        action="create",
+        fingerprint=expected_fingerprint,
+    )
+
+    child_script = r"""
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+database_path, stage_root, vector_root, marker_path, video_id = sys.argv[1:6]
+os.environ["INDEX_JOB_DB_PATH"] = database_path
+
+from Backend.rag_system import browser_transcripts, index_service, indexing
+from Backend.rag_system.index_jobs import IndexJobStore
+
+index_service._JOB_STORE = IndexJobStore(database_path, lease_seconds=2)
+index_service._WORKER_ID = "phase14-2-faiss-interruption-worker"
+browser_transcripts.BROWSER_TRANSCRIPT_DIRECTORY = Path(stage_root)
+indexing.VECTOR_STORE_ROOT = Path(vector_root)
+indexing.EMBEDDING_MODEL = "phase14-2-deterministic-test-embeddings"
+
+class DeterministicEmbeddings:
+    def embed_documents(self, texts):
+        return [
+            [1.0, float((index % 7) + 1), 0.5, 0.25]
+            for index, _text in enumerate(texts)
+        ]
+
+    def embed_query(self, _text):
+        return [1.0, 1.0, 0.5, 0.25]
+
+indexing.create_embedding_model = lambda: DeterministicEmbeddings()
+original_rename = indexing._rename_directory_with_retry
+final_index_path = Path(vector_root) / video_id
+
+def block_after_staged_faiss_is_valid(source, destination):
+    source_path = Path(source)
+    destination_path = Path(destination)
+    if destination_path == final_index_path and source_path.is_dir():
+        metadata = json.loads(
+            (source_path / "metadata.json").read_text(encoding="utf-8")
+        )
+        Path(marker_path).write_text(
+            json.dumps({
+                "staging_path": str(source_path),
+                "destination_path": str(destination_path),
+                "files": sorted(item.name for item in source_path.iterdir()),
+                "fingerprint": metadata.get("transcript_fingerprint"),
+                "video_id": metadata.get("video_id"),
+            }),
+            encoding="utf-8",
+        )
+        # Simulate abrupt process death after FAISS files + metadata validate,
+        # but before the final staging-directory rename commits the index.
+        while True:
+            time.sleep(0.05)
+    return original_rename(source, destination)
+
+indexing._rename_directory_with_retry = block_after_staged_faiss_is_valid
+index_service._run_index_job(video_id)
+"""
+    repository_root = Path(__file__).resolve().parents[1]
+    child_environment = dict(__import__("os").environ)
+    child_environment["INDEX_JOB_DB_PATH"] = str(database)
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            child_script,
+            str(database),
+            str(staged_root),
+            str(vector_root),
+            str(marker),
+            VIDEO_ID,
+        ],
+        cwd=repository_root,
+        env=child_environment,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+    try:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and not marker.exists():
+            if process.poll() is not None:
+                stdout, stderr = process.communicate(timeout=5)
+                pytest.fail(
+                    "Worker exited before the staged FAISS index reached the "
+                    f"pre-publication boundary. stdout={stdout!r}; stderr={stderr!r}"
+                )
+            time.sleep(0.05)
+
+        assert marker.is_file(), "Worker did not reach the FAISS publication boundary."
+        marker_payload = json.loads(marker.read_text(encoding="utf-8"))
+        assert marker_payload["video_id"] == VIDEO_ID
+        assert marker_payload["fingerprint"] == expected_fingerprint
+        assert {"index.faiss", "index.pkl", "metadata.json"}.issubset(
+            set(marker_payload["files"])
+        )
+        assert Path(marker_payload["staging_path"]).is_dir()
+        final_index_path = vector_root / VIDEO_ID
+        assert not final_index_path.exists(), "An unpublished staged index must not appear ready."
+
+        interrupted_job = store.get(VIDEO_ID)
+        assert interrupted_job is not None
+        assert interrupted_job.job_id == queued.job_id
+        assert interrupted_job.status == JOB_BUILDING
+        assert interrupted_job.browser_transcript_fingerprint == expected_fingerprint
+        assert interrupted_job.lease_until > time.time()
+
+    finally:
+        if process.poll() is None:
+            process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+        stdout, stderr = process.communicate(timeout=5)
+
+    # A fresh worker/store recovers the expired lease and rebuilds from the
+    # unchanged staged transcript. The test embeddings keep this deterministic
+    # while still exercising the actual LangChain FAISS save and directory publish.
+    interrupted_job = store.get(VIDEO_ID)
+    assert interrupted_job is not None
+    time.sleep(max(0.0, interrupted_job.lease_until - time.time()) + 0.2)
+
+    restarted_store = IndexJobStore(database, lease_seconds=2)
+    assert restarted_store.recover_expired_jobs() == 1
+    recovered = restarted_store.get(VIDEO_ID)
+    assert recovered is not None
+    assert recovered.job_id == queued.job_id
+    assert recovered.status == JOB_QUEUED
+    assert recovered.browser_transcript_fingerprint == expected_fingerprint
+
+    class DeterministicEmbeddings:
+        def embed_documents(self, texts):
+            return [
+                [1.0, float((index % 7) + 1), 0.5, 0.25]
+                for index, _text in enumerate(texts)
+            ]
+
+        def embed_query(self, _text):
+            return [1.0, 1.0, 0.5, 0.25]
+
+    monkeypatch.setattr(
+        indexing,
+        "create_embedding_model",
+        lambda: DeterministicEmbeddings(),
+    )
+    monkeypatch.setattr(index_service, "_JOB_STORE", restarted_store)
+    monkeypatch.setattr(
+        index_service,
+        "_WORKER_ID",
+        "phase14-2-faiss-restart-worker",
+    )
+
+    index_service._run_index_job(VIDEO_ID)
+
+    completed = restarted_store.get(VIDEO_ID)
+    assert completed is not None
+    assert completed.job_id == queued.job_id
+    assert completed.status == JOB_READY
+    assert completed.attempt == 2
+    assert completed.browser_transcript_fingerprint == expected_fingerprint
+    assert indexing.get_index_state(VIDEO_ID) is IndexState.VALID
+    assert indexing.get_index_transcript_provenance(VIDEO_ID) == {
+        "source": "youtube_browser_captions",
+        "fingerprint": expected_fingerprint,
+    }
+    assert {"index.faiss", "index.pkl", "metadata.json"}.issubset(
+        {item.name for item in (vector_root / VIDEO_ID).iterdir()}
+    )
+    assert browser_transcripts.load_browser_transcript(VIDEO_ID) is None
