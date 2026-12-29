@@ -47,6 +47,7 @@ def _player_fixture_html(
     *,
     capture_delay_ms: int,
     caption_text: str = CAPTION_TEXT,
+    include_captions: bool = True,
 ) -> str:
     timed_text_url = (
         "https://www.youtube.com/api/timedtext?"
@@ -61,14 +62,18 @@ def _player_fixture_html(
         "playabilityStatus": {"status": "OK"},
         "captions": {
             "playerCaptionsTracklistRenderer": {
-                "captionTracks": [
-                    {
-                        "baseUrl": timed_text_url,
-                        "name": {"simpleText": "English"},
-                        "vssId": ".en",
-                        "languageCode": "en",
-                    }
-                ]
+                "captionTracks": (
+                    [
+                        {
+                            "baseUrl": timed_text_url,
+                            "name": {"simpleText": "English"},
+                            "vssId": ".en",
+                            "languageCode": "en",
+                        }
+                    ]
+                    if include_captions
+                    else []
+                )
             }
         },
     }
@@ -137,6 +142,7 @@ def _install_youtube_fixture_routes(
     *,
     capture_delay_ms: int,
     caption_text: str = CAPTION_TEXT,
+    include_captions: bool = True,
 ) -> None:
     def handle_route(route) -> None:
         parsed = urlsplit(route.request.url)
@@ -148,6 +154,7 @@ def _install_youtube_fixture_routes(
                     video_id,
                     capture_delay_ms=capture_delay_ms,
                     caption_text=caption_text,
+                    include_captions=include_captions,
                 ),
             )
             return
@@ -589,6 +596,90 @@ def test_different_video_tabs_upload_only_their_own_transcript_identity(
                         == recorded["fingerprint"]
                     )
                     assert re.fullmatch(r"[0-9a-f]{64}", recorded["fingerprint"])
+
+            finally:
+                if context is not None:
+                    context.close()
+    finally:
+        backend["server"].should_exit = True
+        try:
+            backend["thread"].join(timeout=5)
+        finally:
+            backend["listener"].close()
+
+
+
+def test_no_caption_track_failure_is_safe_and_exact_track_request_fails_closed(
+    tmp_path,
+    monkeypatch,
+):
+    backend = _start_real_fastapi_backend(monkeypatch)
+    extension_dir = _prepare_test_extension(tmp_path, backend["port"])
+    try:
+        with sync_playwright() as playwright:
+            context = None
+            try:
+                context = playwright.chromium.launch_persistent_context(
+                    user_data_dir=str(tmp_path / "no-caption-chromium-profile"),
+                    headless=False,
+                    viewport={"width": 1280, "height": 900},
+                    args=[
+                        f"--disable-extensions-except={extension_dir}",
+                        f"--load-extension={extension_dir}",
+                        "--no-sandbox",
+                        "--disable-dev-shm-usage",
+                    ],
+                )
+                if context.service_workers:
+                    service_worker = context.service_workers[0]
+                else:
+                    service_worker = context.wait_for_event(
+                        "serviceworker",
+                        timeout=15_000,
+                    )
+                assert service_worker.url.startswith("chrome-extension://")
+                service_worker.evaluate(
+                    """() => {
+                        cachedIOSClientVersion = "20.51.40";
+                        cachedIOSClientVersionExpiresAt = Date.now() + 60000;
+                        return cachedIOSClientVersion;
+                    }"""
+                )
+
+                page = context.new_page()
+                _install_youtube_fixture_routes(
+                    page,
+                    VIDEO_ID,
+                    capture_delay_ms=0,
+                    include_captions=False,
+                )
+                page.goto(
+                    _capture_url(VIDEO_ID),
+                    wait_until="domcontentloaded",
+                )
+                page.locator("#youtube-ai-chat-launcher").wait_for(timeout=15_000)
+                page.locator("#youtube-ai-chat-launcher").click()
+
+                page.wait_for_function(
+                    """() => {
+                        const status = document.querySelector("#index-status");
+                        return status && /NO_CAPTION_TRACKS|requested browser caption track/i.test(
+                            status.textContent || ""
+                        );
+                    }""",
+                    timeout=30_000,
+                )
+
+                visible_status = page.locator("#index-status").inner_text()
+                assert "NO_CAPTION_TRACKS" in visible_status
+                assert "Choose a video with captions and retry" in visible_status
+                assert "C:\\Users" not in visible_status
+                assert "Bearer " not in visible_status
+                assert "traceback" not in visible_status.lower()
+
+                with backend["lock"]:
+                    assert backend["submissions"] == []
+                    assert backend["fallback_posts"] == []
 
             finally:
                 if context is not None:
