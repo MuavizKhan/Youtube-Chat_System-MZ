@@ -136,6 +136,7 @@ function cancelIndexPreparationFlightsForTab(tabId) {
         }
 
         flightState.cancelled = true;
+        flightState.requestController?.abort();
         flightState.resolveFlight({
             success: false,
             error_code: "BROWSER_TAB_CLOSED",
@@ -4091,8 +4092,11 @@ function buildBrowserTranscriptUploadError(timedOut = false, rateLimited = false
 }
 
 
-async function postBrowserTranscript(transcript) {
+async function postBrowserTranscript(transcript, flightState = null) {
     const controller = new AbortController();
+    if (flightState) {
+        flightState.requestController = controller;
+    }
     const timeoutId = setTimeout(() => controller.abort(), 60000);
     try {
         const response = await fetch(INDEX_BROWSER_TRANSCRIPT_URL, {
@@ -4122,6 +4126,9 @@ async function postBrowserTranscript(transcript) {
         );
     } finally {
         clearTimeout(timeoutId);
+        if (flightState?.requestController === controller) {
+            flightState.requestController = null;
+        }
     }
 }
 
@@ -4305,6 +4312,7 @@ function dispatchIndexPreparation(videoId, tabId, pageUrl, messagePreferences, s
         const flightState = {
             tabId,
             cancelled: false,
+            requestController: null,
             resolveFlight
         };
         indexPreparationFlights.set(flightKey, pending);
@@ -4430,7 +4438,7 @@ async function handleIndexPreparation(
             return;
         }
         browserFailureStage = "upload";
-        const data = await postBrowserTranscript(transcript);
+        const data = await postBrowserTranscript(transcript, flightState);
         if (isCancelled()) {
             return;
         }
@@ -4489,8 +4497,15 @@ async function handleIndexPreparation(
     }
 
     // Keep the existing transcript API as a fallback when the active player
-    // does not expose a usable caption track.
+    // does not expose a usable caption track. A removed tab cancels this request
+    // too, preventing an old page from queueing work after its UI is gone.
+    if (isCancelled()) {
+        return;
+    }
     const controller = new AbortController();
+    if (flightState) {
+        flightState.requestController = controller;
+    }
     const timeoutId = setTimeout(
         () => controller.abort(),
         REQUEST_TIMEOUT_MS
@@ -4506,6 +4521,9 @@ async function handleIndexPreparation(
             body: JSON.stringify({ video_id: videoId }),
             signal: controller.signal
         });
+        if (isCancelled()) {
+            return;
+        }
 
         const data = await parseResponse(response);
         if (!response.ok) {
@@ -4534,6 +4552,9 @@ async function handleIndexPreparation(
             browser_diagnostic: browserFailure
         });
     } catch (error) {
+        if (isCancelled()) {
+            return;
+        }
         const safeIndexError = buildBrowserCaptureError({
             code: error?.name === "AbortError"
                 ? "INDEX_REQUEST_TIMEOUT"
@@ -4552,6 +4573,9 @@ async function handleIndexPreparation(
         });
     } finally {
         clearTimeout(timeoutId);
+        if (flightState?.requestController === controller) {
+            flightState.requestController = null;
+        }
     }
 }
 
