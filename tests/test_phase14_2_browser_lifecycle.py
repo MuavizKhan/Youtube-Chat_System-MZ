@@ -260,6 +260,14 @@ def _start_real_fastapi_backend(
     import Backend.app as app_module
     from Backend.rag_system.browser_transcripts import fingerprint_browser_transcript
 
+    # These fixtures start isolated local FastAPI instances sequentially.
+    # Reset only SlowAPI's in-memory test counters so one scenario cannot
+    # inherit another scenario's per-IP request count.
+    limiter_storage = getattr(getattr(app_module, "limiter", None), "_storage", None)
+    reset_limiter_storage = getattr(limiter_storage, "reset", None)
+    if callable(reset_limiter_storage):
+        reset_limiter_storage()
+
     recorded_submissions: list[dict] = []
     fallback_index_posts: list[dict] = []
     records_lock = threading.Lock()
