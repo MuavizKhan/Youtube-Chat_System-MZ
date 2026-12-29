@@ -10,7 +10,9 @@ const BACKGROUND_PATH = path.join(
     "chrome-extension",
     "background.js"
 );
-const BACKGROUND_SOURCE = fs.readFileSync(BACKGROUND_PATH, "utf8");
+// Keep source extraction independent of Git's Windows/Linux checkout line endings.
+const BACKGROUND_SOURCE = fs.readFileSync(BACKGROUND_PATH, "utf8")
+    .replace(/\r\n?/g, "\n");
 
 function extractDispatchFunction(source) {
     const start = source.indexOf("function dispatchIndexPreparation(");
