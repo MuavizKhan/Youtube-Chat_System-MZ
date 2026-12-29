@@ -318,26 +318,37 @@ def test_killed_worker_process_recovers_same_sqlite_job_after_restart(
 
     child_script = r"""
 import json
+import os
 import sys
 import time
 from pathlib import Path
-from Backend.rag_system.index_jobs import IndexJobStore
 
 database_path, marker_path, video_id = sys.argv[1:4]
-store = IndexJobStore(database_path, lease_seconds=60)
-claimed = store.claim(video_id, worker_id="phase14-2-child-worker")
-if claimed is None:
-    raise SystemExit("child could not claim the queued index job")
-Path(marker_path).write_text(
-    json.dumps({
-        "job_id": claimed.job_id,
-        "fingerprint": claimed.browser_transcript_fingerprint,
-        "attempt": claimed.attempt,
-    }),
-    encoding="utf-8",
-)
-while True:
-    time.sleep(0.1)
+os.environ["INDEX_JOB_DB_PATH"] = database_path
+
+from Backend.rag_system import index_service
+from Backend.rag_system.index_jobs import IndexJobStore
+
+index_service._JOB_STORE = IndexJobStore(database_path, lease_seconds=60)
+index_service._WORKER_ID = "phase14-2-child-worker"
+
+def block_inside_worker_build(video_id, languages=None, force_rebuild=False):
+    job = index_service._JOB_STORE.get(video_id)
+    Path(marker_path).write_text(
+        json.dumps({
+            "job_id": job.job_id,
+            "fingerprint": job.browser_transcript_fingerprint,
+            "attempt": job.attempt,
+            "status": job.status,
+            "worker_id": job.worker_id,
+        }),
+        encoding="utf-8",
+    )
+    while True:
+        time.sleep(0.1)
+
+index_service.ensure_index_with_action = block_inside_worker_build
+index_service._run_index_job(video_id)
 """
     repository_root = Path(__file__).resolve().parents[1]
     process = subprocess.Popen(
@@ -372,6 +383,8 @@ while True:
             "job_id": queued.job_id,
             "fingerprint": original_fingerprint,
             "attempt": 1,
+            "status": JOB_BUILDING,
+            "worker_id": "phase14-2-child-worker",
         }
     finally:
         if process.poll() is None:
