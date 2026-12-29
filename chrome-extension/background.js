@@ -3998,11 +3998,11 @@ async function postBrowserTranscript(transcript) {
         });
         // Do not propagate raw response bodies or provider/framework details
         // into the content-script error channel.
-        await parseResponse(response);
+        const data = await parseResponse(response);
         if (!response.ok) {
             throw buildBrowserTranscriptUploadError(false);
         }
-        return await response.json();
+        return data;
     } catch (error) {
         if (
             error?.errorCode === "BROWSER_TRANSCRIPT_UPLOAD_FAILED" ||
