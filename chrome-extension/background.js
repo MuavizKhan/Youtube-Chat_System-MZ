@@ -131,7 +131,7 @@ const indexPreparationFlights = new Map();
 // Bound the browser-side player/panel capture so a stuck page script cannot
 // leave a preparation flight pending indefinitely. Tests lower this value in
 // the service worker to exercise the same timeout path without long sleeps.
-let browserCaptureTimeoutMs = 30_000;
+let browserCaptureTimeoutMs = 45_000;
 
 async function injectFreshYouTubeContentScript(tabId) {
     if (typeof tabId !== "number" || !chrome.scripting?.executeScript) {
@@ -915,8 +915,16 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
                         message: "YouTube reported that this video cannot currently be played."
                     };
                 }
-                captionTracks = playerResponse?.captions
-                    ?.playerCaptionsTracklistRenderer?.captionTracks || [];
+                const captionTracklistRenderer = playerResponse?.captions
+                    ?.playerCaptionsTracklistRenderer;
+                if (captionTracklistRenderer?.captionsDisabled === true) {
+                    return {
+                        ok: false,
+                        code: "TRANSCRIPTS_DISABLED",
+                        message: "YouTube explicitly reports that captions are disabled for this video."
+                    };
+                }
+                captionTracks = captionTracklistRenderer?.captionTracks || [];
                 if (captionTracks.length > 0) {
                     break;
                 }
