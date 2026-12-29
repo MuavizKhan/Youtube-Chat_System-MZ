@@ -127,6 +127,24 @@ const CONTENT_SCRIPT_MARKER =
 // to another tab. The backend still coalesces durable indexing by video and
 // reconciles identical transcript fingerprints.
 const indexPreparationFlights = new Map();
+const indexPreparationFlightStates = new Map();
+
+function cancelIndexPreparationFlightsForTab(tabId) {
+    for (const [flightKey, flightState] of indexPreparationFlightStates.entries()) {
+        if (flightState.tabId !== tabId || flightState.cancelled) {
+            continue;
+        }
+
+        flightState.cancelled = true;
+        flightState.resolveFlight({
+            success: false,
+            error_code: "BROWSER_TAB_CLOSED",
+            error: "This YouTube tab was closed before caption preparation finished."
+        });
+    }
+}
+
+chrome.tabs.onRemoved.addListener(cancelIndexPreparationFlightsForTab);
 
 // Bound the browser-side player/panel capture so a stuck page script cannot
 // leave a preparation flight pending indefinitely. Tests lower this value in
@@ -4267,6 +4285,15 @@ function dispatchIndexPreparation(videoId, tabId, pageUrl, messagePreferences, s
         return;
     }
 
+    if (typeof tabId !== "number") {
+        sendResponse(withExtensionBuildInfo({
+            success: false,
+            error_code: "BROWSER_CAPTURE_FAILED",
+            error: "The originating YouTube tab is no longer available. Reopen the video and retry."
+        }));
+        return;
+    }
+
     const capturePreferences = resolved.preferences || {};
     const flightKey = videoId + ":" + String(tabId) + ":" + JSON.stringify(capturePreferences);
     let pending = indexPreparationFlights.get(flightKey);
@@ -4275,14 +4302,24 @@ function dispatchIndexPreparation(videoId, tabId, pageUrl, messagePreferences, s
         pending = new Promise((resolve) => {
             resolveFlight = resolve;
         });
+        const flightState = {
+            tabId,
+            cancelled: false,
+            resolveFlight
+        };
         indexPreparationFlights.set(flightKey, pending);
+        indexPreparationFlightStates.set(flightKey, flightState);
 
         void handleIndexPreparation(
             videoId,
             tabId,
             capturePreferences,
-            resolveFlight
+            resolveFlight,
+            flightState
         ).catch((error) => {
+            if (flightState.cancelled) {
+                return;
+            }
             const safeError = buildBrowserCaptureError({
                 code: error?.errorCode
             });
@@ -4296,6 +4333,9 @@ function dispatchIndexPreparation(videoId, tabId, pageUrl, messagePreferences, s
         const clearFlight = () => {
             if (indexPreparationFlights.get(flightKey) === pending) {
                 indexPreparationFlights.delete(flightKey);
+            }
+            if (indexPreparationFlightStates.get(flightKey) === flightState) {
+                indexPreparationFlightStates.delete(flightKey);
             }
         };
         pending.then(clearFlight, clearFlight);
@@ -4317,11 +4357,24 @@ function dispatchIndexPreparation(videoId, tabId, pageUrl, messagePreferences, s
 }
 
 
-async function handleIndexPreparation(videoId, tabId, capturePreferences, sendResponse) {
+async function handleIndexPreparation(
+    videoId,
+    tabId,
+    capturePreferences,
+    sendResponse,
+    flightState = null
+) {
+    const isCancelled = () => flightState?.cancelled === true;
+    if (isCancelled()) {
+        return;
+    }
     // Skip browser acquisition only when the index is already ready.
     // An active server-backed job can still be upgraded to browser captions.
     try {
         const current = await fetchIndexStatusForPreparation(videoId);
+        if (isCancelled()) {
+            return;
+        }
         if (
             !capturePreferences.language &&
             current &&
@@ -4361,6 +4414,9 @@ async function handleIndexPreparation(videoId, tabId, capturePreferences, sendRe
                 capturePreferences
             )
         );
+        if (isCancelled()) {
+            return;
+        }
         browserFailureStage = "upload";
         const data = await postBrowserTranscript(transcript);
         sendResponse({
@@ -4374,6 +4430,9 @@ async function handleIndexPreparation(videoId, tabId, capturePreferences, sendRe
         });
         return;
     } catch (browserError) {
+        if (isCancelled()) {
+            return;
+        }
         const safeBrowserFailure = buildBrowserCaptureError({
             code: browserError?.errorCode || (
                 browserFailureStage === "upload"
