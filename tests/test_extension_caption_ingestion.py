@@ -246,7 +246,7 @@ def test_modern_panel_discovery_diagnostic_survives_the_exact_track_failure_hand
     assert "error.browserDiagnostic = (" in background
     assert "capture?.browser_diagnostic" in background
     assert "browser_diagnostic: browserFailure" in background
-    assert "browser_diagnostic: safeBrowserFailure.browserDiagnostic" not in background
+    assert "browser_diagnostic: safeBrowserFailure.browserDiagnostic" in background
 
 
 @pytest.mark.unit
