@@ -690,3 +690,125 @@ def test_no_caption_track_failure_is_safe_and_exact_track_request_fails_closed(
             backend["thread"].join(timeout=5)
         finally:
             backend["listener"].close()
+
+
+
+def test_different_video_tab_navigation_does_not_poison_surviving_tab(
+    tmp_path,
+    monkeypatch,
+):
+    """Navigating one video tab away must not cancel another video's capture."""
+    backend = _start_real_fastapi_backend(monkeypatch)
+    extension_dir = _prepare_test_extension(tmp_path, backend["port"])
+    surviving_caption = "The surviving second tab keeps its own caption payload."
+
+    try:
+        with sync_playwright() as playwright:
+            context = None
+            try:
+                context = playwright.chromium.launch_persistent_context(
+                    user_data_dir=str(tmp_path / "different-video-navigation-profile"),
+                    headless=False,
+                    viewport={"width": 1280, "height": 900},
+                    args=[
+                        f"--disable-extensions-except={extension_dir}",
+                        f"--load-extension={extension_dir}",
+                        "--no-sandbox",
+                        "--disable-dev-shm-usage",
+                    ],
+                )
+                if context.service_workers:
+                    service_worker = context.service_workers[0]
+                else:
+                    service_worker = context.wait_for_event(
+                        "serviceworker",
+                        timeout=15_000,
+                    )
+                assert service_worker.url.startswith("chrome-extension://")
+                service_worker.evaluate(
+                    """() => {
+                        cachedIOSClientVersion = "20.51.40";
+                        cachedIOSClientVersionExpiresAt = Date.now() + 60000;
+                        return cachedIOSClientVersion;
+                    }"""
+                )
+
+                navigating_tab = context.new_page()
+                _install_youtube_fixture_routes(
+                    navigating_tab,
+                    VIDEO_ID,
+                    capture_delay_ms=8_000,
+                    caption_text="This delayed caption belongs to the tab that navigates away.",
+                )
+                navigating_tab.goto(
+                    _capture_url(VIDEO_ID),
+                    wait_until="domcontentloaded",
+                )
+                navigating_tab.locator("#youtube-ai-chat-launcher").wait_for(timeout=15_000)
+                navigating_tab.locator("#youtube-ai-chat-launcher").click()
+                navigating_tab.wait_for_function(
+                    "window.__YTAI_TEST_CAPTURE_STARTED === true",
+                    timeout=10_000,
+                )
+
+                surviving_tab = context.new_page()
+                _install_youtube_fixture_routes(
+                    surviving_tab,
+                    OTHER_VIDEO_ID,
+                    capture_delay_ms=0,
+                    caption_text=surviving_caption,
+                )
+                surviving_tab.goto(
+                    _capture_url(OTHER_VIDEO_ID),
+                    wait_until="domcontentloaded",
+                )
+                surviving_tab.locator("#youtube-ai-chat-launcher").wait_for(timeout=15_000)
+                surviving_tab.locator("#youtube-ai-chat-launcher").click()
+                surviving_tab.wait_for_function(
+                    "window.__YTAI_TEST_CAPTURE_STARTED === true",
+                    timeout=10_000,
+                )
+
+                # The first tab is still waiting for its timed-text response.
+                # Navigating it away must not poison the surviving tab's flight.
+                navigating_tab.goto("about:blank", wait_until="domcontentloaded")
+
+                deadline = time.monotonic() + 20
+                while time.monotonic() < deadline:
+                    with backend["lock"]:
+                        if backend["submissions"]:
+                            break
+                    surviving_tab.wait_for_timeout(100)
+
+                with backend["lock"]:
+                    submissions = list(backend["submissions"])
+                    fallback_posts = list(backend["fallback_posts"])
+
+                assert fallback_posts == []
+                assert len(submissions) == 1
+                recorded = submissions[0]
+                submission = recorded["submission"]
+                assert submission["video_id"] == OTHER_VIDEO_ID
+                assert submission["language_code"] == "en"
+                assert submission["is_generated"] is False
+                assert submission["acquisition_method"] == "youtube_player_timedtext"
+                assert submission["snippets"][0]["text"] == surviving_caption
+
+                from Backend.rag_system.browser_transcripts import (
+                    BrowserTranscriptSubmission,
+                    fingerprint_browser_transcript,
+                )
+
+                validated = BrowserTranscriptSubmission.model_validate(submission)
+                assert recorded["fingerprint"] == fingerprint_browser_transcript(validated)
+                assert re.fullmatch(r"[0-9a-f]{64}", recorded["fingerprint"])
+
+            finally:
+                if context is not None:
+                    context.close()
+    finally:
+        backend["server"].should_exit = True
+        try:
+            backend["thread"].join(timeout=5)
+        finally:
+            backend["listener"].close()
