@@ -719,7 +719,29 @@ function buildBrowserCaptureError(capture) {
         CAPTION_XML_PARSE_FAILED:
             "The selected caption track could not be parsed. Retry or use another video.",
         CAPTION_RESPONSE_TOO_LARGE:
-            "The selected caption response exceeds the current safety limit. Try another video."
+            "The selected caption response exceeds the current safety limit. Try another video.",
+        AUTOMATED_CAPTURE_PREFERENCES_INVALID:
+            "The automatic caption request is invalid or conflicts with this page. Reload the intended YouTube video and retry.",
+        REQUESTED_CAPTURE_METHOD_INVALID:
+            "The requested caption acquisition method is unsupported. Reload the YouTube page and retry.",
+        REQUESTED_CAPTURE_METHOD_UNAVAILABLE:
+            "The requested caption acquisition route is unavailable for this video. The extension will not silently switch routes; choose another available caption route or video.",
+        TRANSCRIPT_PANEL_INCOMPLETE:
+            "YouTube's transcript panel did not expose a complete transcript. Retry once or choose another video.",
+        TRANSCRIPT_PANEL_INCONSISTENT:
+            "YouTube's transcript panel returned inconsistent timestamps. Retry or choose another video.",
+        TRANSCRIPT_PANEL_NOT_OPENED:
+            "YouTube did not open the transcript panel. Confirm captions are available and retry.",
+        NO_TRANSCRIPT_CONTROL:
+            "YouTube did not expose a transcript control or open transcript panel. Try another video with accessible captions.",
+        CAPTION_XML_ISOLATED_PARSE_FAILED:
+            "The extension could not safely parse the selected caption response. Reload the YouTube page and retry.",
+        BROWSER_SCRIPT_EXECUTION_FAILED:
+            "The extension could not run its caption-capture script. Reload the YouTube page and retry.",
+        BROWSER_SCRIPT_NOT_EXECUTED:
+            "The extension did not return a caption-capture result. Reload the YouTube page and retry.",
+        BROWSER_VIDEO_ID_MISMATCH:
+            "The returned captions did not match the requested video. Reload the intended video and retry.",
     };
 
     const error = new Error(
@@ -3654,11 +3676,9 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
         throw error;
     }
     if (mainFrameResult.error) {
-        const error = new Error(
-            String(mainFrameResult.error?.message || mainFrameResult.error)
-        );
-        error.errorCode = "BROWSER_SCRIPT_EXECUTION_FAILED";
-        throw error;
+        throw buildBrowserCaptureError({
+            code: "BROWSER_SCRIPT_EXECUTION_FAILED"
+        });
     }
 
     let capture = mainFrameResult.result;
@@ -3666,9 +3686,9 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
         throw buildBrowserCaptureError(capture);
     }
     if (capture.video_id !== videoId) {
-        const error = new Error("The browser returned captions for a different YouTube video.");
-        error.errorCode = "BROWSER_VIDEO_ID_MISMATCH";
-        throw error;
+        throw buildBrowserCaptureError({
+            code: "BROWSER_VIDEO_ID_MISMATCH"
+        });
     }
 
     if (capture.pending_modern_panel_parse === true) {
