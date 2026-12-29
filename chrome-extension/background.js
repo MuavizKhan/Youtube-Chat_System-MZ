@@ -128,6 +128,11 @@ const CONTENT_SCRIPT_MARKER =
 // reconciles identical transcript fingerprints.
 const indexPreparationFlights = new Map();
 
+// Bound the browser-side player/panel capture so a stuck page script cannot
+// leave a preparation flight pending indefinitely. Tests lower this value in
+// the service worker to exercise the same timeout path without long sleeps.
+let browserCaptureTimeoutMs = 30_000;
+
 async function injectFreshYouTubeContentScript(tabId) {
     if (typeof tabId !== "number" || !chrome.scripting?.executeScript) {
         return false;
@@ -900,6 +905,16 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
             let captionTracks = [];
             for (let attempt = 0; attempt < 12; attempt += 1) {
                 playerResponse = readPlayerResponse();
+                const playabilityStatus = String(
+                    playerResponse?.playabilityStatus?.status || ""
+                ).trim().toUpperCase();
+                if (playabilityStatus && playabilityStatus !== "OK") {
+                    return {
+                        ok: false,
+                        code: "VIDEO_UNAVAILABLE",
+                        message: "YouTube reported that this video cannot currently be played."
+                    };
+                }
                 captionTracks = playerResponse?.captions
                     ?.playerCaptionsTracklistRenderer?.captionTracks || [];
                 if (captionTracks.length > 0) {
@@ -3991,6 +4006,30 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
 }
 
 
+function withBrowserCaptureTimeout(capturePromise) {
+    let timeoutId = null;
+    const timeoutMs = Number.isFinite(browserCaptureTimeoutMs)
+        ? Math.max(1, browserCaptureTimeoutMs)
+        : 30_000;
+    const timeoutPromise = new Promise((_, reject) => {
+        timeoutId = setTimeout(() => {
+            const error = new Error("Browser caption capture exceeded its time limit.");
+            error.errorCode = "BROWSER_CAPTURE_TIMEOUT";
+            reject(error);
+        }, timeoutMs);
+    });
+
+    return Promise.race([
+        Promise.resolve(capturePromise),
+        timeoutPromise
+    ]).finally(() => {
+        if (timeoutId !== null) {
+            clearTimeout(timeoutId);
+        }
+    });
+}
+
+
 async function fetchIndexStatusForPreparation(videoId) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 7000);
@@ -4307,10 +4346,12 @@ async function handleIndexPreparation(videoId, tabId, capturePreferences, sendRe
     let browserFailure = null;
     let browserFailureStage = "capture";
     try {
-        const transcript = await fetchBrowserTranscriptFromTab(
-            tabId,
-            videoId,
-            capturePreferences
+        const transcript = await withBrowserCaptureTimeout(
+            fetchBrowserTranscriptFromTab(
+                tabId,
+                videoId,
+                capturePreferences
+            )
         );
         browserFailureStage = "upload";
         const data = await postBrowserTranscript(transcript);
