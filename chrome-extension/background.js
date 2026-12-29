@@ -4401,6 +4401,9 @@ async function handleIndexPreparation(
         // Continue to browser capture; a later upload or fallback will report
         // a backend connectivity error if the local service is unavailable.
     }
+    if (isCancelled()) {
+        return;
+    }
 
     // The browser tab uses the same YouTube session and network path that
     // loaded the video. This is the primary transcript source.
@@ -4419,6 +4422,9 @@ async function handleIndexPreparation(
         }
         browserFailureStage = "upload";
         const data = await postBrowserTranscript(transcript);
+        if (isCancelled()) {
+            return;
+        }
         sendResponse({
             success: true,
             video_id: data.video_id || videoId,
