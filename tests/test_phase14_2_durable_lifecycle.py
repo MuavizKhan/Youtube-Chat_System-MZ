@@ -27,6 +27,37 @@ from Backend.rag_system.index_jobs import (
 
 VIDEO_ID = "Gfr50f6ZBvo"
 
+# These tests launch a fresh interpreter that cold-imports the indexing stack.
+# Windows Defender and first-import costs make the old 15/30-second Linux-sized
+# deadlines unreliable on Windows. Keep a bounded platform-aware deadline and
+# report the child's last bootstrap stage when it is exceeded.
+_CHILD_PROCESS_BOUNDARY_TIMEOUT_SECONDS = 90 if os.name == "nt" else 30
+
+
+def _child_process_diagnostics(progress_path: Path, log_path: Path) -> str:
+    """Return the last child bootstrap stage and a bounded output tail."""
+    stage = "progress file not written"
+    if progress_path.is_file():
+        try:
+            stage = json.loads(progress_path.read_text(encoding="utf-8")).get(
+                "stage",
+                "stage missing",
+            )
+        except (OSError, ValueError, TypeError):
+            stage = "progress file unreadable"
+
+    output_tail = ""
+    if log_path.is_file():
+        try:
+            output_tail = log_path.read_text(
+                encoding="utf-8",
+                errors="replace",
+            )[-4000:]
+        except OSError as error:
+            output_tail = f"<could not read child log: {error}>"
+
+    return f"last_child_stage={stage!r}; child_output_tail={output_tail!r}"
+
 
 @pytest.mark.unit
 def test_new_store_instance_recovers_expired_browser_index_job_after_restart(tmp_path):
@@ -314,6 +345,8 @@ def test_killed_worker_process_recovers_same_sqlite_job_after_restart(
 ):
     database = tmp_path / "killed_worker.sqlite3"
     marker = tmp_path / "worker-claimed.json"
+    progress = tmp_path / "worker-progress.json"
+    child_log = tmp_path / "worker-child.log"
     original_fingerprint = "6" * 64
     store = IndexJobStore(database, lease_seconds=60)
     queued = store.enqueue_browser_transcript(
@@ -329,16 +362,29 @@ import sys
 import time
 from pathlib import Path
 
-database_path, marker_path, video_id = sys.argv[1:4]
+database_path, marker_path, progress_path, video_id = sys.argv[1:5]
+
+def write_progress(stage):
+    Path(progress_path).write_text(
+        json.dumps({"stage": stage}),
+        encoding="utf-8",
+    )
+
+write_progress("child-started")
 os.environ["INDEX_JOB_DB_PATH"] = database_path
+write_progress("before-index-service-import")
 
 from Backend.rag_system import index_service
+write_progress("after-index-service-import")
 from Backend.rag_system.index_jobs import IndexJobStore
+write_progress("after-index-job-store-import")
 
 index_service._JOB_STORE = IndexJobStore(database_path, lease_seconds=60)
 index_service._WORKER_ID = "phase14-2-child-worker"
+write_progress("store-configured")
 
 def block_inside_worker_build(video_id, languages=None, force_rebuild=False):
+    write_progress("worker-build-hook-entered")
     job = index_service._JOB_STORE.get(video_id)
     Path(marker_path).write_text(
         json.dumps({
@@ -354,36 +400,43 @@ def block_inside_worker_build(video_id, languages=None, force_rebuild=False):
         time.sleep(0.1)
 
 index_service.ensure_index_with_action = block_inside_worker_build
+write_progress("before-run-index-job")
 index_service._run_index_job(video_id)
+write_progress("after-run-index-job")
 """
     repository_root = Path(__file__).resolve().parents[1]
-    process = subprocess.Popen(
-        [
-            sys.executable,
-            "-c",
-            child_script,
-            str(database),
-            str(marker),
-            VIDEO_ID,
-        ],
-        cwd=repository_root,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
+    with child_log.open("w", encoding="utf-8") as output:
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                "-u",
+                "-c",
+                child_script,
+                str(database),
+                str(marker),
+                str(progress),
+                VIDEO_ID,
+            ],
+            cwd=repository_root,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
 
     try:
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + _CHILD_PROCESS_BOUNDARY_TIMEOUT_SECONDS
         while time.monotonic() < deadline and not marker.exists():
             if process.poll() is not None:
-                stdout, stderr = process.communicate(timeout=2)
                 pytest.fail(
                     "Worker subprocess exited before acquiring its lease. "
-                    f"stdout={stdout!r}; stderr={stderr!r}"
+                    + _child_process_diagnostics(progress, child_log)
                 )
             time.sleep(0.05)
 
-        assert marker.is_file(), "Worker subprocess did not reach the claimed-job boundary."
+        assert marker.is_file(), (
+            "Worker subprocess did not reach the claimed-job boundary. "
+            + _child_process_diagnostics(progress, child_log)
+        )
         marker_payload = json.loads(marker.read_text(encoding="utf-8"))
         assert marker_payload == {
             "job_id": queued.job_id,
@@ -471,6 +524,8 @@ def test_killed_worker_during_embedding_or_faiss_publication_recovers_valid_inde
     staged_root = tmp_path / "browser-transcripts"
     vector_root = tmp_path / "vector-stores"
     marker = tmp_path / "faiss-staged-before-publish.json"
+    progress = tmp_path / "faiss-worker-progress.json"
+    child_log = tmp_path / "faiss-worker-child.log"
     monkeypatch.setattr(
         browser_transcripts,
         "BROWSER_TRANSCRIPT_DIRECTORY",
@@ -528,14 +583,26 @@ import sys
 import time
 from pathlib import Path
 
-database_path, stage_root, vector_root, marker_path, video_id, interrupt_at = sys.argv[1:7]
+database_path, stage_root, vector_root, marker_path, progress_path, video_id, interrupt_at = sys.argv[1:8]
+
+def write_progress(stage):
+    Path(progress_path).write_text(
+        json.dumps({"stage": stage}),
+        encoding="utf-8",
+    )
+
+write_progress("child-started")
 os.environ["INDEX_JOB_DB_PATH"] = database_path
+write_progress("before-indexing-stack-import")
 
 from Backend.rag_system import browser_transcripts, index_service, indexing, retrieval
+write_progress("after-indexing-stack-import")
 from Backend.rag_system.index_jobs import IndexJobStore
+write_progress("after-index-job-store-import")
 
 index_service._JOB_STORE = IndexJobStore(database_path, lease_seconds=60)
 index_service._WORKER_ID = "phase14-2-faiss-interruption-worker"
+write_progress("store-configured")
 browser_transcripts.BROWSER_TRANSCRIPT_DIRECTORY = Path(stage_root)
 indexing.VECTOR_STORE_ROOT = Path(vector_root)
 retrieval.VECTOR_STORE_ROOT = Path(vector_root)
@@ -546,6 +613,7 @@ class DeterministicEmbeddings:
     def embed_documents(self, texts):
         if interrupt_at == "embedding":
             job = index_service._JOB_STORE.get(video_id)
+            write_progress("embedding-boundary-reached")
             Path(marker_path).write_text(
                 json.dumps({
                     "phase": "embedding",
@@ -580,6 +648,7 @@ def block_after_staged_faiss_is_valid(source, destination):
         metadata = json.loads(
             (source_path / "metadata.json").read_text(encoding="utf-8")
         )
+        write_progress("publication-boundary-reached")
         Path(marker_path).write_text(
             json.dumps({
                 "phase": "publication",
@@ -601,42 +670,50 @@ def block_after_staged_faiss_is_valid(source, destination):
     return original_rename(source, destination)
 
 indexing._rename_directory_with_retry = block_after_staged_faiss_is_valid
+write_progress("before-run-index-job")
 index_service._run_index_job(video_id)
+write_progress("after-run-index-job")
 """
     repository_root = Path(__file__).resolve().parents[1]
     child_environment = dict(os.environ)
     child_environment["INDEX_JOB_DB_PATH"] = str(database)
-    process = subprocess.Popen(
-        [
-            sys.executable,
-            "-c",
-            child_script,
-            str(database),
-            str(staged_root),
-            str(vector_root),
-            str(marker),
-            VIDEO_ID,
-            interrupt_at,
-        ],
-        cwd=repository_root,
-        env=child_environment,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
+    with child_log.open("w", encoding="utf-8") as output:
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                "-u",
+                "-c",
+                child_script,
+                str(database),
+                str(staged_root),
+                str(vector_root),
+                str(marker),
+                str(progress),
+                VIDEO_ID,
+                interrupt_at,
+            ],
+            cwd=repository_root,
+            env=child_environment,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
 
     try:
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + _CHILD_PROCESS_BOUNDARY_TIMEOUT_SECONDS
         while time.monotonic() < deadline and not marker.exists():
             if process.poll() is not None:
-                stdout, stderr = process.communicate(timeout=5)
                 pytest.fail(
                     "Worker exited before the staged FAISS index reached the "
-                    f"pre-publication boundary. stdout={stdout!r}; stderr={stderr!r}"
+                    "pre-publication boundary. "
+                    + _child_process_diagnostics(progress, child_log)
                 )
             time.sleep(0.05)
 
-        assert marker.is_file(), "Worker did not reach the FAISS publication boundary."
+        assert marker.is_file(), (
+            "Worker did not reach the FAISS publication boundary. "
+            + _child_process_diagnostics(progress, child_log)
+        )
         marker_payload = json.loads(marker.read_text(encoding="utf-8"))
         assert marker_payload["job_fingerprint"] == expected_fingerprint
         final_index_path = vector_root / VIDEO_ID
@@ -669,7 +746,8 @@ index_service._run_index_job(video_id)
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait(timeout=5)
-        stdout, stderr = process.communicate(timeout=5)
+        # Output is redirected to child_log, avoiding an unread subprocess
+        # pipe that could fill during cold dependency imports on Windows.
 
     # A fresh worker/store recovers the expired lease and rebuilds from the
     # unchanged staged transcript. The test embeddings keep this deterministic
