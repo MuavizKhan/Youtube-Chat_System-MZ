@@ -8,11 +8,11 @@ const ROOT = path.join(__dirname, "..");
 const BACKGROUND_SOURCE = fs.readFileSync(
     path.join(ROOT, "chrome-extension", "background.js"),
     "utf8"
-);
+).replace(/\r\n?/g, "\n");
 const CONTENT_SOURCE = fs.readFileSync(
     path.join(ROOT, "chrome-extension", "content.js"),
     "utf8"
-);
+).replace(/\r\n?/g, "\n");
 
 function extractFunction(source, startMarker, endMarker) {
     const start = source.indexOf(startMarker);
