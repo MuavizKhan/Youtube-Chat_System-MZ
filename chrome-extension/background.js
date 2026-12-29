@@ -4267,7 +4267,7 @@ async function handleIndexPreparation(videoId, tabId, capturePreferences, sendRe
             error_code: browserFailure?.code || "BROWSER_CAPTURE_FAILED",
             error: browserFailure?.message ||
                 "The requested browser caption track could not be captured.",
-            browser_diagnostic: browserFailure?.browser_diagnostic || null
+            browser_diagnostic: browserFailure || null
         });
         return;
     }
