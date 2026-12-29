@@ -562,6 +562,9 @@ def block_after_staged_faiss_is_valid(source, destination):
         Path(marker_path).write_text(
             json.dumps({
                 "phase": "publication",
+                "job_fingerprint": (
+                    index_service._JOB_STORE.get(video_id).browser_transcript_fingerprint
+                ),
                 "staging_path": str(source_path),
                 "destination_path": str(destination_path),
                 "files": sorted(item.name for item in source_path.iterdir()),
