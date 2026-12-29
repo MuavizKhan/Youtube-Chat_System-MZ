@@ -146,6 +146,17 @@ def test_safe_preparation_retains_track_mismatch_evidence_without_raw_payloads()
                         "source": "selected_track_node",
                     }
                 ],
+                "panel_visible": True,
+                "player_set_option_available": True,
+                "player_get_option_available": True,
+                "player_selection_attempted": True,
+                "panel_segment_counts": {"modern": 0, "legacy": 18},
+                "player_selected_track_match": {
+                    "language_code": "hi",
+                    "kind": "standard",
+                    "vss_id": ".hi",
+                    "label": "Hindi",
+                },
                 "panel_api_attempt": {
                     "reason": "modern_panel_selected_track_mismatch",
                     "selected_track_vss_id": ".en",
@@ -184,6 +195,18 @@ def test_safe_preparation_retains_track_mismatch_evidence_without_raw_payloads()
             "source": "selected_track_node",
         }
     ]
+    assert safe["browser_diagnostic"]["panel_visible"] is True
+    assert safe["browser_diagnostic"]["player_selection_attempted"] is True
+    assert safe["browser_diagnostic"]["panel_segment_counts"] == {
+        "modern": 0,
+        "legacy": 18,
+    }
+    assert safe["browser_diagnostic"]["player_selected_track_match"] == {
+        "language_code": "hi",
+        "kind": "standard",
+        "vss_id": ".hi",
+        "label": "Hindi",
+    }
     assert safe["browser_diagnostic"]["track_validation"]["ordered_text_alignment_matches"] is False
     assert safe["browser_diagnostic"]["track_validation"]["panel_shingle_coverage"] == 0.91
     for forbidden in (
