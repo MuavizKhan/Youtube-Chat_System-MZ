@@ -4039,13 +4039,11 @@ async function postBrowserTranscript(transcript) {
             body: JSON.stringify(transcript),
             signal: controller.signal
         });
-        // Do not propagate raw response bodies or provider/framework details
-        // into the content-script error channel.
-        const data = await parseResponse(response);
+        // Do not parse or propagate raw error bodies from rejected uploads.
         if (!response.ok) {
             throw buildBrowserTranscriptUploadError(false, response.status === 429);
         }
-        return data;
+        return await parseResponse(response);
     } catch (error) {
         if (
             error?.errorCode === "BROWSER_TRANSCRIPT_UPLOAD_FAILED" ||
@@ -4327,15 +4325,19 @@ async function handleIndexPreparation(videoId, tabId, capturePreferences, sendRe
         });
         return;
     } catch (browserError) {
-        browserFailure = {
-            stage: browserFailureStage,
+        const safeBrowserFailure = buildBrowserCaptureError({
             code: browserError?.errorCode || (
                 browserFailureStage === "upload"
                     ? "BROWSER_TRANSCRIPT_UPLOAD_FAILED"
                     : "BROWSER_CAPTURE_FAILED"
             ),
-            message: String(browserError?.message || browserError || "Unknown browser caption failure."),
             browser_diagnostic: browserError?.browserDiagnostic || null
+        });
+        browserFailure = {
+            stage: browserFailureStage,
+            code: safeBrowserFailure.errorCode,
+            message: safeBrowserFailure.message,
+            browser_diagnostic: safeBrowserFailure.browserDiagnostic
         };
         console.warn(
             "Browser caption capture was unavailable; falling back to server transcript acquisition:",
