@@ -3,7 +3,7 @@
 **Tracking issue:** [#201](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/201)  
 **Single umbrella PR:** [Phase 14.2: complete lifecycle acceptance matrix](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/pull/212)  
 **Branch:** `phase/14-2-final-acceptance-20261229`  
-**Status:** In progress — r2 live smoke is the accepted baseline. Source-code head `91b572290e94608b63eeba34cadcc9be18610d91` passed exact-head CI and Windows full/focused/Node validation. The r3 attempt was a zero-case namespace-collision preflight; a fresh r4 live smoke remains pending. The explicit pending-tab-close case and the full browser-visible failure matrix are still open. PR #212's extension identity is `1.5.27` / `phase14-2-final-acceptance-20261229-r1` so local reloads and reports can distinguish it from r2's `1.5.26` build.
+**Status:** In progress — r2 and r4 live smokes are accepted baselines. r4 passed fresh-namespace Windows live capture/index validation for the EN timed-text and HI transcript-panel cases, including same-video tab navigation, repeat reuse, unchanged index files and complete stage restoration. PR #212 CI passed on the documentation head `b2517fc7726e0ab9a570325c37ce8d6ec1d7a7c4`; a further CI run is pending after the latest evidence update. The explicit pending-tab-close case and the full browser-visible failure matrix remain open. PR #212's extension identity is `1.5.27` / `phase14-2-final-acceptance-20261229-r1`.
 
 This document is the source of truth for the remaining Phase 14.2 work. All implementation, regression tests, corrections and documentation updates for Issue #201 stay in the single umbrella PR above. Do not open separate PRs for individual Phase 14.2 findings while that PR is open.
 
@@ -37,11 +37,25 @@ These tests do not change the accepted live r2 evidence. The subsequent r3 live 
 
 This is a namespace-collision diagnostic, not evidence of failure in caption acquisition, embeddings, FAISS publication, or worker recovery. The focused pytest files do not reference the smoke video IDs; the exact earlier process that populated the r3 directory is not established by the report. Preserve the index and report. The next live attempt must use a new verified-empty namespace (r4 or a later unused suffix), while regression tests use a separate test namespace. Do not weaken the guard or delete existing index evidence.
 
+### Live r4 smoke — 2026-12-29
+
+Report: `evaluation_reports/phase14_2_browser_lifecycle_smoke_20261229-130642_c0a7f341.json`
+
+- `quality_passed=true`; 2 cases, 0 failed cases, no fatal error.
+- EN auto-generated captions via `youtube_player_timedtext`: 89 segments, index `ready/create`, repeat `ready/reuse`.
+- HI publisher-uploaded captions via `youtube_transcript_panel`: 224 segments, index `ready/create`, repeat `ready/reuse`. The same-video two-tab overlap was observed; Tab A navigated away and Tab B completed successfully.
+- In both cases, the capture fingerprint exactly matched the pre-run staged transcript fingerprint, and repeat indexing left persisted FAISS/index metadata files unchanged.
+- Backend logs confirm HTTP 202 browser transcript acceptance, real SentenceTransformers model loading, FAISS persistence, and worker completion with matching browser transcript fingerprints.
+- Both backend states were terminal `ready`; original staged transcripts were restored, `stage_restore_completed=true`, and `stage_restore_pending=[]`.
+- The loaded Chromium extension matched version `1.5.27`, build `phase14-2-final-acceptance-20261229-r1`.
+
+The r4 report closes fresh-namespace local EN/HI browser-to-real-index verification for this fixed smoke pair. It does not establish cross-video lifecycle behavior or the complete failure-UX matrix by itself.
+
 ### CI baseline after PR #211
 
 Main CI run [#52349498830](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52349498830) passed both the backend test job and the Real Chromium extension lifecycle job on merge commit `2f4e23d0388ec321bb9e3e8af078ed862d7ca55a`.
 
-PR #212 exact-source-head CI run [#52502050960](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52502050960) also passed both the backend and Real Chromium jobs on code head `91b572290e94608b63eeba34cadcc9be18610d91`. The subsequent commits recorded here are documentation-only; the workflow is being re-evaluated on the updated PR head.
+PR #212 exact-source-head CI run [#52502050960](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52502050960) passed both the backend and Real Chromium jobs on code head `91b572290e94608b63eeba34cadcc9be18610d91`. Documentation-updated head `b2517fc7726e0ab9a570325c37ce8d6ec1d7a7c4` also passed both checks ([#52521844004](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52521844004), [#52521839035](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52521839035)). A fresh CI run is required for the latest r4 evidence/documentation commit.
 
 ## Remaining acceptance tracks
 
@@ -59,7 +73,7 @@ Required deterministic browser assertions:
 
 Also cover inverse navigation order and tab closure while pending where the harness can make the race deterministic.
 
-**Implementation added to PR #212:** `test_different_video_tabs_upload_only_their_own_transcript_identity` and `test_different_video_tab_navigation_does_not_poison_surviving_tab` launch the real unpacked extension in Chromium, use two distinct YouTube-origin fixtures with different captions and overlapping timed-text requests, and assert both exact FastAPI uploads, video IDs, route/track identity and independently recomputed fingerprints. They assert no server fallback. **Verified:** exact-source-head CI run #52502050960 passed, and the focused Windows lifecycle set passed 53 tests with the Playwright/Chromium cases executed. **Still pending:** explicit tab closure while a capture is pending.
+**Implementation added to PR #212:** `test_different_video_tabs_upload_only_their_own_transcript_identity` and `test_different_video_tab_navigation_does_not_poison_surviving_tab` launch the real unpacked extension in Chromium, use two distinct YouTube-origin fixtures with different captions and overlapping timed-text requests, and assert both exact FastAPI uploads, video IDs, route/track identity and independently recomputed fingerprints. They assert no server fallback. **Verified:** exact-source-head CI run #52502050960 and documentation-head CI runs #52521844004 / #52521839035 passed; the focused Windows lifecycle set passed 53 tests with the Playwright/Chromium cases executed. Live r4 additionally passed the same-video overlapping-preparation / Tab A navigation / Tab B completion path with real indexing. **Still pending:** explicit tab closure while a capture is pending.
 
 ### B — Fingerprint and revision convergence
 
@@ -135,7 +149,7 @@ Do not weaken the existing generic backend error redaction. Browser diagnostics 
 - [x] C — Abrupt worker-process interruption/restart and lease recovery pass; embedding/FAISS fault injection uses deterministic embedding doubles and is explicitly scoped as such.
 - [ ] D — Full failure-code and safe extension-UX matrix passes through browser/extension-visible states.
 - [ ] Full backend CI and real Chromium lifecycle CI pass on the final umbrella-PR head.
-- [ ] Fresh-namespace local Windows verification is run for any changes that affect actual indexing/persistence/recovery; every report is preserved.
+- [x] Fresh-namespace local Windows live indexing verification passed on r4; report preserved and stage restoration completed.
 - [ ] Phase 14.2 runbook and roadmap reflect the final evidence and limitations.
 - [ ] Issue #201 is closed only after evidence review confirms all applicable criteria are met.
 
