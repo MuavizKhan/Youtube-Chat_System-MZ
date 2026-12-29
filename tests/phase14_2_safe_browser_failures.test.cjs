@@ -124,9 +124,7 @@ test("caption availability and exact-track failures have actionable public messa
         {
             code: "BROWSER_CAPTURE_TIMEOUT",
             expected: /took too long.*retry once/i
-        }
-    ];
-
+        },
         {
             code: "AUTOMATED_CAPTURE_PREFERENCES_INVALID",
             expected: /automatic caption request is invalid or conflicts with this page/i
@@ -214,7 +212,8 @@ test("caption availability and exact-track failures have actionable public messa
         {
             code: "INVALID_VIDEO_ID",
             expected: /video link is invalid/i
-        },
+        }
+    ];
     for (const item of cases) {
         const error = buildError({
             code: item.code,
