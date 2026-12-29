@@ -4526,6 +4526,9 @@ async function handleIndexPreparation(
         }
 
         const data = await parseResponse(response);
+        if (isCancelled()) {
+            return;
+        }
         if (!response.ok) {
             const backendMessage = data?.error_message ||
                 extractBackendError(data) ||
