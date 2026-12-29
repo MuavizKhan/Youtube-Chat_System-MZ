@@ -742,4 +742,7 @@ index_service._run_index_job(video_id)
     )
     restored_submission = browser_transcripts.load_browser_transcript(VIDEO_ID)
     assert restored_submission is not None
-    assert fingerprint_browser_transcript(restored_submission) == expected_fingerprint
+    # load_browser_transcript validates the persisted JSON and SHA-256, then
+    # returns a worker-facing namespace carrying that verified fingerprint.
+    assert restored_submission.fingerprint == expected_fingerprint
+    assert restored_submission.source == "youtube_browser_captions"
