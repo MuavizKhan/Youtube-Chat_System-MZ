@@ -1,0 +1,127 @@
+# Phase 14.2 final acceptance tracker
+
+**Tracking issue:** [#201](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/201)  
+**Single umbrella PR:** [Phase 14.2: complete lifecycle acceptance matrix](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/pull/212)  
+**Branch:** `phase/14-2-final-acceptance-20261229`  
+**Status:** In progress — r2 live smoke is accepted baseline; remaining gates below are open.
+
+This document is the source of truth for the remaining Phase 14.2 work. All implementation, regression tests, corrections and documentation updates for Issue #201 stay in the single umbrella PR above. Do not open separate PRs for individual Phase 14.2 findings while that PR is open.
+
+## Accepted baseline
+
+### Live r2 smoke — 2026-12-29
+
+Report:
+
+`evaluation_reports/phase14_2_browser_lifecycle_smoke_20261229-043027_aa8575b3.json`
+
+- `quality_passed=true`; two cases, zero failed cases; no fatal error.
+- English auto-generated timed-text capture: video `sCiG6rlk2Bc`, route `youtube_player_timedtext`, 89 segments, 9 chunks, index `ready/create`, repeat request `ready/reuse`.
+- Hindi publisher-uploaded transcript-panel capture: video `7zT7LnOvXRs`, route `youtube_transcript_panel`, 224 segments, 31 chunks, index `ready/create`, repeat request `ready/reuse`.
+- The same-video, two-tab navigation case observed overlapping preparation; Tab A navigated away while Tab B completed successfully.
+- Both transcript fingerprints matched their pre-run staged backups; both original staged files were reported unchanged.
+- Backend terminal states were `ready` for both videos; stage restoration completed and the pending restore list was empty.
+
+This is live browser-to-local-backend evidence with real embeddings and FAISS persistence. It is not evidence for changed-fingerprint rebuild, different-video concurrency, process interruption, or the full extension failure UX matrix.
+
+### CI baseline after PR #211
+
+Main CI run [#52349498830](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52349498830) passed both the backend test job and the Real Chromium extension lifecycle job on merge commit `2f4e23d0388ec321bb9e3e8af078ed862d7ca55a`.
+
+## Remaining acceptance tracks
+
+### A — Cross-video tab isolation
+
+**Goal:** prove that tabs playing different videos can prepare concurrently without crossing video IDs, caption text, language/track preferences, acquisition routes, or fingerprints.
+
+Required deterministic browser assertions:
+- Open two real extension-enabled Chromium tabs with distinct fixture video IDs and distinct caption text.
+- Start preparation in both tabs with overlapping capture windows.
+- Navigate or close one tab while the other is still capturing.
+- Observe both uploads at the actual FastAPI `/index/browser-transcript` boundary.
+- Assert each upload has only its own video's transcript identity, language, generated/manual flag, route and SHA-256 fingerprint; neither tab receives the other's player response.
+- Assert no unintended server-transcript fallback masks an exact-track failure.
+
+Also cover inverse navigation order and tab closure while pending where the harness can make the race deterministic.
+
+**Evidence:** CI Playwright test plus report/assertions that retain both tab outcomes. No live YouTube dependency in CI.
+
+### B — Fingerprint and revision convergence
+
+**Goal:** verify duplicate and changed transcript revisions converge to the correct durable index revision.
+
+Required deterministic assertions:
+- Repeated upload of an identical browser transcript fingerprint reuses the ready index without replacing persisted index files.
+- A changed fingerprint submitted while a worker is building updates the desired revision and prevents the old worker result from marking the job ready.
+- The worker reconciles/rebuilds against the newest staged transcript revision and reports ready only when persisted provenance fingerprint equals the latest requested fingerprint.
+- A changed fingerprint submitted after a previous job is ready queues a rebuild rather than silently reusing the previous browser-caption index.
+- Concurrent duplicate submissions do not create competing per-video durable jobs.
+
+Retain the existing test proving the readiness compare-and-swap rejects a stale fingerprint; add service-level convergence and API-contract coverage where missing.
+
+**Evidence:** deterministic SQLite/service tests. Keep the live r2 report separate and do not overwrite its namespace or report.
+
+### C — Durable interruption and restart
+
+**Goal:** prove that abrupt worker-process termination does not create false readiness or silently strand a durable job.
+
+Required assertions:
+- A child worker process claims a durable browser-transcript job and is forcibly terminated at a controlled build boundary.
+- The SQLite record survives with its original job ID, video ID and desired transcript fingerprint.
+- A fresh store/backend process recovers the expired lease to `queued`; a live unexpired lease is never reclaimed.
+- A replacement worker claims the same durable job, increments the attempt, and either reaches `ready` with matching persisted provenance or an explicit safe terminal failure.
+- No stale worker can mark a newer revision ready after ownership/revision changes.
+- Tests distinguish process-level job recovery simulation from any real interruption inside local embedding or FAISS directory publication.
+
+Where practical, exercise the real worker service using injected deterministic build boundaries. Keep Windows directory publication and recovery protections fail-closed. Do not delete original stage backups or index backup directories to make a test pass.
+
+**Evidence:** process-level regression test and exact-head CI. Any actual local embedding/FAISS interruption must use a fresh namespace and preserve the full report/logs.
+
+### D — Failure taxonomy and extension UX
+
+**Goal:** verify failures surfaced by the extension are stable, actionable and safe.
+
+Exercise these paths through the extension/browser harness where feasible:
+- captions disabled;
+- no captions in requested language / requested track not exposed;
+- unsupported language or track variant;
+- deleted, private or unavailable video;
+- timed-text route unavailable;
+- transcript-panel route unavailable or incomplete;
+- browser capture timeout;
+- backend offline / upload rejected;
+- durable index worker failure.
+
+For each scenario assert:
+- stable error code at the relevant boundary;
+- deterministic user-facing status/message;
+- retry guidance only when retry is meaningful;
+- exact-track requests fail closed and do not silently switch language or generated/manual variant;
+- no provider traceback, internal filesystem path, raw response body, token, credential or secret appears in visible text.
+
+Do not weaken the existing generic backend error redaction. Browser diagnostics may be preserved in restricted test/report fields but must not leak into ordinary user-visible UI.
+
+**Evidence:** parameterized backend/extension tests and browser-level UI assertions for representative capture, upload and index failure states.
+
+## Global guardrails
+
+- Keep the Phase 14.1 accepted 30/30 corpus, manifest, reports and staged transcripts unchanged.
+- Preserve Phase 10.11 and Phase 11 baselines.
+- Keep `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`, chunk size `1000`, overlap `200`, retrieval and generation behavior unchanged.
+- Do not add video-ID-specific behavior to force a pass.
+- Keep browser acquisition, durable job lifecycle, persisted provenance/index integrity and answer-quality evaluation as separate evidence stages.
+- Do not claim Urdu support; Urdu remains unverified.
+- Do not alter or delete the old OneDrive Cloud Files recovery placeholder. The r2 report and namespace remain immutable.
+
+## Completion / closure checklist
+
+- [ ] A — Cross-video tab isolation passes deterministic Chromium/HTTP integration tests.
+- [ ] B — Identical reuse and changed-fingerprint convergence pass deterministic service/SQLite tests.
+- [ ] C — Abrupt worker-process interruption/restart and lease recovery pass.
+- [ ] D — Failure-code and safe extension-UX matrix passes.
+- [ ] Full backend CI and real Chromium lifecycle CI pass on the final umbrella-PR head.
+- [ ] Fresh-namespace local Windows verification is run for any changes that affect actual indexing/persistence/recovery; every report is preserved.
+- [ ] Phase 14.2 runbook and roadmap reflect the final evidence and limitations.
+- [ ] Issue #201 is closed only after evidence review confirms all applicable criteria are met.
+
+A green deterministic CI suite alone does not substitute for real local embedding/FAISS or live browser evidence where those are specifically required.
