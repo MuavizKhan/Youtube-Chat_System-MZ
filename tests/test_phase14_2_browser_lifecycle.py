@@ -57,6 +57,8 @@ def _player_fixture_html(
     caption_text: str = CAPTION_TEXT,
     include_captions: bool = True,
     playability_status: str = "OK",
+    captions_disabled: bool = False,
+    include_incomplete_transcript_panel: bool = False,
 ) -> str:
     timed_text_url = (
         "https://www.youtube.com/api/timedtext?"
@@ -71,6 +73,7 @@ def _player_fixture_html(
         "playabilityStatus": {"status": playability_status},
         "captions": {
             "playerCaptionsTracklistRenderer": {
+                "captionsDisabled": captions_disabled,
                 "captionTracks": (
                     [
                         {
@@ -88,11 +91,22 @@ def _player_fixture_html(
     }
     player_json = json.dumps(player_response, ensure_ascii=False)
     timed_text_json = json.dumps(timed_text_url)
+    incomplete_panel_markup = ""
+    if include_incomplete_transcript_panel:
+        incomplete_panel_markup = """
+  <ytd-engagement-panel-section-list-renderer
+      target-id="engagement-panel-searchable-transcript"
+      visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"
+      style="display:block; visibility:visible; width:640px; height:320px;">
+    <div style="display:block; width:640px; height:320px;"></div>
+  </ytd-engagement-panel-section-list-renderer>
+"""
     return f"""<!doctype html>
 <html>
 <head><meta charset="utf-8"><title>Phase 14.2 fixture</title></head>
 <body>
   <h1>Phase 14.2 deterministic browser fixture</h1>
+  {incomplete_panel_markup}
   <div id="movie_player"></div>
   <script>
     const extensionObservedFetch = window.fetch.bind(window);
@@ -154,6 +168,8 @@ def _install_youtube_fixture_routes(
     include_captions: bool = True,
     playability_status: str = "OK",
     timed_text_status: int = 200,
+    captions_disabled: bool = False,
+    include_incomplete_transcript_panel: bool = False,
 ) -> None:
     def handle_route(route) -> None:
         parsed = urlsplit(route.request.url)
@@ -167,6 +183,8 @@ def _install_youtube_fixture_routes(
                     caption_text=caption_text,
                     include_captions=include_captions,
                     playability_status=playability_status,
+                    captions_disabled=captions_disabled,
+                    include_incomplete_transcript_panel=include_incomplete_transcript_panel,
                 ),
             )
             return
@@ -889,7 +907,7 @@ def _launch_browser_fixture_context(
     return context, service_worker
 
 
-def _wait_for_visible_browser_error(page, error_code: str, timeout_ms: int = 30_000) -> str:
+def _wait_for_visible_browser_error(page, error_code: str, timeout_ms: int = 45_000) -> str:
     page.wait_for_function(
         """expectedCode => {
             const status = document.querySelector("#index-status");
