@@ -58,6 +58,7 @@ jobs:
         run: |
           node --test tests/modern_panel_parser.test.cjs
           node --test tests/extension_index_flights.test.cjs
+          node --test tests/phase14_2_safe_browser_failures.test.cjs
 
       - name: Run automated tests
         run: python -m pytest
