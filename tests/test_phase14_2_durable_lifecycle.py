@@ -460,11 +460,13 @@ index_service._run_index_job(video_id)
 
 
 @pytest.mark.unit
-def test_killed_worker_during_faiss_publication_recovers_and_publishes_valid_index(
+@pytest.mark.parametrize("interrupt_at", ["embedding", "publication"])
+def test_killed_worker_during_embedding_or_faiss_publication_recovers_valid_index(
     tmp_path,
     monkeypatch,
+    interrupt_at,
 ):
-    """Kill after real FAISS staging/metadata, before the atomic publish rename."""
+    """Kill during embedding or after FAISS staging, then recover the same job."""
     database = tmp_path / "faiss_interruption.sqlite3"
     staged_root = tmp_path / "browser-transcripts"
     vector_root = tmp_path / "vector-stores"
@@ -508,7 +510,7 @@ import sys
 import time
 from pathlib import Path
 
-database_path, stage_root, vector_root, marker_path, video_id = sys.argv[1:6]
+database_path, stage_root, vector_root, marker_path, video_id, interrupt_at = sys.argv[1:7]
 os.environ["INDEX_JOB_DB_PATH"] = database_path
 
 from Backend.rag_system import browser_transcripts, index_service, indexing
@@ -522,6 +524,18 @@ indexing.EMBEDDING_MODEL = "phase14-2-deterministic-test-embeddings"
 
 class DeterministicEmbeddings:
     def embed_documents(self, texts):
+        if interrupt_at == "embedding":
+            job = index_service._JOB_STORE.get(video_id)
+            Path(marker_path).write_text(
+                json.dumps({
+                    "phase": "embedding",
+                    "job_fingerprint": job.browser_transcript_fingerprint,
+                    "text_count": len(texts),
+                }),
+                encoding="utf-8",
+            )
+            while True:
+                time.sleep(0.05)
         return [
             [1.0, float((index % 7) + 1), 0.5, 0.25]
             for index, _text in enumerate(texts)
@@ -537,12 +551,17 @@ final_index_path = Path(vector_root) / video_id
 def block_after_staged_faiss_is_valid(source, destination):
     source_path = Path(source)
     destination_path = Path(destination)
-    if destination_path == final_index_path and source_path.is_dir():
+    if (
+        interrupt_at == "publication"
+        and destination_path == final_index_path
+        and source_path.is_dir()
+    ):
         metadata = json.loads(
             (source_path / "metadata.json").read_text(encoding="utf-8")
         )
         Path(marker_path).write_text(
             json.dumps({
+                "phase": "publication",
                 "staging_path": str(source_path),
                 "destination_path": str(destination_path),
                 "files": sorted(item.name for item in source_path.iterdir()),
@@ -573,6 +592,7 @@ index_service._run_index_job(video_id)
             str(vector_root),
             str(marker),
             VIDEO_ID,
+            interrupt_at,
         ],
         cwd=repository_root,
         env=child_environment,
@@ -594,14 +614,21 @@ index_service._run_index_job(video_id)
 
         assert marker.is_file(), "Worker did not reach the FAISS publication boundary."
         marker_payload = json.loads(marker.read_text(encoding="utf-8"))
-        assert marker_payload["video_id"] == VIDEO_ID
-        assert marker_payload["fingerprint"] == expected_fingerprint
-        assert {"index.faiss", "index.pkl", "metadata.json"}.issubset(
-            set(marker_payload["files"])
-        )
-        assert Path(marker_payload["staging_path"]).is_dir()
+        assert marker_payload["job_fingerprint"] == expected_fingerprint
         final_index_path = vector_root / VIDEO_ID
-        assert not final_index_path.exists(), "An unpublished staged index must not appear ready."
+        assert not final_index_path.exists(), "An interrupted index must not appear ready."
+        if interrupt_at == "publication":
+            assert marker_payload["phase"] == "publication"
+            assert marker_payload["video_id"] == VIDEO_ID
+            assert marker_payload["fingerprint"] == expected_fingerprint
+            assert {"index.faiss", "index.pkl", "metadata.json"}.issubset(
+                set(marker_payload["files"])
+            )
+            assert Path(marker_payload["staging_path"]).is_dir()
+        else:
+            assert marker_payload["phase"] == "embedding"
+            assert marker_payload["text_count"] > 0
+            assert not vector_root.exists() or not list(vector_root.glob(f".{VIDEO_ID}.staging-*"))
 
         interrupted_job = store.get(VIDEO_ID)
         assert interrupted_job is not None
