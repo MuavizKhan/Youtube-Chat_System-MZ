@@ -57,9 +57,9 @@ Required deterministic assertions:
 - A changed fingerprint submitted after a previous job is ready queues a rebuild rather than silently reusing the previous browser-caption index.
 - Concurrent duplicate submissions do not create competing per-video durable jobs.
 
-Retain the existing test proving the readiness compare-and-swap rejects a stale fingerprint; add service-level convergence and API-contract coverage where missing.
+Retain the existing test proving the readiness compare-and-swap rejects a stale fingerprint. PR #212 also adds service-level tests for identical ready-revision reuse without restaging/dispatch and a changed ready browser revision queuing a rebuild, alongside SQLite active-job coalescing and in-flight worker reconciliation.
 
-**Implementation added to PR #212:** tests cover identical active fingerprint job coalescing, a changed fingerprint after ready queueing a new rebuild, and worker reconciliation when a new browser revision arrives during a build. The existing stale-readiness compare-and-swap regression remains. **Pending:** exact-head CI and any additional service/API race discovered by those tests. r2 remains immutable.
+**Implementation added to PR #212:** tests cover identical active fingerprint job coalescing, identical already-ready browser revisions returning without restage/requeue, a changed fingerprint after ready queueing a new rebuild, and worker reconciliation when a new browser revision arrives during a build. The existing stale-readiness compare-and-swap regression remains. **Pending:** exact-head CI and any additional service/API race discovered by those tests. r2 remains immutable.
 
 ### C — Durable interruption and restart
 
@@ -101,7 +101,7 @@ For each scenario assert:
 
 Do not weaken the existing generic backend error redaction. Browser diagnostics may be preserved in restricted test/report fields but must not leak into ordinary user-visible UI.
 
-**Implementation added to PR #212:** `buildBrowserCaptureError` maps known capture failures to actionable safe messages, normalizes unknown codes, and retains structured browser diagnostics separately. The former raw `JSON.stringify(browser_diagnostic)` append was removed. A new Node regression verifies local paths, bearer credentials, raw provider responses and tracebacks do not appear in public errors or the content-script diagnostic description. CI now runs this test. **Still required:** full negative-path browser/UI matrix (disabled/no captions, unavailable video, timed-text/panel errors, timeout, backend/upload failure and worker failure), with stable codes and actionable visible messages.
+**Implementation added to PR #212:** `buildBrowserCaptureError` maps no-caption, missing requested track, panel, timeout and other known capture failures to actionable safe messages, normalizes unknown codes, and retains structured browser diagnostics separately. The former raw `JSON.stringify(browser_diagnostic)` append was removed. Node regressions verify paths, bearer credentials, raw provider responses and tracebacks do not appear in public errors. A real Chromium/FastAPI fixture test now verifies an exact-language request with no available track fails closed, displays the stable `REQUESTED_CAPTION_TRACK_NOT_FOUND` code and safe guidance, and makes neither a browser upload nor a server-transcript fallback. The test is included in the browser CI job. **Still required:** full negative-path UI matrix for unavailable video, route failure, timeout, backend/upload rejection and worker failure.
 
 ## Global guardrails
 
