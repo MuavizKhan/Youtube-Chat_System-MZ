@@ -42,7 +42,12 @@ def _capture_url(video_id: str) -> str:
     return f"https://www.youtube.com/watch?{query}"
 
 
-def _player_fixture_html(video_id: str, *, capture_delay_ms: int) -> str:
+def _player_fixture_html(
+    video_id: str,
+    *,
+    capture_delay_ms: int,
+    caption_text: str = CAPTION_TEXT,
+) -> str:
     timed_text_url = (
         "https://www.youtube.com/api/timedtext?"
         + urlencode({"v": video_id, "lang": "en", "fmt": "json3"})
@@ -106,14 +111,14 @@ def _player_fixture_html(video_id: str, *, capture_delay_ms: int) -> str:
 </html>"""
 
 
-def _timed_text_json() -> str:
+def _timed_text_json(caption_text: str = CAPTION_TEXT) -> str:
     return json.dumps(
         {
             "events": [
                 {
                     "tStartMs": 0,
                     "dDurationMs": 1200,
-                    "segs": [{"utf8": CAPTION_TEXT}],
+                    "segs": [{"utf8": caption_text}],
                 },
                 {
                     "tStartMs": 1200,
@@ -126,7 +131,13 @@ def _timed_text_json() -> str:
     )
 
 
-def _install_youtube_fixture_routes(page, video_id: str, *, capture_delay_ms: int) -> None:
+def _install_youtube_fixture_routes(
+    page,
+    video_id: str,
+    *,
+    capture_delay_ms: int,
+    caption_text: str = CAPTION_TEXT,
+) -> None:
     def handle_route(route) -> None:
         parsed = urlsplit(route.request.url)
         if parsed.path == "/watch":
@@ -136,6 +147,7 @@ def _install_youtube_fixture_routes(page, video_id: str, *, capture_delay_ms: in
                 body=_player_fixture_html(
                     video_id,
                     capture_delay_ms=capture_delay_ms,
+                    caption_text=caption_text,
                 ),
             )
             return
@@ -152,7 +164,7 @@ def _install_youtube_fixture_routes(page, video_id: str, *, capture_delay_ms: in
             route.fulfill(
                 status=200,
                 content_type="application/json; charset=utf-8",
-                body=_timed_text_json(),
+                body=_timed_text_json(caption_text),
             )
             return
 
@@ -437,6 +449,146 @@ def test_same_video_two_tabs_have_independent_real_browser_capture_flights(
 
                 validated = BrowserTranscriptSubmission.model_validate(submission)
                 assert fingerprint_browser_transcript(validated) == submissions[0]["fingerprint"]
+
+            finally:
+                if context is not None:
+                    context.close()
+    finally:
+        backend["server"].should_exit = True
+        try:
+            backend["thread"].join(timeout=5)
+        finally:
+            backend["listener"].close()
+
+
+
+def test_different_video_tabs_upload_only_their_own_transcript_identity(
+    tmp_path,
+    monkeypatch,
+):
+    """Concurrent tabs must not cross video IDs or caption payloads."""
+    backend = _start_real_fastapi_backend(monkeypatch)
+    extension_dir = _prepare_test_extension(tmp_path, backend["port"])
+    first_caption = "Caption payload that belongs only to the first video."
+    second_caption = "A different caption payload belonging only to the second video."
+
+    try:
+        with sync_playwright() as playwright:
+            context = None
+            try:
+                context = playwright.chromium.launch_persistent_context(
+                    user_data_dir=str(tmp_path / "different-video-chromium-profile"),
+                    headless=False,
+                    viewport={"width": 1280, "height": 900},
+                    args=[
+                        f"--disable-extensions-except={extension_dir}",
+                        f"--load-extension={extension_dir}",
+                        "--no-sandbox",
+                        "--disable-dev-shm-usage",
+                    ],
+                )
+
+                if context.service_workers:
+                    service_worker = context.service_workers[0]
+                else:
+                    service_worker = context.wait_for_event(
+                        "serviceworker",
+                        timeout=15_000,
+                    )
+                assert service_worker.url.startswith("chrome-extension://")
+                service_worker.evaluate(
+                    """() => {
+                        cachedIOSClientVersion = "20.51.40";
+                        cachedIOSClientVersionExpiresAt = Date.now() + 60000;
+                        return cachedIOSClientVersion;
+                    }"""
+                )
+
+                first_tab = context.new_page()
+                _install_youtube_fixture_routes(
+                    first_tab,
+                    VIDEO_ID,
+                    capture_delay_ms=1_500,
+                    caption_text=first_caption,
+                )
+                first_tab.goto(
+                    _capture_url(VIDEO_ID),
+                    wait_until="domcontentloaded",
+                )
+                first_tab.locator("#youtube-ai-chat-launcher").wait_for(timeout=15_000)
+                first_tab.locator("#youtube-ai-chat-launcher").click()
+                first_tab.wait_for_function(
+                    "window.__YTAI_TEST_CAPTURE_STARTED === true",
+                    timeout=10_000,
+                )
+
+                second_tab = context.new_page()
+                _install_youtube_fixture_routes(
+                    second_tab,
+                    OTHER_VIDEO_ID,
+                    capture_delay_ms=0,
+                    caption_text=second_caption,
+                )
+                second_tab.goto(
+                    _capture_url(OTHER_VIDEO_ID),
+                    wait_until="domcontentloaded",
+                )
+                second_tab.locator("#youtube-ai-chat-launcher").wait_for(timeout=15_000)
+                second_tab.locator("#youtube-ai-chat-launcher").click()
+                second_tab.wait_for_function(
+                    "window.__YTAI_TEST_CAPTURE_STARTED === true",
+                    timeout=10_000,
+                )
+
+                deadline = time.monotonic() + 20
+                while time.monotonic() < deadline:
+                    with backend["lock"]:
+                        if len(backend["submissions"]) >= 2:
+                            break
+                    second_tab.wait_for_timeout(100)
+
+                with backend["lock"]:
+                    submissions = list(backend["submissions"])
+                    fallback_posts = list(backend["fallback_posts"])
+
+                assert fallback_posts == [], (
+                    "Exact-track captures must not fall back to a server-selected "
+                    "transcript when either tab has a capture problem."
+                )
+                assert len(submissions) == 2, (
+                    "Both different-video tabs should independently upload; "
+                    f"observed {len(submissions)} uploads."
+                )
+
+                by_video = {
+                    item["submission"]["video_id"]: item
+                    for item in submissions
+                }
+                assert set(by_video) == {VIDEO_ID, OTHER_VIDEO_ID}
+
+                expected_captions = {
+                    VIDEO_ID: first_caption,
+                    OTHER_VIDEO_ID: second_caption,
+                }
+                from Backend.rag_system.browser_transcripts import (
+                    BrowserTranscriptSubmission,
+                    fingerprint_browser_transcript,
+                )
+
+                for video_id, expected_caption in expected_captions.items():
+                    recorded = by_video[video_id]
+                    submission = recorded["submission"]
+                    assert submission["language_code"] == "en"
+                    assert submission["is_generated"] is False
+                    assert submission["acquisition_method"] == "youtube_player_timedtext"
+                    assert submission["snippets"][0]["text"] == expected_caption
+
+                    validated = BrowserTranscriptSubmission.model_validate(submission)
+                    assert (
+                        fingerprint_browser_transcript(validated)
+                        == recorded["fingerprint"]
+                    )
+                    assert re.fullmatch(r"[0-9a-f]{64}", recorded["fingerprint"])
 
             finally:
                 if context is not None:
