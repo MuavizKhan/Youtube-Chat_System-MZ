@@ -700,6 +700,32 @@ function buildBrowserCaptureError(capture) {
             "The local backend could not accept the browser transcript. Check backend availability and retry.",
         BROWSER_TRANSCRIPT_UPLOAD_TIMEOUT:
             "The browser transcript upload timed out while contacting the local backend. Check that FastAPI is running, then retry.",
+        BROWSER_TRANSCRIPT_UPLOAD_RATE_LIMITED:
+            "The local backend is temporarily rate-limiting transcript uploads. Wait briefly, then retry.",
+        BROWSER_TRANSCRIPT_UPLOAD_RATE_LIMITED:
+            "The local backend is temporarily rate-limiting transcript uploads. Wait briefly, then retry.",
+        TRANSCRIPTS_DISABLED:
+            "This video has captions disabled. Enable captions or choose another video with captions.",
+        NO_SUPPORTED_TRANSCRIPT:
+            "No supported caption track was available for this video. Choose a video with an accessible caption track.",
+        VIDEO_UNAVAILABLE:
+            "This YouTube video is unavailable. Check its visibility or choose another accessible video.",
+        INVALID_VIDEO_ID:
+            "The YouTube video link is invalid. Open a valid video and retry.",
+        YOUTUBE_IP_BLOCKED:
+            "YouTube blocked server-side transcript access. Keep the video open and retry browser caption capture.",
+        INDEX_PREPARATION_FAILED:
+            "Video indexing could not be completed. Retry once; if the problem continues, try another video.",
+        INDEX_REQUEST_FAILED:
+            "The local index service could not accept the request. Check that FastAPI is running and retry.",
+        INDEX_REQUEST_TIMEOUT:
+            "The local index service did not respond in time. Check that FastAPI is running, then retry.",
+        INDEX_RATE_LIMITED:
+            "The local index service is temporarily rate-limiting requests. Wait briefly, then retry.",
+        INDEX_STATUS_FAILED:
+            "The local index service could not report video readiness. Check that FastAPI is running and retry.",
+        INDEX_STATUS_TIMEOUT:
+            "Checking video readiness timed out. Check the local backend connection and retry.",
         VIDEO_CHANGED:
             "The YouTube video changed during caption capture. Return to the intended video and retry.",
         REQUESTED_CAPTION_TRACK_AMBIGUOUS:
@@ -3990,15 +4016,14 @@ async function fetchIndexStatusForPreparation(videoId) {
 }
 
 
-function buildBrowserTranscriptUploadError(timedOut = false) {
-    const error = new Error(
-        timedOut
-            ? "The browser transcript upload timed out while contacting the local backend. Check that FastAPI is running, then retry."
-            : "The local backend could not accept the browser transcript. Check backend availability and retry."
-    );
-    error.errorCode = timedOut
+function buildBrowserTranscriptUploadError(timedOut = false, rateLimited = false) {
+    const errorCode = timedOut
         ? "BROWSER_TRANSCRIPT_UPLOAD_TIMEOUT"
-        : "BROWSER_TRANSCRIPT_UPLOAD_FAILED";
+        : rateLimited
+            ? "BROWSER_TRANSCRIPT_UPLOAD_RATE_LIMITED"
+            : "BROWSER_TRANSCRIPT_UPLOAD_FAILED";
+    const error = new Error(buildBrowserCaptureError({ code: errorCode }).message);
+    error.errorCode = errorCode;
     return error;
 }
 
@@ -4020,7 +4045,7 @@ async function postBrowserTranscript(transcript) {
         // into the content-script error channel.
         const data = await parseResponse(response);
         if (!response.ok) {
-            throw buildBrowserTranscriptUploadError(false);
+            throw buildBrowserTranscriptUploadError(false, response.status === 429);
         }
         return data;
     } catch (error) {
@@ -4191,7 +4216,9 @@ function dispatchIndexPreparation(videoId, tabId, pageUrl, messagePreferences, s
         sendResponse(withExtensionBuildInfo({
             success: false,
             error_code: "AUTOMATED_CAPTURE_PREFERENCES_INVALID",
-            error: resolved.error
+            error: buildBrowserCaptureError({
+                code: "AUTOMATED_CAPTURE_PREFERENCES_INVALID"
+            }).message
         }));
         return;
     }
@@ -4212,9 +4239,13 @@ function dispatchIndexPreparation(videoId, tabId, pageUrl, messagePreferences, s
             capturePreferences,
             resolveFlight
         ).catch((error) => {
+            const safeError = buildBrowserCaptureError({
+                code: error?.errorCode
+            });
             resolveFlight({
                 success: false,
-                error: String(error?.message || error || "Video preparation failed.")
+                error_code: safeError.errorCode,
+                error: safeError.message
             });
         });
 
@@ -4228,10 +4259,16 @@ function dispatchIndexPreparation(videoId, tabId, pageUrl, messagePreferences, s
 
     pending.then(
         (result) => sendResponse(withExtensionBuildInfo(result)),
-        (error) => sendResponse(withExtensionBuildInfo({
-            success: false,
-            error: String(error?.message || error || "Video preparation failed.")
-        }))
+        (error) => {
+            const safeError = buildBrowserCaptureError({
+                code: error?.errorCode
+            });
+            sendResponse(withExtensionBuildInfo({
+                success: false,
+                error_code: safeError.errorCode,
+                error: safeError.message
+            }));
+        }
     );
 }
 
@@ -4352,7 +4389,9 @@ async function handleIndexPreparation(videoId, tabId, capturePreferences, sendRe
                 extractBackendError(data) ||
                 ("Index request failed (HTTP " + response.status + ").");
             const error = new Error(backendMessage);
-            error.errorCode = data?.error_code || null;
+            error.errorCode = data?.error_code || (
+                response.status === 429 ? "INDEX_RATE_LIMITED" : "INDEX_REQUEST_FAILED"
+            );
             throw error;
         }
 
@@ -4371,18 +4410,19 @@ async function handleIndexPreparation(videoId, tabId, capturePreferences, sendRe
             browser_diagnostic: browserFailure
         });
     } catch (error) {
-        const serverErrorMessage = error?.name === "AbortError"
-            ? "The index service did not respond. Reopen the chat to retry."
-            : (error instanceof Error && error.message
-                ? error.message
-                : "Unable to contact the index service.");
+        const safeIndexError = buildBrowserCaptureError({
+            code: error?.name === "AbortError"
+                ? "INDEX_REQUEST_TIMEOUT"
+                : (error?.errorCode || "INDEX_REQUEST_FAILED")
+        });
+        const serverErrorMessage = safeIndexError.message;
         const browserDiagnostic = browserFailure
             ? "\n\nBrowser transcript " + browserFailure.stage + " failed (" +
                 browserFailure.code + "): " + browserFailure.message
             : "";
         sendResponse({
             success: false,
-            error_code: error?.errorCode || null,
+            error_code: safeIndexError.errorCode,
             error: serverErrorMessage + browserDiagnostic,
             browser_diagnostic: browserFailure
         });
@@ -4429,13 +4469,15 @@ async function handleIndexStatus(videoId, sendResponse) {
             error_message: data?.error_message || null
         });
     } catch (error) {
+        const safeStatusError = buildBrowserCaptureError({
+            code: error?.name === "AbortError"
+                ? "INDEX_STATUS_TIMEOUT"
+                : "INDEX_STATUS_FAILED"
+        });
         sendResponse({
             success: false,
-            error: error?.name === "AbortError"
-                ? "Checking video readiness timed out."
-                : (error instanceof Error && error.message
-                    ? error.message
-                    : "Unable to check video readiness.")
+            error_code: safeStatusError.errorCode,
+            error: safeStatusError.message
         });
     } finally {
         clearTimeout(timeoutId);
