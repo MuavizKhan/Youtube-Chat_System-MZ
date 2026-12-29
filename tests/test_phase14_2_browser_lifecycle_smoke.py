@@ -134,6 +134,9 @@ def test_safe_preparation_retains_track_mismatch_evidence_without_raw_payloads()
             "extension_version": "1.5.28",
             "background_build_id": "phase14-2-final-acceptance-20261229-r2",
             "browser_diagnostic": {
+                "stage": "capture",
+                "code": "TRANSCRIPT_PANEL_TRACK_MISMATCH",
+                "browser_diagnostic": {
                 "reason": "modern_panel_selected_track_mismatch",
                 "requested_language": "hi",
                 "requested_generated": False,
@@ -174,6 +177,7 @@ def test_safe_preparation_retains_track_mismatch_evidence_without_raw_payloads()
                 "timedtext_url": "https://example.invalid/?pot=SECRET",
                 "cookies": "DO_NOT_REPORT_COOKIE",
                 "raw_response": "DO_NOT_REPORT_RAW_RESPONSE",
+                },
             },
             "transcript_text": "DO_NOT_REPORT_TRANSCRIPT_SENTINEL",
         }
@@ -183,32 +187,36 @@ def test_safe_preparation_retains_track_mismatch_evidence_without_raw_payloads()
     serialized = json.dumps(safe)
 
     assert safe["error_code"] == "TRANSCRIPT_PANEL_TRACK_MISMATCH"
-    assert safe["browser_diagnostic"]["reason"] == "modern_panel_selected_track_mismatch"
-    assert safe["browser_diagnostic"]["requested_language"] == "hi"
-    assert safe["browser_diagnostic"]["requested_generated"] is False
-    assert safe["browser_diagnostic"]["requested_track_vss_id"] == ".hi"
-    assert safe["browser_diagnostic"]["selected_track_vss_id"] == ".en"
-    assert safe["browser_diagnostic"]["selected_track_evidence"] == [
+    wrapper = safe["browser_diagnostic"]
+    assert wrapper["stage"] == "capture"
+    assert wrapper["code"] == "TRANSCRIPT_PANEL_TRACK_MISMATCH"
+    panel_diagnostic = wrapper["browser_diagnostic"]
+    assert panel_diagnostic["reason"] == "modern_panel_selected_track_mismatch"
+    assert panel_diagnostic["requested_language"] == "hi"
+    assert panel_diagnostic["requested_generated"] is False
+    assert panel_diagnostic["requested_track_vss_id"] == ".hi"
+    assert panel_diagnostic["selected_track_vss_id"] == ".en"
+    assert panel_diagnostic["selected_track_evidence"] == [
         {
             "language_code": "en",
             "track_kind": "standard",
             "source": "selected_track_node",
         }
     ]
-    assert safe["browser_diagnostic"]["panel_visible"] is True
-    assert safe["browser_diagnostic"]["player_selection_attempted"] is True
-    assert safe["browser_diagnostic"]["panel_segment_counts"] == {
+    assert panel_diagnostic["panel_visible"] is True
+    assert panel_diagnostic["player_selection_attempted"] is True
+    assert panel_diagnostic["panel_segment_counts"] == {
         "modern": 0,
         "legacy": 18,
     }
-    assert safe["browser_diagnostic"]["player_selected_track_match"] == {
+    assert panel_diagnostic["player_selected_track_match"] == {
         "language_code": "hi",
         "kind": "standard",
         "vss_id": ".hi",
         "label": "Hindi",
     }
-    assert safe["browser_diagnostic"]["track_validation"]["ordered_text_alignment_matches"] is False
-    assert safe["browser_diagnostic"]["track_validation"]["panel_shingle_coverage"] == 0.91
+    assert panel_diagnostic["track_validation"]["ordered_text_alignment_matches"] is False
+    assert panel_diagnostic["track_validation"]["panel_shingle_coverage"] == 0.91
     for forbidden in (
         "DO_NOT_REPORT_SECRET",
         "DO_NOT_REPORT_TRANSCRIPT_SENTINEL",
