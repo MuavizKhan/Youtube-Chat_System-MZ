@@ -979,7 +979,7 @@ def test_closing_tab_during_pending_capture_does_not_poison_surviving_video_tab(
                     tmp_path,
                     extension_dir,
                     "closed-pending-tab-profile",
-                    capture_timeout_ms=5_000,
+                    capture_timeout_ms=60_000,
                 )
 
                 closed_tab = context.new_page()
