@@ -3,7 +3,7 @@
 **Tracking issue:** [#201](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/201)  
 **Single umbrella PR:** [Phase 14.2: complete lifecycle acceptance matrix](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/pull/212)  
 **Branch:** `phase/14-2-final-acceptance-20261229`  
-**Status:** Phase 14.2 implementation and A–D acceptance evidence are complete on the candidate code head `f04793de033f91d7b8d66ae4124aeab92e204563`: backend + Real Chromium CI, local Windows browser/durable tests, Node safety tests, and the fresh r6 live EN/HI browser-to-real-index smoke all passed. The runbook, tracker and roadmap were reconciled in documentation commit `6fd992beb55b4fd26990b802734d43061db21efb`; both PR and push CI runs on that documentation-updated head passed. Candidate extension identity is version `1.5.28`, background build `phase14-2-final-acceptance-20261229-r2`. PR #212 remains a draft pending final human review/readiness decision; Issue #201 remains open.
+**Status:** Phase 14.2 implementation and A–D acceptance evidence are complete on candidate code head `f04793de033f91d7b8d66ae4124aeab92e204563`: Backend + Real Chromium CI, local Windows browser/durable tests, Node safety tests, and the fresh r6 live EN/HI browser-to-real-index smoke all passed. Closeout documentation is reconciled on this same PR branch. Candidate extension identity is version `1.5.28`, background build `phase14-2-final-acceptance-20261229-r2`. PR #212 is eligible for merge after Backend and Real Chromium checks are green on its current head and final review; Issue #201 remains open until merge.
 
 This document is the source of truth for the remaining Phase 14.2 work. All implementation, regression tests, corrections and documentation updates for Issue #201 stay in the single umbrella PR above. Do not open separate PRs for individual Phase 14.2 findings while that PR is open.
 
@@ -188,7 +188,7 @@ Do not weaken the existing generic backend error redaction. Browser diagnostics 
 - [x] B — Identical reuse and changed-fingerprint convergence passed deterministic service/SQLite tests, exact-head CI and local Windows execution.
 - [x] C — Abrupt worker-process interruption/restart and lease recovery passed exact-head CI and local Windows execution; embedding/FAISS fault injection uses deterministic embedding doubles and is explicitly scoped as such.
 - [x] D — Browser-visible failure-code and safe extension-UX matrix passed exact-head CI and local Windows Playwright execution; Node error/redaction tests also passed.
-- [x] Backend CI and Real Chromium lifecycle CI passed on implementation head `f04793de`; documentation-updated-head CI remains the final integration check.
+- [x] Backend CI and Real Chromium lifecycle CI passed on implementation head `f04793de` and documentation-updated commits `6fd992b` / `b71dc3f`; require green checks on the current PR head before merge.
 - [x] Fresh-namespace local Windows live indexing verification passed on r6; report preserved, fingerprints matched and stage restoration completed.
 - [x] Phase 14.2 runbook and roadmap reflect the final evidence and limitations in documentation commit `6fd992beb55b4fd26990b802734d43061db21efb`; PR and push CI passed on that commit.
 - [ ] Issue #201 is closed only after evidence review confirms all applicable criteria are met.

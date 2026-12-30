@@ -157,7 +157,7 @@ The preceding r5 report, `evaluation_reports/phase14_2_browser_lifecycle_smoke_2
 - Browser + durable lifecycle modules: **25 passed**, including real Playwright/Chromium execution.
 - Node extension-flight and safe-browser-failure suites: **9 passed**.
 
-The documentation now records r5 and r6 report lineage and the limits of each evidence set. The documentation-updated PR head must complete its final CI run before PR readiness and issue closure. Keep issue #201 open until that run and final review complete.
+The documentation records r5 and r6 report lineage and the limits of each evidence set. PR #212 is eligible for merge only after Backend and Real Chromium CI pass on its current head and the final evidence review is complete. Issue #201 remains open until the umbrella PR is merged.
 
 Keep browser acquisition, durable job processing, transcript provenance, persisted index integrity and RAG answer quality as separate evidence stages. The r6 smoke does not call /chat or evaluate generated answers. Preserve the Phase 14.1 corpus and all prior reports. Do not alter the accepted embedding model/chunk configuration, retrieval, prompting, generation or Phase 10.11/11 baselines. Urdu remains unverified; do not imply universal YouTube compatibility.
 
