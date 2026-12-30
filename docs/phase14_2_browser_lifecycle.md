@@ -4,7 +4,7 @@
 **Merged prerequisite:** PR #204 — tab-scoped browser preparation flights  
 **Merged foundation:** PRs #205, #206, #209, #210 and #211.  
 **Single completion PR:** [#212](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/pull/212) — all remaining Phase 14.2 revisions stay in this umbrella PR.  
-**Candidate extension identity in PR #212:** version `1.5.28`, background build `phase14-2-final-acceptance-20261229-r2`. **Status:** In progress. r2 and r4 are accepted live baselines. The PR now also contains A's real Chromium close-while-pending test and D's browser-visible failure matrix; both require exact-head CI and local Windows verification. The 75-second outer browser-capture bound is intentionally longer than bounded player/panel sub-operations so it does not pre-empt legitimate transcript-panel discovery.
+**Candidate extension identity in PR #212:** version `1.5.28`, background build `phase14-2-final-acceptance-20261229-r2`. **Status:** A–D regression tracks have passed the current implementation-head CI and focused Windows verification; the fresh r6 live EN/HI browser-to-real-index smoke also passed. Documentation-updated-head CI and final PR/issue review remain before closure. The 75-second outer browser-capture bound is intentionally longer than bounded player/panel sub-operations so it does not pre-empt legitimate transcript-panel discovery.
 
 ## Purpose and evidence boundaries
 
@@ -102,7 +102,7 @@ Use a distinct namespace for deterministic regression tests and for every live s
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath "C:\Users\Muaviz Khan\OneDrive\Desktop\All Projects\Youtube_Video_ChatSystem"
 
-$liveNamespace = "phase14-2-browser-lifecycle-20261229-r5"
+$liveNamespace = "phase14-2-browser-lifecycle-20261230-r7"
 $vectorRoot = Join-Path $PWD "Backend\rag_system\vector_stores\experiments\$liveNamespace"
 $jobDatabase = Join-Path $PWD "Backend\rag_system\index_jobs_$liveNamespace.sqlite3"
 if (
@@ -112,7 +112,7 @@ if (
     (Test-Path -LiteralPath "$jobDatabase-shm") -or
     (Test-Path -LiteralPath (Join-Path $PWD "data\browser_transcripts\.phase14-2-restore\$liveNamespace"))
 ) {
-    throw "The live namespace is already present. Choose a new suffix (r5, r6, ...) without deleting existing evidence."
+    throw "The live namespace is already present. Choose a new unused suffix (for example, r7 or later) without deleting existing evidence."
 }
 Remove-Item Env:INDEX_JOB_DB_PATH -ErrorAction SilentlyContinue
 $env:RAG_INDEX_NAMESPACE = $liveNamespace
@@ -131,7 +131,7 @@ $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath "C:\Users\Muaviz Khan\OneDrive\Desktop\All Projects\Youtube_Video_ChatSystem"
 
 $liveNamespace = "phase14-2-browser-lifecycle-20261229-r5"
-$testNamespace = "phase14-2-browser-lifecycle-tests-20261229"
+$testNamespace = "phase14-2-browser-lifecycle-tests-20261230"
 Remove-Item Env:INDEX_JOB_DB_PATH -ErrorAction SilentlyContinue
 $env:RAG_INDEX_NAMESPACE = $testNamespace
 $env:HF_EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
@@ -174,7 +174,30 @@ Report: `evaluation_reports/phase14_2_browser_lifecycle_smoke_20261229-130642_c0
 
 This closes the fresh-namespace live browser-to-real-index verification for the fixed EN/HI smoke cases. It does not replace the distinct-video concurrency fixtures or cover the outstanding tab-close and full failure-UX matrix.
 
-### PR #212 A/D lifecycle implementation — 2026-12-29 (verification pending)
+### Live r5 diagnostic — 2026-12-29
+
+Report: `evaluation_reports/phase14_2_browser_lifecycle_smoke_20261229-171958_ee55cb62.json`
+
+- English auto-generated player timed-text capture and indexing passed: 89 segments, `ready/create`, repeat `ready/reuse`, persisted files unchanged.
+- Hindi publisher-uploaded transcript-panel preparation failed before transcript upload with `TRANSCRIPT_PANEL_TRACK_MISMATCH` during the same-video two-tab / Tab A navigation-away case. The r5 report did not retain enough structured diagnostic detail to identify the exact internal validation check.
+- Both original stage backups were restored; `stage_restore_completed=true` and `stage_restore_pending=[]`. English backend state was `ready`; no Hindi index was created.
+- Treat r5 as a preserved partial diagnostic, not acceptance evidence. Do not reuse its namespace or infer a specific root cause from the stable error code alone.
+
+### Live r6 smoke — 2026-12-30
+
+Report: `evaluation_reports/phase14_2_browser_lifecycle_smoke_20261230-090749_81a29916.json`  
+Namespace: `phase14-2-browser-lifecycle-20261229-r6`  
+Extension: version `1.5.28`, background build `phase14-2-final-acceptance-20261229-r2`.
+
+- `quality_passed=true`; two cases, zero failures, no fatal error.
+- English auto-generated `youtube_player_timedtext`: video `sCiG6rlk2Bc`, 89 segments / 9 chunks, fingerprint `39d30e4a347ddffc882c3762efed539193dac2a5167ff69d33456ff33aec4ae3`; index `ready/create`, repeat `ready/reuse`.
+- Hindi publisher-uploaded `youtube_transcript_panel`: video `7zT7LnOvXRs`, 224 segments / 31 chunks, fingerprint `d6b007e9710ee6402a2009ef7716f3e3ae16d92d4f9de4c2cc92a8c85eacc451`; index `ready/create`, repeat `ready/reuse`. The same-video two-tab overlap was observed; Tab A navigated away and Tab B completed successfully.
+- The captured fingerprints matched the pre-run staged transcript fingerprints. Both repeat responses were HTTP 200; persisted FAISS/index metadata files were unchanged.
+- Backend terminal states were `ready` for both videos. Stage restoration completed with `stage_restore_completed=true` and `stage_restore_pending=[]`.
+- Backend logs confirm browser transcript uploads returned HTTP 202, the configured SentenceTransformers model loaded, both FAISS indexes were saved, and durable jobs completed with the matching browser transcript fingerprints.
+- This validates the fixed EN/HI live smoke pair and same-video navigation-away path with real local embeddings and FAISS. It does not establish universal YouTube compatibility or answer-generation quality.
+
+### PR #212 A/D lifecycle implementation and verification — 2026-12-30
 
 The candidate extension identity has advanced to version `1.5.28`, background build `phase14-2-final-acceptance-20261229-r2` so reports/diagnostics distinguish the new behavior from the previous candidate.
 
@@ -184,14 +207,18 @@ The candidate extension identity has advanced to version `1.5.28`, background bu
 
 The background worker classifies YouTube's explicit `captionsDisabled` and non-`OK` playability states, and wraps browser acquisition in a 75-second outer timeout. The existing internal timeouts remain; the outer ceiling is deliberately larger than the bounded panel/player sub-operations. Node tests separately continue to verify error normalization and redaction.
 
-The new browser suite has been added to `tests/test_phase14_2_browser_lifecycle.py`. **Do not mark A/D accepted until the latest-head backend + Real Chromium CI and the local Windows Playwright run both pass.**
+The new browser suite is in `tests/test_phase14_2_browser_lifecycle.py`. **Verified on implementation head `f04793de033f91d7b8d66ae4124aeab92e204563`:** PR CI passed the backend (1,831 passed, 1 skipped) and Real Chromium (15 passed) jobs; local Windows ran the browser and durable lifecycle modules with 25 passed, and the two Node suites with 9 passed. The focused smoke-runner suite also passed 129 tests on Windows. The separate smoke-runner, browser lifecycle and durable lifecycle commands are recorded in the PR/acceptance tracker. The embedding/FAISS process-interruption regressions use deterministic test embeddings; they do not simulate a crash inside the production Hugging Face model's internal execution.
 
 ### Restore after forced interruption
 
 Run recovery without launching another Chromium capture. Use the exact namespace that created the hidden backup, not a newer run suffix:
 
 ```powershell
-$env:RAG_INDEX_NAMESPACE = "phase14-2-browser-lifecycle-20261229-r5"
+$restoreNamespace = Read-Host "Enter the exact namespace from the interrupted run's report"
+if ([string]::IsNullOrWhiteSpace($restoreNamespace)) {
+    throw "The exact interrupted-run namespace is required."
+}
+$env:RAG_INDEX_NAMESPACE = $restoreNamespace
 $env:HF_EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 .\.venv\Scripts\python.exe scripts/phase14_2_browser_lifecycle_smoke.py --restore-staged-backups
 ```
@@ -206,15 +233,15 @@ All new Phase 14.2 changes below are being developed in the single umbrella PR #
 
 | Area | New PR #212 evidence | Remaining acceptance work |
 |---|---|---|
-| Same-video navigation isolation | Existing Node dispatcher regression; existing real Chromium same-video + FastAPI upload test; r2 live same-video tab A navigation / tab B success | Latest umbrella-PR CI and remaining page/service-worker lifecycle cases |
-| Different-video tab isolation | Two Playwright tests: distinct concurrent video tabs upload distinct caption/fingerprint identities; second test navigates the delayed first tab away while the surviving different-video tab completes | Exact-head CI and local Windows execution; explicit close-while-pending case is still open |
-| Fingerprint convergence | New SQLite tests cover identical active revision coalescing, post-ready changed fingerprint queueing a rebuild, and in-flight revision reconciliation before readiness | Exact-head CI; inspect any race exposed by the test suite |
-| Durable process recovery | Child-process tests kill during the worker build boundary, inside deterministic embedding, and after actual FAISS staging/metadata validation before publish; restart recovers the same job and verifies valid persisted fingerprint provenance | Exact-head CI and local Windows execution; deterministic test embeddings are not a crash inside the production Hugging Face model |
-| Real indexing/provenance | r2 live test used real SentenceTransformers embeddings and FAISS; repeat requests reused indexes | Any new persistence-changing fix needs a fresh isolated Windows namespace/report |
-| Failure UX / diagnostic safety | New safe browser-capture error mapping; new Node test proves local paths, tokens and raw diagnostic text are not appended to public error/UI descriptions | Full browser-visible negative matrix for captions disabled/missing, unavailable video, route/timeout, backend/upload and worker errors |
-| Extension lifecycle | Existing same-video race and new different-video concurrency regression | Delayed player/panel UI, page close/reload, service-worker suspension/restart/update scenarios where deterministic |
+| Same-video navigation isolation | r6 live two-tab Hindi panel run: overlapping preparation, Tab A navigated away, Tab B completed with the exact fingerprint and ready index | Fixed live EN/HI pair passed; broader YouTube behavior is not implied |
+| Different-video / tab-close isolation | Real Chromium tests cover distinct-video concurrent uploads, navigation-away isolation and closing a tab while capture is pending; Node tests verify tab-scoped cancellation | A acceptance tests passed on CI and local Windows |
+| Fingerprint convergence | SQLite/service tests cover identical active coalescing, ready reuse without restage, changed-fingerprint rebuild, in-flight revision reconciliation and stale-ready rejection | B acceptance tests passed on CI and local Windows |
+| Durable process recovery | Child-process tests recover the same SQLite job after termination at an injected build boundary, deterministic embedding boundary, and after FAISS staging validation before publish | C acceptance tests passed; deterministic test embeddings do not simulate a crash inside the production model's internals |
+| Real indexing/provenance | r6 used real SentenceTransformers embeddings and FAISS; both EN/HI cases reached ready/create and ready/reuse with matching fingerprints and unchanged persisted files | Fixed live pair passed; no universal-video or answer-quality claim |
+| Failure UX / diagnostic safety | Browser-visible matrix covers disabled captions, unavailable video, timed-text failure, missing/incomplete panel, timeout, upload rejection, backend offline and worker failure; Node tests verify safe errors/redaction | D acceptance tests passed on CI and local Windows |
+| Extension lifecycle | Real Chromium fixtures and r6 live run cover same-video navigation-away, different-video isolation and pending-tab-close cancellation | No claim is made for every possible browser suspension, update or YouTube UI state |
 
-PR #212 exact-source-head CI run [#52502050960](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52502050960) passed the backend and Real Chromium jobs on code head `91b572290e94608b63eeba34cadcc9be18610d91`. Documentation-only head `b2517fc7726e0ab9a570325c37ce8d6ec1d7a7c4` also passed both jobs ([#52521844004](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52521844004), [#52521839035](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52521839035)). Local Windows validation on the code head passed the full suite (1,834 tests), focused lifecycle set (53 tests), smoke-runner/helper set (128 tests), and both Node suites (4 tests each). The r4 live smoke is now accepted; the latest report and tracker update are recorded above. The newest documentation/evidence head is undergoing CI, and A's explicit pending-tab-close test plus D's full browser-visible failure matrix remain open. Keep issue #201 open until every applicable acceptance item is satisfied.
+PR #212 implementation-head CI passed both jobs on `f04793de033f91d7b8d66ae4124aeab92e204563`: Backend CI PR run [#52574965265](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52574965265) and push run [#52574961398](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52574961398). The backend job reported **1,831 passed, 1 skipped, 79 warnings**; the separate Real Chromium lifecycle job reported **15 passed, 8 warnings**. Local Windows verification on this implementation head includes the five smoke-runner-related modules (**129 passed**), browser + durable lifecycle modules (**25 passed**), and Node extension-flight/safe-failure suites (**9 passed**). Live r6 then passed both real EN/HI acquisition/index cases, including repeat reuse, unchanged persisted files and completed stage restoration. The documentation-updated head must receive its own final CI run before PR readiness/issue closure. Keep issue #201 open until that run and the final evidence review complete.
 
 ## Guardrails
 
