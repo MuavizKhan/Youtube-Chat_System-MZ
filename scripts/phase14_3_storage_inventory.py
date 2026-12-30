@@ -450,6 +450,7 @@ def build_inventory(
             "follows_symlinks_or_reparse_points": False,
             "mutates_filesystem": False,
             "external_configured_paths": "reported_but_not_scanned",
+            "path_overrides_source": "process_environment_only; .env is not parsed",
             "max_entries_per_root": max_entries_per_root,
         },
         "roots": root_results,

@@ -159,3 +159,5 @@ Safety limits:
 - It is an inventory only, not a cleanup tool. It does not correlate live SQLite job/lease state yet and must not be used as evidence that a file is safe to delete.
 
 The inventory tool is tested for no-content disclosure, no mutation, default/namespaced DB paths, index/chat shared-path behavior, external-path exclusion, symlink refusal, entry-limit truncation and SQLite sidecar discovery.
+
+The inventory script uses path overrides present in the current process environment only. It intentionally does not parse `.env`, because that file may contain provider secrets. If `RAG_INDEX_NAMESPACE`, `INDEX_JOB_DB_PATH`, `CHAT_JOB_DB_PATH`, `GROQ_QUOTA_DB_PATH` or `RAG_FEEDBACK_DB_PATH` is defined only in `.env`, the CLI will show its default candidate path rather than the effective runtime path. Review those non-secret path settings manually before treating the inventory as exhaustive.
