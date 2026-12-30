@@ -109,8 +109,8 @@ def test_safe_preparation_diagnostic_drops_raw_and_untrusted_fields():
         "preparation": {
             "status": "accepted",
             "error_code": None,
-            "extension_version": "1.5.26",
-            "background_build_id": "phase14-2-tab-scoped-index-preparation-r1",
+            "extension_version": "1.5.27",
+            "background_build_id": "phase14-2-final-acceptance-20261229-r1",
             "runtime_error": None,
             "transcript_text": "DO_NOT_REPORT_TRANSCRIPT_SENTINEL",
             "timedtext_url": "https://example.invalid/?pot=SECRET",
@@ -125,6 +125,110 @@ def test_safe_preparation_diagnostic_drops_raw_and_untrusted_fields():
     assert "DO_NOT_REPORT_TRANSCRIPT_SENTINEL" not in serialized
     assert "example.invalid" not in serialized
     assert "SECRET" not in serialized
+
+def test_safe_preparation_retains_track_mismatch_evidence_without_raw_payloads():
+    diagnostic = {
+        "preparation": {
+            "status": "failed",
+            "error_code": "TRANSCRIPT_PANEL_TRACK_MISMATCH",
+            "extension_version": "1.5.28",
+            "background_build_id": "phase14-2-final-acceptance-20261229-r2",
+            "browser_diagnostic": {
+                "stage": "capture",
+                "code": "TRANSCRIPT_PANEL_TRACK_MISMATCH",
+                "browser_diagnostic": {
+                "reason": "modern_panel_selected_track_mismatch",
+                "requested_language": "hi",
+                "requested_generated": False,
+                "requested_track_vss_id": ".hi",
+                "selected_track_vss_id": ".en",
+                "selected_track_evidence": [
+                    {
+                        "language_code": "en",
+                        "track_kind": "standard",
+                        "source": "selected_track_node",
+                    }
+                ],
+                "panel_visible": True,
+                "player_set_option_available": True,
+                "player_get_option_available": True,
+                "player_selection_attempted": True,
+                "panel_segment_counts": {"modern": 0, "legacy": 18},
+                "player_selected_track_match": {
+                    "language_code": "hi",
+                    "kind": "standard",
+                    "vss_id": ".hi",
+                    "label": "Hindi",
+                },
+                "panel_api_attempt": {
+                    "reason": "modern_panel_selected_track_mismatch",
+                    "selected_track_vss_id": ".en",
+                    "request_body": {"secret": "DO_NOT_REPORT_SECRET"},
+                },
+                "track_validation": {
+                    "status": "failed",
+                    "witness_video_matches": True,
+                    "witness_language_matches": True,
+                    "witness_variant_matches": True,
+                    "ordered_text_alignment_matches": False,
+                    "panel_shingle_coverage": 0.91,
+                    "transcript_text": "DO_NOT_REPORT_TRANSCRIPT_SENTINEL",
+                },
+                "timedtext_url": "https://example.invalid/?pot=SECRET",
+                "cookies": "DO_NOT_REPORT_COOKIE",
+                "raw_response": "DO_NOT_REPORT_RAW_RESPONSE",
+                },
+            },
+            "transcript_text": "DO_NOT_REPORT_TRANSCRIPT_SENTINEL",
+        }
+    }
+
+    safe = smoke._safe_preparation(diagnostic)
+    serialized = json.dumps(safe)
+
+    assert safe["error_code"] == "TRANSCRIPT_PANEL_TRACK_MISMATCH"
+    wrapper = safe["browser_diagnostic"]
+    assert wrapper["stage"] == "capture"
+    assert wrapper["code"] == "TRANSCRIPT_PANEL_TRACK_MISMATCH"
+    panel_diagnostic = wrapper["browser_diagnostic"]
+    assert panel_diagnostic["reason"] == "modern_panel_selected_track_mismatch"
+    assert panel_diagnostic["requested_language"] == "hi"
+    assert panel_diagnostic["requested_generated"] is False
+    assert panel_diagnostic["requested_track_vss_id"] == ".hi"
+    assert panel_diagnostic["selected_track_vss_id"] == ".en"
+    assert panel_diagnostic["selected_track_evidence"] == [
+        {
+            "language_code": "en",
+            "track_kind": "standard",
+            "source": "selected_track_node",
+        }
+    ]
+    assert panel_diagnostic["panel_visible"] is True
+    assert panel_diagnostic["player_selection_attempted"] is True
+    assert panel_diagnostic["panel_segment_counts"] == {
+        "modern": 0,
+        "legacy": 18,
+    }
+    assert panel_diagnostic["player_selected_track_match"] == {
+        "language_code": "hi",
+        "kind": "standard",
+        "vss_id": ".hi",
+        "label": "Hindi",
+    }
+    assert panel_diagnostic["track_validation"]["ordered_text_alignment_matches"] is False
+    assert panel_diagnostic["track_validation"]["panel_shingle_coverage"] == 0.91
+    for forbidden in (
+        "DO_NOT_REPORT_SECRET",
+        "DO_NOT_REPORT_TRANSCRIPT_SENTINEL",
+        "DO_NOT_REPORT_COOKIE",
+        "DO_NOT_REPORT_RAW_RESPONSE",
+        "example.invalid",
+        "timedtext_url",
+        "request_body",
+        "raw_response",
+    ):
+        assert forbidden not in serialized
+
 
 def test_restore_pending_stage_backup_recovers_original_file(monkeypatch, tmp_path):
     video_id = "LmNoPqRsTuv"
@@ -419,8 +523,8 @@ def test_wait_for_preparation_waits_past_request_sent_until_upload_is_accepted(
             "preparation": {
                 "status": "accepted",
                 "error_code": None,
-                "extension_version": "1.5.26",
-                "background_build_id": "phase14-2-tab-scoped-index-preparation-r1",
+                "extension_version": "1.5.27",
+                "background_build_id": "phase14-2-final-acceptance-20261229-r1",
             },
         },
     ])

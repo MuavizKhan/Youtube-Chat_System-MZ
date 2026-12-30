@@ -20,7 +20,7 @@ importScripts("modern_panel_parser.js");
 // ============================================================
 
 
-const EXTENSION_BACKGROUND_BUILD_ID = "phase14-2-tab-scoped-index-preparation-r1";
+const EXTENSION_BACKGROUND_BUILD_ID = "phase14-2-final-acceptance-20261229-r2";
 const TIMEDTEXT_INTERCEPTOR_BUILD_ID = "phase14-1-innertube-ios-timedtext-20261219-r8";
 // Exposed only in the extension service-worker global so the automation
 // runner can verify that Chromium actually loaded this checkout's worker.
@@ -127,6 +127,30 @@ const CONTENT_SCRIPT_MARKER =
 // to another tab. The backend still coalesces durable indexing by video and
 // reconciles identical transcript fingerprints.
 const indexPreparationFlights = new Map();
+const indexPreparationFlightStates = new Map();
+
+function cancelIndexPreparationFlightsForTab(tabId) {
+    for (const [flightKey, flightState] of indexPreparationFlightStates.entries()) {
+        if (flightState.tabId !== tabId || flightState.cancelled) {
+            continue;
+        }
+
+        flightState.cancelled = true;
+        flightState.requestController?.abort();
+        flightState.resolveFlight({
+            success: false,
+            error_code: "BROWSER_TAB_CLOSED",
+            error: "This YouTube tab was closed before caption preparation finished."
+        });
+    }
+}
+
+chrome.tabs.onRemoved.addListener(cancelIndexPreparationFlightsForTab);
+
+// Bound the browser-side player/panel capture so a stuck page script cannot
+// leave a preparation flight pending indefinitely. Tests lower this value in
+// the service worker to exercise the same timeout path without long sleeps.
+let browserCaptureTimeoutMs = 75_000;
 
 async function injectFreshYouTubeContentScript(tabId) {
     if (typeof tabId !== "number" || !chrome.scripting?.executeScript) {
@@ -679,6 +703,112 @@ async function parseCaptionXmlInIsolatedWorld(tabId, videoId, rawXml) {
     return parsed.snippets;
 }
 
+function buildBrowserCaptureError(capture) {
+    const suppliedCode = String(capture?.code || "");
+    const errorCode = /^[A-Z][A-Z0-9_]{0,63}$/.test(suppliedCode)
+        ? suppliedCode
+        : "BROWSER_CAPTURE_FAILED";
+
+    const publicMessages = {
+        NO_CAPTION_TRACKS:
+            "No usable YouTube caption track was exposed for this video. Choose a video with captions and retry.",
+        REQUESTED_CAPTION_TRACK_NOT_FOUND:
+            "This video does not expose the requested language and caption type. Choose a video with that exact caption track and retry.",
+        TRANSCRIPT_PANEL_NOT_FOUND:
+            "The YouTube transcript panel was unavailable. Retry once or use a video with an accessible caption track.",
+        CAPTION_FETCH_FAILED:
+            "YouTube did not return the selected caption track. Retry once or choose another video.",
+        BROWSER_CAPTURE_TIMEOUT:
+            "Caption capture took too long. Retry once; if the problem continues, choose another video.",
+        BROWSER_TRANSCRIPT_UPLOAD_FAILED:
+            "The local backend could not accept the browser transcript. Check backend availability and retry.",
+        BROWSER_TRANSCRIPT_UPLOAD_TIMEOUT:
+            "The browser transcript upload timed out while contacting the local backend. Check that FastAPI is running, then retry.",
+        BROWSER_TRANSCRIPT_UPLOAD_RATE_LIMITED:
+            "The local backend is temporarily rate-limiting transcript uploads. Wait briefly, then retry.",
+        TRANSCRIPTS_DISABLED:
+            "This video has captions disabled. Enable captions or choose another video with captions.",
+        NO_SUPPORTED_TRANSCRIPT:
+            "No supported caption track was available for this video. Choose a video with an accessible caption track.",
+        VIDEO_UNAVAILABLE:
+            "This YouTube video is unavailable. Check its visibility or choose another accessible video.",
+        INVALID_VIDEO_ID:
+            "The YouTube video link is invalid. Open a valid video and retry.",
+        YOUTUBE_IP_BLOCKED:
+            "YouTube blocked server-side transcript access. Keep the video open and retry browser caption capture.",
+        INDEX_PREPARATION_FAILED:
+            "Video indexing could not be completed. Retry once; if the problem continues, try another video.",
+        INDEX_REQUEST_FAILED:
+            "The local index service could not accept the request. Check that FastAPI is running and retry.",
+        INDEX_REQUEST_TIMEOUT:
+            "The local index service did not respond in time. Check that FastAPI is running, then retry.",
+        INDEX_RATE_LIMITED:
+            "The local index service is temporarily rate-limiting requests. Wait briefly, then retry.",
+        INDEX_STATUS_FAILED:
+            "The local index service could not report video readiness. Check that FastAPI is running and retry.",
+        INDEX_STATUS_TIMEOUT:
+            "Checking video readiness timed out. Check the local backend connection and retry.",
+        VIDEO_CHANGED:
+            "The YouTube video changed during caption capture. Return to the intended video and retry.",
+        REQUESTED_CAPTION_TRACK_AMBIGUOUS:
+            "The requested caption track could not be selected unambiguously. Choose a video with one matching track and retry.",
+        TRANSCRIPT_PANEL_TRACK_MISMATCH:
+            "The transcript panel could not be verified against the selected caption track. Retry or use another video.",
+        TRANSCRIPT_PANEL_PARSE_FAILED:
+            "The YouTube transcript panel could not be read completely. Retry or use another video.",
+        TRANSCRIPT_PANEL_DURATION_UNKNOWN:
+            "YouTube did not provide enough video-duration information to verify transcript coverage.",
+        CAPTION_LIMIT_EXCEEDED:
+            "This caption track exceeds the current indexing limit. Try a shorter video.",
+        CAPTION_XML_NO_SEGMENTS:
+            "The selected caption track did not contain usable timestamped captions.",
+        CAPTION_RESPONSE_NOT_XML:
+            "YouTube returned an unsupported caption response. Retry or use another video.",
+        CAPTION_XML_PARSE_FAILED:
+            "The selected caption track could not be parsed. Retry or use another video.",
+        CAPTION_RESPONSE_TOO_LARGE:
+            "The selected caption response exceeds the current safety limit. Try another video.",
+        AUTOMATED_CAPTURE_PREFERENCES_INVALID:
+            "The automatic caption request is invalid or conflicts with this page. Reload the intended YouTube video and retry.",
+        REQUESTED_CAPTURE_METHOD_INVALID:
+            "The requested caption acquisition method is unsupported. Reload the YouTube page and retry.",
+        REQUESTED_CAPTURE_METHOD_UNAVAILABLE:
+            "The requested caption acquisition route is unavailable for this video. The extension will not silently switch routes; choose another available caption route or video.",
+        TRANSCRIPT_PANEL_INCOMPLETE:
+            "YouTube's transcript panel did not expose a complete transcript. Retry once or choose another video.",
+        TRANSCRIPT_PANEL_INCONSISTENT:
+            "YouTube's transcript panel returned inconsistent timestamps. Retry or choose another video.",
+        TRANSCRIPT_PANEL_NOT_OPENED:
+            "YouTube did not open the transcript panel. Confirm captions are available and retry.",
+        NO_TRANSCRIPT_CONTROL:
+            "YouTube did not expose a transcript control or open transcript panel. Try another video with accessible captions.",
+        CAPTION_XML_ISOLATED_PARSE_FAILED:
+            "The extension could not safely parse the selected caption response. Reload the YouTube page and retry.",
+        BROWSER_SCRIPT_EXECUTION_FAILED:
+            "The extension could not run its caption-capture script. Reload the YouTube page and retry.",
+        BROWSER_SCRIPT_NOT_EXECUTED:
+            "The extension did not return a caption-capture result. Reload the YouTube page and retry.",
+        BROWSER_VIDEO_ID_MISMATCH:
+            "The returned captions did not match the requested video. Reload the intended video and retry.",
+    };
+
+    const error = new Error(
+        publicMessages[errorCode] ||
+        "The requested browser caption track could not be captured. Confirm that captions are available and retry."
+    );
+    error.errorCode = errorCode;
+    // Keep structured capture evidence separate from the public error string.
+    // The content script displays only the stable code and safe message.
+    error.browserDiagnostic = (
+        capture?.browser_diagnostic &&
+        typeof capture.browser_diagnostic === "object"
+    )
+        ? capture.browser_diagnostic
+        : null;
+    return error;
+}
+
+
 async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences = {}) {
     if (typeof tabId !== "number" || !chrome.scripting?.executeScript) {
         throw new Error("Browser caption capture is unavailable in this extension context.");
@@ -794,8 +924,26 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
             let captionTracks = [];
             for (let attempt = 0; attempt < 12; attempt += 1) {
                 playerResponse = readPlayerResponse();
-                captionTracks = playerResponse?.captions
-                    ?.playerCaptionsTracklistRenderer?.captionTracks || [];
+                const playabilityStatus = String(
+                    playerResponse?.playabilityStatus?.status || ""
+                ).trim().toUpperCase();
+                if (playabilityStatus && playabilityStatus !== "OK") {
+                    return {
+                        ok: false,
+                        code: "VIDEO_UNAVAILABLE",
+                        message: "YouTube reported that this video cannot currently be played."
+                    };
+                }
+                const captionTracklistRenderer = playerResponse?.captions
+                    ?.playerCaptionsTracklistRenderer;
+                if (captionTracklistRenderer?.captionsDisabled === true) {
+                    return {
+                        ok: false,
+                        code: "TRANSCRIPTS_DISABLED",
+                        message: "YouTube explicitly reports that captions are disabled for this video."
+                    };
+                }
+                captionTracks = captionTracklistRenderer?.captionTracks || [];
                 if (captionTracks.length > 0) {
                     break;
                 }
@@ -3594,31 +3742,19 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
         throw error;
     }
     if (mainFrameResult.error) {
-        const error = new Error(
-            String(mainFrameResult.error?.message || mainFrameResult.error)
-        );
-        error.errorCode = "BROWSER_SCRIPT_EXECUTION_FAILED";
-        throw error;
+        throw buildBrowserCaptureError({
+            code: "BROWSER_SCRIPT_EXECUTION_FAILED"
+        });
     }
 
     let capture = mainFrameResult.result;
     if (!capture || capture.ok !== true) {
-        const diagnostic = capture?.browser_diagnostic
-            ? " Panel discovery diagnostic: " +
-                JSON.stringify(capture.browser_diagnostic)
-            : "";
-        const error = new Error(
-            (capture?.message || "The YouTube player did not provide captions.") +
-            diagnostic
-        );
-        error.errorCode = capture?.code || "BROWSER_CAPTURE_FAILED";
-        error.browserDiagnostic = capture?.browser_diagnostic || null;
-        throw error;
+        throw buildBrowserCaptureError(capture);
     }
     if (capture.video_id !== videoId) {
-        const error = new Error("The browser returned captions for a different YouTube video.");
-        error.errorCode = "BROWSER_VIDEO_ID_MISMATCH";
-        throw error;
+        throw buildBrowserCaptureError({
+            code: "BROWSER_VIDEO_ID_MISMATCH"
+        });
     }
 
     if (capture.pending_modern_panel_parse === true) {
@@ -3897,6 +4033,30 @@ async function fetchBrowserTranscriptFromTab(tabId, videoId, capturePreferences 
 }
 
 
+function withBrowserCaptureTimeout(capturePromise) {
+    let timeoutId = null;
+    const timeoutMs = Number.isFinite(browserCaptureTimeoutMs)
+        ? Math.max(1, browserCaptureTimeoutMs)
+        : 30_000;
+    const timeoutPromise = new Promise((_, reject) => {
+        timeoutId = setTimeout(() => {
+            const error = new Error("Browser caption capture exceeded its time limit.");
+            error.errorCode = "BROWSER_CAPTURE_TIMEOUT";
+            reject(error);
+        }, timeoutMs);
+    });
+
+    return Promise.race([
+        Promise.resolve(capturePromise),
+        timeoutPromise
+    ]).finally(() => {
+        if (timeoutId !== null) {
+            clearTimeout(timeoutId);
+        }
+    });
+}
+
+
 async function fetchIndexStatusForPreparation(videoId) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 7000);
@@ -3920,8 +4080,23 @@ async function fetchIndexStatusForPreparation(videoId) {
 }
 
 
-async function postBrowserTranscript(transcript) {
+function buildBrowserTranscriptUploadError(timedOut = false, rateLimited = false) {
+    const errorCode = timedOut
+        ? "BROWSER_TRANSCRIPT_UPLOAD_TIMEOUT"
+        : rateLimited
+            ? "BROWSER_TRANSCRIPT_UPLOAD_RATE_LIMITED"
+            : "BROWSER_TRANSCRIPT_UPLOAD_FAILED";
+    const error = new Error(buildBrowserCaptureError({ code: errorCode }).message);
+    error.errorCode = errorCode;
+    return error;
+}
+
+
+async function postBrowserTranscript(transcript, flightState = null) {
     const controller = new AbortController();
+    if (flightState) {
+        flightState.requestController = controller;
+    }
     const timeoutId = setTimeout(() => controller.abort(), 60000);
     try {
         const response = await fetch(INDEX_BROWSER_TRANSCRIPT_URL, {
@@ -3933,17 +4108,27 @@ async function postBrowserTranscript(transcript) {
             body: JSON.stringify(transcript),
             signal: controller.signal
         });
-        const data = await parseResponse(response);
+        // Do not parse or propagate raw error bodies from rejected uploads.
         if (!response.ok) {
-            throw new Error(
-                data?.error_message ||
-                extractBackendError(data) ||
-                ("Browser transcript upload failed (HTTP " + response.status + ").")
-            );
+            throw buildBrowserTranscriptUploadError(false, response.status === 429);
         }
-        return data;
+        return await parseResponse(response);
+    } catch (error) {
+        if (
+            error?.errorCode === "BROWSER_TRANSCRIPT_UPLOAD_FAILED" ||
+            error?.errorCode === "BROWSER_TRANSCRIPT_UPLOAD_TIMEOUT" ||
+            error?.errorCode === "BROWSER_TRANSCRIPT_UPLOAD_RATE_LIMITED"
+        ) {
+            throw error;
+        }
+        throw buildBrowserTranscriptUploadError(
+            error?.name === "AbortError"
+        );
     } finally {
         clearTimeout(timeoutId);
+        if (flightState?.requestController === controller) {
+            flightState.requestController = null;
+        }
     }
 }
 
@@ -4100,7 +4285,18 @@ function dispatchIndexPreparation(videoId, tabId, pageUrl, messagePreferences, s
         sendResponse(withExtensionBuildInfo({
             success: false,
             error_code: "AUTOMATED_CAPTURE_PREFERENCES_INVALID",
-            error: resolved.error
+            error: buildBrowserCaptureError({
+                code: "AUTOMATED_CAPTURE_PREFERENCES_INVALID"
+            }).message
+        }));
+        return;
+    }
+
+    if (typeof tabId !== "number") {
+        sendResponse(withExtensionBuildInfo({
+            success: false,
+            error_code: "BROWSER_CAPTURE_FAILED",
+            error: "The originating YouTube tab is no longer available. Reopen the video and retry."
         }));
         return;
     }
@@ -4113,17 +4309,32 @@ function dispatchIndexPreparation(videoId, tabId, pageUrl, messagePreferences, s
         pending = new Promise((resolve) => {
             resolveFlight = resolve;
         });
+        const flightState = {
+            tabId,
+            cancelled: false,
+            requestController: null,
+            resolveFlight
+        };
         indexPreparationFlights.set(flightKey, pending);
+        indexPreparationFlightStates.set(flightKey, flightState);
 
         void handleIndexPreparation(
             videoId,
             tabId,
             capturePreferences,
-            resolveFlight
+            resolveFlight,
+            flightState
         ).catch((error) => {
+            if (flightState.cancelled) {
+                return;
+            }
+            const safeError = buildBrowserCaptureError({
+                code: error?.errorCode
+            });
             resolveFlight({
                 success: false,
-                error: String(error?.message || error || "Video preparation failed.")
+                error_code: safeError.errorCode,
+                error: safeError.message
             });
         });
 
@@ -4131,25 +4342,56 @@ function dispatchIndexPreparation(videoId, tabId, pageUrl, messagePreferences, s
             if (indexPreparationFlights.get(flightKey) === pending) {
                 indexPreparationFlights.delete(flightKey);
             }
+            if (indexPreparationFlightStates.get(flightKey) === flightState) {
+                indexPreparationFlightStates.delete(flightKey);
+            }
         };
         pending.then(clearFlight, clearFlight);
     }
 
+    const responseFlightState = indexPreparationFlightStates.get(flightKey);
     pending.then(
-        (result) => sendResponse(withExtensionBuildInfo(result)),
-        (error) => sendResponse(withExtensionBuildInfo({
-            success: false,
-            error: String(error?.message || error || "Video preparation failed.")
-        }))
+        (result) => {
+            if (responseFlightState?.cancelled) {
+                return;
+            }
+            sendResponse(withExtensionBuildInfo(result));
+        },
+        (error) => {
+            if (responseFlightState?.cancelled) {
+                return;
+            }
+            const safeError = buildBrowserCaptureError({
+                code: error?.errorCode
+            });
+            sendResponse(withExtensionBuildInfo({
+                success: false,
+                error_code: safeError.errorCode,
+                error: safeError.message
+            }));
+        }
     );
 }
 
 
-async function handleIndexPreparation(videoId, tabId, capturePreferences, sendResponse) {
+async function handleIndexPreparation(
+    videoId,
+    tabId,
+    capturePreferences,
+    sendResponse,
+    flightState = null
+) {
+    const isCancelled = () => flightState?.cancelled === true;
+    if (isCancelled()) {
+        return;
+    }
     // Skip browser acquisition only when the index is already ready.
     // An active server-backed job can still be upgraded to browser captions.
     try {
         const current = await fetchIndexStatusForPreparation(videoId);
+        if (isCancelled()) {
+            return;
+        }
         if (
             !capturePreferences.language &&
             current &&
@@ -4176,19 +4418,30 @@ async function handleIndexPreparation(videoId, tabId, capturePreferences, sendRe
         // Continue to browser capture; a later upload or fallback will report
         // a backend connectivity error if the local service is unavailable.
     }
+    if (isCancelled()) {
+        return;
+    }
 
     // The browser tab uses the same YouTube session and network path that
     // loaded the video. This is the primary transcript source.
     let browserFailure = null;
     let browserFailureStage = "capture";
     try {
-        const transcript = await fetchBrowserTranscriptFromTab(
-            tabId,
-            videoId,
-            capturePreferences
+        const transcript = await withBrowserCaptureTimeout(
+            fetchBrowserTranscriptFromTab(
+                tabId,
+                videoId,
+                capturePreferences
+            )
         );
+        if (isCancelled()) {
+            return;
+        }
         browserFailureStage = "upload";
-        const data = await postBrowserTranscript(transcript);
+        const data = await postBrowserTranscript(transcript, flightState);
+        if (isCancelled()) {
+            return;
+        }
         sendResponse({
             success: true,
             video_id: data.video_id || videoId,
@@ -4200,15 +4453,22 @@ async function handleIndexPreparation(videoId, tabId, capturePreferences, sendRe
         });
         return;
     } catch (browserError) {
-        browserFailure = {
-            stage: browserFailureStage,
+        if (isCancelled()) {
+            return;
+        }
+        const safeBrowserFailure = buildBrowserCaptureError({
             code: browserError?.errorCode || (
                 browserFailureStage === "upload"
                     ? "BROWSER_TRANSCRIPT_UPLOAD_FAILED"
                     : "BROWSER_CAPTURE_FAILED"
             ),
-            message: String(browserError?.message || browserError || "Unknown browser caption failure."),
             browser_diagnostic: browserError?.browserDiagnostic || null
+        });
+        browserFailure = {
+            stage: browserFailureStage,
+            code: safeBrowserFailure.errorCode,
+            message: safeBrowserFailure.message,
+            browser_diagnostic: safeBrowserFailure.browserDiagnostic
         };
         console.warn(
             "Browser caption capture was unavailable; falling back to server transcript acquisition:",
@@ -4231,14 +4491,21 @@ async function handleIndexPreparation(videoId, tabId, capturePreferences, sendRe
             error_code: browserFailure?.code || "BROWSER_CAPTURE_FAILED",
             error: browserFailure?.message ||
                 "The requested browser caption track could not be captured.",
-            browser_diagnostic: browserFailure?.browser_diagnostic || null
+            browser_diagnostic: browserFailure || null
         });
         return;
     }
 
     // Keep the existing transcript API as a fallback when the active player
-    // does not expose a usable caption track.
+    // does not expose a usable caption track. A removed tab cancels this request
+    // too, preventing an old page from queueing work after its UI is gone.
+    if (isCancelled()) {
+        return;
+    }
     const controller = new AbortController();
+    if (flightState) {
+        flightState.requestController = controller;
+    }
     const timeoutId = setTimeout(
         () => controller.abort(),
         REQUEST_TIMEOUT_MS
@@ -4254,14 +4521,22 @@ async function handleIndexPreparation(videoId, tabId, capturePreferences, sendRe
             body: JSON.stringify({ video_id: videoId }),
             signal: controller.signal
         });
+        if (isCancelled()) {
+            return;
+        }
 
         const data = await parseResponse(response);
+        if (isCancelled()) {
+            return;
+        }
         if (!response.ok) {
             const backendMessage = data?.error_message ||
                 extractBackendError(data) ||
                 ("Index request failed (HTTP " + response.status + ").");
             const error = new Error(backendMessage);
-            error.errorCode = data?.error_code || null;
+            error.errorCode = data?.error_code || (
+                response.status === 429 ? "INDEX_RATE_LIMITED" : "INDEX_REQUEST_FAILED"
+            );
             throw error;
         }
 
@@ -4280,23 +4555,30 @@ async function handleIndexPreparation(videoId, tabId, capturePreferences, sendRe
             browser_diagnostic: browserFailure
         });
     } catch (error) {
-        const serverErrorMessage = error?.name === "AbortError"
-            ? "The index service did not respond. Reopen the chat to retry."
-            : (error instanceof Error && error.message
-                ? error.message
-                : "Unable to contact the index service.");
+        if (isCancelled()) {
+            return;
+        }
+        const safeIndexError = buildBrowserCaptureError({
+            code: error?.name === "AbortError"
+                ? "INDEX_REQUEST_TIMEOUT"
+                : (error?.errorCode || "INDEX_REQUEST_FAILED")
+        });
+        const serverErrorMessage = safeIndexError.message;
         const browserDiagnostic = browserFailure
             ? "\n\nBrowser transcript " + browserFailure.stage + " failed (" +
                 browserFailure.code + "): " + browserFailure.message
             : "";
         sendResponse({
             success: false,
-            error_code: error?.errorCode || null,
+            error_code: safeIndexError.errorCode,
             error: serverErrorMessage + browserDiagnostic,
             browser_diagnostic: browserFailure
         });
     } finally {
         clearTimeout(timeoutId);
+        if (flightState?.requestController === controller) {
+            flightState.requestController = null;
+        }
     }
 }
 
@@ -4338,13 +4620,15 @@ async function handleIndexStatus(videoId, sendResponse) {
             error_message: data?.error_message || null
         });
     } catch (error) {
+        const safeStatusError = buildBrowserCaptureError({
+            code: error?.name === "AbortError"
+                ? "INDEX_STATUS_TIMEOUT"
+                : "INDEX_STATUS_FAILED"
+        });
         sendResponse({
             success: false,
-            error: error?.name === "AbortError"
-                ? "Checking video readiness timed out."
-                : (error instanceof Error && error.message
-                    ? error.message
-                    : "Unable to check video readiness.")
+            error_code: safeStatusError.errorCode,
+            error: safeStatusError.message
         });
     } finally {
         clearTimeout(timeoutId);

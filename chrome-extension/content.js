@@ -1124,9 +1124,13 @@ function pollIndexStatus(
                 const browserDiagnostic = indexAcquisitionDiagnosticVideoId === videoId
                     ? describeBrowserAcquisitionDiagnostic(indexAcquisitionDiagnostic)
                     : "";
+                const failureCode = /^[A-Z][A-Z0-9_]{0,63}$/.test(
+                    String(response.error_code || "")
+                ) ? String(response.error_code) : "";
                 const failureMessage = [
                     response.error_message ||
                         "Could not prepare this video. Check that captions are available in a supported language, then retry.",
+                    failureCode ? "Error code: " + failureCode : "",
                     browserDiagnostic
                 ].filter(Boolean).join("\n\n");
 

@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -175,19 +176,176 @@ def _capture_preferences(case: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_SAFE_BROWSER_DIAGNOSTIC_KEYS = {
+    "reason", "requested_language", "language_code", "requested_generated",
+    "kind", "track_kind", "source", "vss_id", "label",
+    "requested_track_vss_id", "selected_track_vss_id", "matching_track_count",
+    "selected_video_id", "expected_video_id", "selected_track_evidence",
+    "selected_track_evidence_count", "matching_track_evidence_count",
+    "resolved_track_count", "selected_track_metadata_proven",
+    "player_selection_confirmed", "player_set_option_available",
+    "player_get_option_available", "player_selection_attempted",
+    "panel_visible", "player_selected_track", "player_selected_track_match",
+    "requested_track", "player_available_track_candidates",
+    "player_eligible_requested_track_candidates", "panel_segment_counts",
+    "modern", "legacy",
+    "exact_player_track_witness_available", "panel_language",
+    "panel_track_label_match", "panel_track_match_count",
+    "panel_track_match_ambiguous", "panel_track_match_candidates",
+    "player_selected_language_code", "player_selected_kind",
+    "panel_target_id", "panel_data_target_id", "panel_dom_variant",
+    "panel_language_evidence", "panel_segment_count", "panel_final_coverage",
+    "panel_track_confirmed_by_dom", "track_identity_source", "panel_api",
+    "parser_error_code", "track_validation", "panel_api_attempt",
+    "modern_panel_api", "browser_diagnostic", "diagnostic", "fallback",
+    "status", "stage", "code", "method",
+    "video_id", "witness_video_matches", "witness_language_matches",
+    "witness_variant_matches", "panel_language_matches", "panel_variant_matches",
+    "witness_track_id_available", "response_track_matches_witness",
+    "exact_normalized_text_matches", "ordered_text_alignment_matches",
+    "panel_token_count", "witness_token_count", "panel_shingle_count",
+    "witness_shingle_count", "matched_ordered_shingle_count",
+    "required_shingle_coverage", "panel_shingle_coverage",
+    "witness_shingle_coverage", "shingle_match_pair_count",
+    "alignment_available", "witness_segment_count", "first_timestamp_delta_seconds",
+    "first_timestamp_within_tolerance", "terminal_timestamp_delta_seconds",
+    "terminal_timestamp_within_tolerance", "panel_track_identity_source",
+    "modern_panel_api_attempt",
+}
+
+_SAFE_BROWSER_DIAGNOSTIC_NESTED_KEYS = {
+    "track_validation", "panel_api_attempt", "modern_panel_api",
+    "browser_diagnostic", "diagnostic", "player_selected_track", "player_selected_track_match", "requested_track",
+    "panel_language_evidence", "panel_segment_counts",
+}
+
+_SAFE_BROWSER_DIAGNOSTIC_LIST_KEYS = {
+    "selected_track_evidence", "panel_track_match_candidates",
+    "player_available_track_candidates", "player_eligible_requested_track_candidates",
+}
+
+
+def _safe_browser_diagnostic_value(key: str, value: Any, depth: int = 0) -> Any:
+    """Keep only bounded track-identity diagnostics; never retain raw page payloads."""
+    if depth > 3:
+        return None
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, int):
+        return value if abs(value) <= 10_000_000 else None
+    if isinstance(value, float):
+        return round(value, 4) if math.isfinite(value) and abs(value) <= 10_000_000 else None
+
+    if isinstance(value, str):
+        value = value.strip()
+        if not value or len(value) > 160:
+            return None
+        if key in {"selected_video_id", "expected_video_id", "video_id"}:
+            return value if VIDEO_ID_PATTERN.fullmatch(value) else None
+        if key in {"requested_track_vss_id", "selected_track_vss_id", "vss_id"}:
+            return value if re.fullmatch(r"[A-Za-z0-9_.:-]{1,120}", value) else None
+        if key in {
+            "requested_language", "language_code", "player_selected_language_code"
+        }:
+            return value if re.fullmatch(r"[A-Za-z0-9-]{1,24}", value) else None
+        if key in {"requested_generated"}:
+            return None
+        if key in {"reason", "parser_error_code", "code"}:
+            pattern = r"[A-Za-z][A-Za-z0-9_]{0,119}"
+            return value if re.fullmatch(pattern, value) else None
+        if key in {"panel_language", "label"}:
+            return value if re.fullmatch(r"[\w\s().-]{1,80}", value, flags=re.UNICODE) else None
+        if key in {"panel_api"}:
+            return value if value == "youtubei/v1/get_panel" else None
+        if key in {"kind", "track_kind", "player_selected_kind"}:
+            return value.lower() if value.lower() in {
+                "asr", "standard", "automatic", "manual"
+            } else None
+        if key in {
+            "source", "track_identity_source", "panel_track_identity_source",
+            "panel_dom_variant", "fallback", "status", "stage", "method",
+        }:
+            return value if re.fullmatch(r"[A-Za-z0-9_./-]{1,100}", value) else None
+        if key in {"panel_target_id", "panel_data_target_id"}:
+            return value if value in {
+                "engagement-panel-searchable-transcript",
+                "PAmodern_transcript_view",
+            } else None
+        return None
+
+    if isinstance(value, dict):
+        return _safe_browser_diagnostic(value, depth=depth + 1)
+
+    if isinstance(value, list) and key in _SAFE_BROWSER_DIAGNOSTIC_LIST_KEYS:
+        safe_items = [
+            _safe_browser_diagnostic(item, depth=depth + 1)
+            for item in value[:12]
+            if isinstance(item, dict)
+        ]
+        return [item for item in safe_items if item]
+
+    return None
+
+
+def _safe_browser_diagnostic(value: Any, *, depth: int = 0) -> dict[str, Any] | None:
+    if not isinstance(value, dict) or depth > 3:
+        return None
+    safe: dict[str, Any] = {}
+    for key, item in value.items():
+        if key not in _SAFE_BROWSER_DIAGNOSTIC_KEYS:
+            continue
+        if key == "requested_generated" or key in {
+            "player_selection_confirmed", "player_set_option_available",
+            "player_get_option_available", "player_selection_attempted", "panel_visible",
+            "selected_track_metadata_proven", "exact_player_track_witness_available",
+            "panel_track_label_match", "panel_track_match_ambiguous",
+            "panel_track_confirmed_by_dom", "witness_video_matches",
+            "witness_language_matches", "witness_variant_matches",
+            "panel_language_matches", "panel_variant_matches",
+            "witness_track_id_available", "response_track_matches_witness",
+            "exact_normalized_text_matches", "ordered_text_alignment_matches",
+            "first_timestamp_within_tolerance", "terminal_timestamp_within_tolerance",
+            "alignment_available",
+        }:
+            if isinstance(item, bool):
+                safe[key] = item
+            continue
+        if key in _SAFE_BROWSER_DIAGNOSTIC_NESTED_KEYS:
+            nested = _safe_browser_diagnostic(item, depth=depth + 1)
+            if nested:
+                safe[key] = nested
+            continue
+        sanitized = _safe_browser_diagnostic_value(key, item, depth=depth)
+        if sanitized is not None:
+            safe[key] = sanitized
+    return safe or None
+
+
 def _safe_preparation(diagnostic: dict[str, Any]) -> dict[str, Any] | None:
     preparation = diagnostic.get("preparation")
     if not isinstance(preparation, dict):
         return None
     # Keep the report structural and bounded; do not store transcript text,
-    # response bodies, full URLs, credentials, or browser cookies.
-    return {
+    # response bodies, full URLs, credentials, request tokens, or browser cookies.
+    safe = {
         "status": str(preparation.get("status") or "")[:40],
         "error_code": str(preparation.get("error_code") or "")[:100] or None,
         "extension_version": str(preparation.get("extension_version") or "")[:40] or None,
         "background_build_id": str(preparation.get("background_build_id") or "")[:120] or None,
         "runtime_error": str(preparation.get("runtime_error") or "")[:200] or None,
     }
+    browser_diagnostic = _safe_browser_diagnostic(
+        preparation.get("browser_diagnostic")
+    )
+    if browser_diagnostic:
+        safe["browser_diagnostic"] = browser_diagnostic
+    return safe
+
+
+class ExtensionPreparationFailure(RuntimeError):
+    def __init__(self, message: str, preparation: dict[str, Any] | None = None):
+        super().__init__(message)
+        self.preparation = preparation
 
 
 def _wait_for_preparation(
@@ -456,7 +614,10 @@ def _wait_for_capture_upload(
         timeout_seconds=timeout_seconds,
     )
     if error:
-        return None, error
+        # On failure, _wait_for_preparation already returns a bounded, allowlisted
+        # preparation record. Retain it so the report can identify which exact
+        # panel/player identity check disagreed without storing transcript content.
+        return diagnostic, error
     safe = _safe_preparation(diagnostic or {}) or {}
     if safe.get("status") != "accepted":
         return None, (
@@ -514,7 +675,10 @@ def _run_single_tab_case(
             timeout_seconds=timeout_seconds,
         )
         if failure:
-            raise RuntimeError(failure)
+            raise ExtensionPreparationFailure(
+                failure,
+                preparation=upload if isinstance(upload, dict) else None,
+            )
 
         staged, failure = wait_for_staged_capture(
             video_id,
@@ -657,8 +821,9 @@ def _run_same_video_tab_navigation_case(
             timeout_seconds=timeout_seconds,
         )
         if failure:
-            raise RuntimeError(
-                "Tab B failed after Tab A navigated away: " + failure
+            raise ExtensionPreparationFailure(
+                "Tab B failed after Tab A navigated away: " + failure,
+                preparation=upload_b if isinstance(upload_b, dict) else None,
             )
 
         staged, failure = wait_for_staged_capture(
@@ -898,13 +1063,17 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
                 )
             except Exception as error:
                 failures.append(f"{cases[0]['case_id']}: {type(error).__name__}: {error}")
-                report["cases"].append({
+                failed_case = {
                     "case_id": cases[0]["case_id"],
                     "video_id": cases[0]["video_id"],
                     "mode": "single_tab",
                     "status": "failed",
                     "failure": f"{type(error).__name__}: {error}"[:700],
-                })
+                }
+                preparation_failure = getattr(error, "preparation", None)
+                if isinstance(preparation_failure, dict):
+                    failed_case["extension_preparation_failure"] = preparation_failure
+                report["cases"].append(failed_case)
 
             try:
                 report["cases"].append(
@@ -918,13 +1087,17 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
                 )
             except Exception as error:
                 failures.append(f"{cases[1]['case_id']}: {type(error).__name__}: {error}")
-                report["cases"].append({
+                failed_case = {
                     "case_id": cases[1]["case_id"],
                     "video_id": cases[1]["video_id"],
                     "mode": "two_tabs_same_video_tab_a_navigates_away",
                     "status": "failed",
                     "failure": f"{type(error).__name__}: {error}"[:700],
-                })
+                }
+                preparation_failure = getattr(error, "preparation", None)
+                if isinstance(preparation_failure, dict):
+                    failed_case["extension_preparation_failure"] = preparation_failure
+                report["cases"].append(failed_case)
             report["quality_passed"] = not failures and len(report["cases"]) == 2
             report["failures"] = failures
             report["chromium_profile"] = str(profile_path)

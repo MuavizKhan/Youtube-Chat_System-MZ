@@ -135,20 +135,33 @@ A passing result means only that the selected 30 caption-accessible videos passe
 
 ## Phase 14.2 — Browser caption and indexing lifecycle reliability
 
-**Active; acceptance tracked by [issue #201](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/201).** PR #204 merged the tab-scoped preparation-flight fix. PR #206 adds a deterministic real-Chromium extension-to-FastAPI upload regression and SQLite lease/revision recovery tests; its fixture replaces the durable index-service functions, so it does not perform FAISS indexing or simulate killing a worker during a build. PR #205 adds the complementary live YouTube smoke for direct timed-text and transcript-panel routes, real local indexing, persisted provenance, and repeat-index file-hash checks. The shared [Phase 14.2 runbook](phase14_2_browser_lifecycle.md) distinguishes CI evidence from live acceptance and documents that raw browser transcript staging is global rather than namespace-isolated. Keep issue #201 open until the live smoke report and remaining real-browser, worker-interruption, changed-fingerprint, and failure-UX criteria are evidenced.
+**Implementation and acceptance testing complete on the current implementation head; closeout remains active under [issue #201](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/201) and single umbrella [PR #212](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/pull/212).** The merged foundation includes PR #204 (tab-scoped capture flights), #206 (deterministic Chromium-to-FastAPI lifecycle tests), #205 (live browser/real-index smoke runner), and Windows recovery/publication hardening in #209–#211. All remaining Phase 14.2 implementation and documentation stays on PR #212.
 
-Exercise the real extension-to-backend route, not only direct backend indexing:
+**Latest live verification — 2026-12-30 r6:** report `evaluation_reports/phase14_2_browser_lifecycle_smoke_20261230-090749_81a29916.json`, namespace `phase14-2-browser-lifecycle-20261229-r6`, extension `1.5.28` / build `phase14-2-final-acceptance-20261229-r2`. The fixed live EN/HI pair passed with real local SentenceTransformers embeddings and FAISS:
+- English auto-generated player timed-text (`youtube_player_timedtext`): 89 segments / 9 chunks; index `ready/create`, repeat `ready/reuse`.
+- Hindi publisher-uploaded transcript panel (`youtube_transcript_panel`): 224 segments / 31 chunks; index `ready/create`, repeat `ready/reuse`. Same-video two-tab overlapping preparation was observed; Tab A navigated away and Tab B completed.
+- Both staged transcript fingerprints matched the browser captures; both repeat requests were HTTP 200 and left persisted FAISS/index metadata hashes unchanged. Backend terminal states were `ready`, stage restoration completed and no pending backups remained.
 
-- YouTube player response with direct timed-text captions;
-- transcript-panel capture when direct caption retrieval is gated;
-- caption panel loading/virtualization and video navigation races;
-- multiple tabs and duplicate prepare requests;
-- retry, timeout, worker restart, and interrupted durable jobs;
-- changed caption fingerprints and rebuild/reuse decisions;
-- unsupported language, disabled captions, unavailable video, and no-caption outcomes;
-- safe, actionable extension messages without internal tracebacks, paths, or secrets.
+The preceding r5 report, `evaluation_reports/phase14_2_browser_lifecycle_smoke_20261229-171958_ee55cb62.json`, remains preserved as a partial diagnostic: EN passed, while the HI transcript-panel preparation failed before upload with `TRANSCRIPT_PANEL_TRACK_MISMATCH`. The report did not contain enough structured diagnostics to identify the exact internal validation check. Both original staged files were restored. r5 is not acceptance evidence and its namespace must not be reused.
 
-Add automated regression coverage for every reproduced root cause. Keep browser acquisition, durable job processing, transcript provenance, and RAG answer acceptance as separately observable stages.
+**A–D regression tracks passed on implementation head `f04793de033f91d7b8d66ae4124aeab92e204563`:**
+1. **A — Tab and video isolation:** Real Chromium/FastAPI fixtures cover same-video and different-video concurrent preparations, distinct transcript identities, navigation-away behavior, and closing a tab while capture is pending. Tab-owned flights are cancelled without poisoning surviving tabs; Node regressions check cancellation/abort behavior.
+2. **B — Fingerprint convergence:** SQLite/service tests cover duplicate active revision coalescing, identical ready-revision reuse without restaging, changed-fingerprint rebuild, in-flight revision reconciliation and stale-ready rejection.
+3. **C — Durable interruption/restart:** Child-process tests kill the worker at injected build, deterministic embedding and post-FAISS-staging/pre-publish boundaries. Restart recovers the same SQLite job and checks final index provenance. The embedding/FAISS fault injections use deterministic test embeddings; they do not simulate a crash inside the production Hugging Face model's internal execution.
+4. **D — Failure taxonomy and safe extension UX:** Browser-visible tests cover captions disabled, unavailable video, forced timed-text failure, missing/incomplete transcript panel, capture timeout, upload rejection, backend offline and index-worker failure. They assert stable safe messages and fail-closed exact-track behavior. Node tests cover diagnostic redaction and actionable safe error mapping.
+
+**CI on implementation head `f04793de`:** Backend CI PR run [#52574965265](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52574965265) and push run [#52574961398](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52574961398) both passed. Backend suite: **1,831 passed, 1 skipped, 79 warnings**. Separate Real Chromium lifecycle job: **15 passed, 8 warnings**.
+
+**Local Windows verification on the same implementation head (2026-12-30):**
+- Smoke-runner / caption-ingestion / index-service related focused modules: **129 passed**.
+- Browser + durable lifecycle modules: **25 passed**, including real Playwright/Chromium execution.
+- Node extension-flight and safe-browser-failure suites: **9 passed**.
+
+The documentation records r5 and r6 report lineage and the limits of each evidence set. PR #212 is eligible for merge only after Backend and Real Chromium CI pass on its current head and the final evidence review is complete. Issue #201 remains open until the umbrella PR is merged.
+
+Keep browser acquisition, durable job processing, transcript provenance, persisted index integrity and RAG answer quality as separate evidence stages. The r6 smoke does not call /chat or evaluate generated answers. Preserve the Phase 14.1 corpus and all prior reports. Do not alter the accepted embedding model/chunk configuration, retrieval, prompting, generation or Phase 10.11/11 baselines. Urdu remains unverified; do not imply universal YouTube compatibility.
+
+The [Phase 14.2 runbook](phase14_2_browser_lifecycle.md) and [final acceptance tracker](phase14_2_final_acceptance.md) contain the full test matrix, report lineage, commands and closeout checklist.
 
 ## Phase 14.3 — Production readiness
 
