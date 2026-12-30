@@ -388,6 +388,7 @@ def test_sqlite_inspection_skips_database_with_wal_or_rollback_journal(tmp_path,
     index_root = next(root for root in inventory["roots"] if root["name"] == "index_job_database")
     assert index_root["sqlite_inspection"]["state"] == "skipped_uncheckpointed_or_unsafe_sidecar"
     assert index_root["sqlite_inspection"]["wal_sidecar"] == "present"
+    assert index_root["sqlite_inspection"]["shm_sidecar"] == "missing"
 
 
 def test_sqlite_inspection_does_not_open_external_configured_database(tmp_path, monkeypatch):
@@ -510,4 +511,24 @@ def test_active_browser_job_correlation_is_incomplete_when_a_stage_entry_is_a_sy
     assert correlation["state"] == "incomplete"
     assert correlation["filesystem_skipped_link_count"] == 1
     assert correlation["missing_stage_or_backup_count"] is None
+
+
+
+def test_sqlite_inspection_skips_database_with_shm_sidecar(tmp_path, monkeypatch):
+    from scripts import phase14_3_storage_inventory as inventory_module
+
+    project = tmp_path / "project"
+    database = project / "Backend" / "rag_system" / "index_jobs.sqlite3"
+    _create_phase14_3_sqlite_fixture(database)
+    Path(f"{database}-shm").write_bytes(b"stale or active shm placeholder")
+
+    def forbidden_connect(*_args, **_kwargs):
+        raise AssertionError("SHM-backed database must be skipped before SQLite open")
+
+    monkeypatch.setattr(inventory_module.sqlite3, "connect", forbidden_connect)
+    inventory = build_inventory(project, environ={}, inspect_sqlite=True)
+    index_root = next(root for root in inventory["roots"] if root["name"] == "index_job_database")
+    assert index_root["sqlite_inspection"]["state"] == "skipped_uncheckpointed_or_unsafe_sidecar"
+    assert index_root["sqlite_inspection"]["wal_sidecar"] == "missing"
+    assert index_root["sqlite_inspection"]["shm_sidecar"] == "present"
 

@@ -460,11 +460,17 @@ def _inspect_sqlite_database(
         return {"state": "unsupported_file_type"}, empty_refs
 
     wal_state = _sidecar_state(database_path, "-wal")
+    shm_state = _sidecar_state(database_path, "-shm")
     journal_state = _sidecar_state(database_path, "-journal")
-    if wal_state != "missing" or journal_state != "missing":
+    if (
+        wal_state != "missing"
+        or shm_state != "missing"
+        or journal_state != "missing"
+    ):
         return {
             "state": "skipped_uncheckpointed_or_unsafe_sidecar",
             "wal_sidecar": wal_state,
+            "shm_sidecar": shm_state,
             "rollback_journal": journal_state,
         }, empty_refs
 
@@ -654,12 +660,14 @@ def _inspect_sqlite_database(
     path_unsafe_after = _has_reparse_or_symlink_component(project_root, database_path)
     after = _stat_signature(database_path)
     wal_after = _sidecar_state(database_path, "-wal")
+    shm_after = _sidecar_state(database_path, "-shm")
     journal_after = _sidecar_state(database_path, "-journal")
     if (
         path_unsafe_after
         or after is None
         or before != after
         or wal_after != "missing"
+        or shm_after != "missing"
         or journal_after != "missing"
     ):
         return {
@@ -866,7 +874,7 @@ def build_inventory(
             "opens_sqlite_databases": bool(inspect_sqlite),
             "reads_user_content_columns": False,
             "sqlite_mode": (
-                "mode=ro&immutable=1; skip when WAL or rollback journal exists"
+                "mode=ro&immutable=1; skip when WAL, SHM or rollback journal exists"
                 if inspect_sqlite
                 else "not_requested"
             ),
@@ -910,8 +918,8 @@ def main(argv: list[str] | None = None) -> int:
         "--inspect-sqlite",
         action="store_true",
         help=(
-            "Opt in to read-only immutable SQLite summaries. Databases with a WAL "
-            "or rollback journal are skipped; no user-content columns are queried."
+            "Opt in to read-only immutable SQLite summaries. Databases with a WAL, "
+            "SHM or rollback journal are skipped; no user-content columns are queried."
         ),
     )
     args = parser.parse_args(argv)
