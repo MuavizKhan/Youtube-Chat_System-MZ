@@ -94,12 +94,13 @@ Remaining work:
 
 ### 14.3.5 — Deployment, storage, monitoring and recovery
 
-**Current state:** Dockerfile and basic `/health` / `/ready` endpoints exist; the documented Docker invocation is a development baseline with no persistent volume definition.
+**Current state:** A single-host local-only `compose.yaml` now publishes on loopback and persists application state, FAISS vector stores and browser transcript staging in separate named Docker volumes. The image build context is allowlisted to `requirements.txt` and `Backend/` so local secrets, transcripts, databases, evaluation reports and browser profiles are not sent to the Docker daemon. This is a local single-user profile, not an authenticated hosted deployment.
 
 Remaining work:
 - Select and document one supported topology (initially a single host/container with persistent local volumes is preferred over premature distributed architecture).
 - Separate liveness from readiness and include checks for required storage, job dispatch and provider configuration without exposing secrets.
-- Define storage mounts for vector indexes, SQLite databases/WAL, staged transcripts and any logs that must persist.
+- [x] Define local Docker named volumes for vector indexes, SQLite databases/WAL and staged transcripts; restrict the build context to runtime source only.
+- Define a separate migration/restore procedure for existing non-Docker state; do not copy live SQLite main files without WAL-aware backup.
 - Implement SQLite-consistent backup using a supported backup/checkpoint strategy; do not copy live database files blindly.
 - Exercise restore into an isolated namespace and verify jobs, metadata and vector indexes.
 - Add operational metrics for queue depth/age, active leases, failures, provider waits/429s, disk usage and readiness without recording user content.
@@ -141,7 +142,8 @@ A go decision for local single-user does not imply a go decision for multi-tenan
 - [ ] CORS, trusted hosts, request limits, extension permissions, secrets and logging reviewed.
 - [ ] Queue admission, concurrency, fairness, quota/backpressure and stuck-job controls tested.
 - [ ] Extension package/install/update/restart/rollback is reproducible.
-- [ ] Health/readiness, metrics, alerts, persistent storage, backup/restore and rollback are exercised.
+- [x] Persistent local storage is defined by the Compose profile; restart/restore backup safety is still pending.
+- [ ] Health/readiness, metrics, alerts, SQLite-consistent backup/restore and rollback are exercised.
 - [ ] Timestamped production-readiness report records residual risks and go/no-go per deployment profile.
 - [ ] Focused and full CI pass on the final clean commit; frozen RAG settings and quality thresholds remain unchanged.
 

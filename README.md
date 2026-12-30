@@ -204,18 +204,22 @@ the answer-quality gates if the job cannot complete.
 
 The extension currently targets the local development backend at `http://127.0.0.1:8000`. The backend URL is centralized in `chrome-extension/config.js`; change that value and review `manifest.json` host permissions before any hosted release.
 
-### Containerized backend
+### Containerized backend — local persistent profile
 
-Phase 7 adds a single-instance Docker baseline:
+The repository includes a single-host Docker Compose profile with named volumes for application state, FAISS indexes and browser transcript staging:
 
 ```powershell
-docker build -t youtube-video-chat-backend .
-docker run --rm -p 127.0.0.1:8000:8000 --env-file .env youtube-video-chat-backend
+docker compose config --quiet
+docker compose up --build -d
+docker compose ps
+docker compose logs -f backend
 ```
 
-**Keep the host-side `127.0.0.1` binding.** The container listens on its internal interface for Docker networking, but this example publishes the unauthenticated development API only on the host loopback interface. Do not change this to `-p 8000:8000` or expose the port to a LAN/public interface.
+The host API is published only on `127.0.0.1:8000`. The profile sets `APP_ENV=development`, has no API authentication or tenant isolation, and is supported only for one user on a trusted local machine. Do not change the binding to `8000:8000`, attach the container to a shared network, or expose the service to a LAN/public interface.
 
-The image does not contain secrets, SQLite state, or FAISS indexes. The example above is a local development run, not a restart-safe or production deployment. Persist the backend's vector-store directory, browser transcript staging, index/chat/feedback/quota databases and their WAL state outside the container before relying on container recreation. A safe SQLite backup/restore procedure is a Phase 14.3 acceptance item.
+State is separated into three local Docker named volumes: `app_state` for index/chat/provider-quota/feedback SQLite files and WAL state, `vector_stores` for FAISS indexes, and `browser_transcripts` for staged captions and Phase 14.2 restore backups. The image build context is allowlisted to `requirements.txt` and `Backend/`; local `.env`, transcripts, databases, tests, reports, browser profiles and evaluation data are not sent to the Docker build context.
+
+Use `docker compose stop` or `docker compose down` to stop/remove the container while preserving named volumes. **Do not use `docker compose down -v` or `docker volume prune`** unless you deliberately intend to destroy all persisted application state after an approved backup. A named volume is persistence, not a backup. SQLite-consistent backup/restore, migration from an existing non-Docker checkout, metrics and rollback are still Phase 14.3 acceptance items. This profile is not a production deployment.
 
 ## Phase 8: RAG quality and source UX
 

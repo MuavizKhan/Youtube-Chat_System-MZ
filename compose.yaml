@@ -1,0 +1,29 @@
+name: youtube-video-chat-local
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+    environment:
+      # This is a single-user local-development profile. Keep host publishing
+      # loopback-only until authentication and authorization are implemented.
+      APP_ENV: development
+      INDEX_JOB_DB_PATH: /var/lib/youtube-chat/index_jobs.sqlite3
+      CHAT_JOB_DB_PATH: /var/lib/youtube-chat/index_jobs.sqlite3
+      GROQ_QUOTA_DB_PATH: /var/lib/youtube-chat/groq_token_quota.sqlite3
+      RAG_FEEDBACK_DB_PATH: /var/lib/youtube-chat/feedback.sqlite3
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - app_state:/var/lib/youtube-chat
+      - vector_stores:/app/Backend/rag_system/vector_stores
+      - browser_transcripts:/app/data/browser_transcripts
+    restart: unless-stopped
+
+volumes:
+  app_state:
+  vector_stores:
+  browser_transcripts:

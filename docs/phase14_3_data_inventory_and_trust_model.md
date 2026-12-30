@@ -165,3 +165,18 @@ The inventory tool is tested for no-content disclosure, no mutation, default/nam
 The inventory script uses path overrides present in the current process environment only. It intentionally does not parse `.env`, because that file may contain provider secrets. If `RAG_INDEX_NAMESPACE`, `INDEX_JOB_DB_PATH`, `CHAT_JOB_DB_PATH`, `GROQ_QUOTA_DB_PATH` or `RAG_FEEDBACK_DB_PATH` is defined only in `.env`, the CLI will show its default candidate path rather than the effective runtime path. Review those non-secret path settings manually before treating the inventory as exhaustive.
 
 The optional SQLite snapshot uses immutable read-only mode and skips a database whenever its WAL, SHM or rollback-journal sidecar is present or unsafe. It checks the database main-file signature and sidecar state before/after the query; a changed snapshot is discarded. It reports only status counts, lease counts, reservation counts, feedback context-sharing counts and aggregate active browser-job-to-stage/backup matches. Expired-but-not-yet-recovered index jobs remain active/protected. It does not select questions, answers, conversation history, transcript text, feedback comments, error messages, provider model names or credentials.
+
+
+## 9. Local single-host Docker profile
+
+The first supported container topology for this phase is a single local container on a trusted host, with loopback-only API publishing and three named volumes:
+
+| Volume | Container mount | Data class |
+|---|---|---|
+| `app_state` | `/var/lib/youtube-chat` | Index/chat job SQLite, provider quota and feedback databases, including WAL/SHM sidecars |
+| `vector_stores` | `/app/Backend/rag_system/vector_stores` | FAISS indexes and their metadata |
+| `browser_transcripts` | `/app/data/browser_transcripts` | Browser-acquired transcript cache and Phase 14.2 restore backups |
+
+Compose pins the host binding to `127.0.0.1:8000:8000` and explicitly sets `APP_ENV=development`. The API remains unauthenticated; this is not safe for LAN/shared/public exposure. The image build context is allowlisted to `requirements.txt` and `Backend/`, preventing local `.env`, databases, browser transcripts, evaluation data/reports, tests and profiles from being sent to the Docker daemon.
+
+Named volumes survive `docker compose down` but are removed by `docker compose down -v`; do not use `-v` or `docker volume prune` as routine cleanup. Named volumes are persistence, not backup. No automatic cleanup or TTL is enabled. SQLite-consistent backup/restore, migration from an existing local checkout, health/metrics/alerting and rollback exercises remain outstanding.
