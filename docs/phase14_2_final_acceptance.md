@@ -3,7 +3,7 @@
 **Tracking issue:** [#201](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/201)  
 **Single umbrella PR:** [Phase 14.2: complete lifecycle acceptance matrix](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/pull/212)  
 **Branch:** `phase/14-2-final-acceptance-20261229`  
-**Status:** The implementation and A–D acceptance matrix have passed on implementation head `f04793de033f91d7b8d66ae4124aeab92e204563`: backend + Real Chromium CI, focused Windows browser/durable tests, Node safety tests, and the fresh r6 live EN/HI browser-to-real-index smoke. The runbook, tracker and roadmap are being reconciled on this same umbrella branch; the documentation-updated head needs its final CI run before PR readiness and Issue #201 closure. Candidate extension identity is version `1.5.28`, background build `phase14-2-final-acceptance-20261229-r2`.
+**Status:** Phase 14.2 implementation and A–D acceptance evidence are complete on the candidate code head `f04793de033f91d7b8d66ae4124aeab92e204563`: backend + Real Chromium CI, local Windows browser/durable tests, Node safety tests, and the fresh r6 live EN/HI browser-to-real-index smoke all passed. The runbook, tracker and roadmap were reconciled in documentation commit `6fd992beb55b4fd26990b802734d43061db21efb`; both PR and push CI runs on that documentation-updated head passed. Candidate extension identity is version `1.5.28`, background build `phase14-2-final-acceptance-20261229-r2`. PR #212 remains a draft pending final human review/readiness decision; Issue #201 remains open.
 
 This document is the source of truth for the remaining Phase 14.2 work. All implementation, regression tests, corrections and documentation updates for Issue #201 stay in the single umbrella PR above. Do not open separate PRs for individual Phase 14.2 findings while that PR is open.
 
@@ -89,7 +89,7 @@ Warnings are the existing langchain-community and SlowAPI deprecations plus an S
 
 Main CI run [#52349498830](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52349498830) passed both the backend test job and the Real Chromium extension lifecycle job on merge commit `2f4e23d0388ec321bb9e3e8af078ed862d7ca55a`.
 
-PR #212 implementation-head CI passed both jobs on `f04793de033f91d7b8d66ae4124aeab92e204563`: Backend CI PR run [#52574965265](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52574965265) and push run [#52574961398](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52574961398). The backend job reported **1,831 passed, 1 skipped, 79 warnings**; the separate Real Chromium lifecycle job reported **15 passed, 8 warnings**. The documentation-updated head is receiving a separate final CI run.
+PR #212 implementation-head CI passed both jobs on `f04793de033f91d7b8d66ae4124aeab92e204563`: Backend CI PR run [#52574965265](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52574965265) and push run [#52574961398](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52574961398). The backend job reported **1,831 passed, 1 skipped, 79 warnings**; the separate Real Chromium lifecycle job reported **15 passed, 8 warnings**. Documentation-updated head `6fd992beb55b4fd26990b802734d43061db21efb` also passed both jobs: PR run [#52720204296](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52720204296) and push run [#52720197632](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52720197632). The PR run reported **1,831 passed, 1 skipped, 79 warnings** in the backend job and **15 passed, 8 warnings** in the Real Chromium job.
 
 ## Remaining acceptance tracks
 
@@ -107,7 +107,7 @@ Required deterministic browser assertions:
 
 Also cover inverse navigation order and tab closure while pending where the harness can make the race deterministic.
 
-**Implementation added to PR #212:** `test_different_video_tabs_upload_only_their_own_transcript_identity` and `test_different_video_tab_navigation_does_not_poison_surviving_tab` launch the real unpacked extension in Chromium, use two distinct YouTube-origin fixtures with different captions and overlapping timed-text requests, and assert both exact FastAPI uploads, video IDs, route/track identity and independently recomputed fingerprints. They assert no server fallback. **Verified on implementation head `f04793de`:** Backend and Real Chromium CI passed; the focused Windows browser + durable lifecycle suite passed 25 tests with Playwright/Chromium executed. Live r4 additionally passed the same-video overlapping-preparation / Tab A navigation / Tab B completion path with real indexing. **Still pending:** explicit tab closure while a capture is pending.
+**Implementation added to PR #212:** `test_different_video_tabs_upload_only_their_own_transcript_identity` and `test_different_video_tab_navigation_does_not_poison_surviving_tab` launch the real unpacked extension in Chromium, use two distinct YouTube-origin fixtures with different captions and overlapping timed-text requests, and assert both exact FastAPI uploads, video IDs, route/track identity and independently recomputed fingerprints. They assert no server fallback. **Verified on implementation head `f04793de`:** Backend and Real Chromium CI passed; the focused Windows browser + durable lifecycle suite passed 25 tests with Playwright/Chromium executed. Live r4 additionally passed the same-video overlapping-preparation / Tab A navigation / Tab B completion path with real indexing. **Verified:** the pending-tab-close regression passed exact-head CI and local Windows Playwright execution.
 
 
 
@@ -190,7 +190,7 @@ Do not weaken the existing generic backend error redaction. Browser diagnostics 
 - [x] D — Browser-visible failure-code and safe extension-UX matrix passed exact-head CI and local Windows Playwright execution; Node error/redaction tests also passed.
 - [x] Backend CI and Real Chromium lifecycle CI passed on implementation head `f04793de`; documentation-updated-head CI remains the final integration check.
 - [x] Fresh-namespace local Windows live indexing verification passed on r6; report preserved, fingerprints matched and stage restoration completed.
-- [ ] Phase 14.2 runbook and roadmap reflect the final evidence and limitations (updated in the current closeout commit; verify updated-head CI).
+- [x] Phase 14.2 runbook and roadmap reflect the final evidence and limitations in documentation commit `6fd992beb55b4fd26990b802734d43061db21efb`; PR and push CI passed on that commit.
 - [ ] Issue #201 is closed only after evidence review confirms all applicable criteria are met.
 
 A green deterministic CI suite alone does not substitute for real local embedding/FAISS or live browser evidence where those are specifically required.
