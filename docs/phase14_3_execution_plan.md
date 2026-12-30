@@ -29,6 +29,8 @@ Run it from the repository root:
 
 The command writes JSON to stdout; it does not create an inventory report or change files. Use shell redirection only when deliberately saving a local inventory snapshot.
 
+**CI verification on initial Phase 14.3 implementation head `ed8eb425b5df7b2673c55532a3dabd3bef4c065b` (2026-12-30):** both PR run [#52751347496](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52751347496) and push run [#52751339058](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52751339058) passed. Backend suite: **1,840 passed, 1 skipped, 78 warnings**; separate Real Chromium lifecycle suite: **15 passed, 8 warnings**. The one backend skip is the Playwright module, which runs in the separate Chromium job.
+
 Remaining work:
 - Confirm proposed retention periods for browser transcript caches, chat jobs/results, feedback, provider quota state, operational logs and test profiles.
 - Define data-owner/source-of-truth and legal-hold semantics for each class.

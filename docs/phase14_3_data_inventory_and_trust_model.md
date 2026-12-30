@@ -160,4 +160,6 @@ Safety limits:
 
 The inventory tool is tested for no-content disclosure, no mutation, default/namespaced DB paths, index/chat shared-path behavior, external-path exclusion, symlink refusal, entry-limit truncation and SQLite sidecar discovery.
 
+**Verified by CI on implementation head `ed8eb425b5df7b2673c55532a3dabd3bef4c065b`:** nine inventory regressions passed as part of 1,840 backend tests; the separate Real Chromium lifecycle job passed all 15 tests. PR run [#52751347496](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52751347496), push run [#52751339058](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52751339058).
+
 The inventory script uses path overrides present in the current process environment only. It intentionally does not parse `.env`, because that file may contain provider secrets. If `RAG_INDEX_NAMESPACE`, `INDEX_JOB_DB_PATH`, `CHAT_JOB_DB_PATH`, `GROQ_QUOTA_DB_PATH` or `RAG_FEEDBACK_DB_PATH` is defined only in `.env`, the CLI will show its default candidate path rather than the effective runtime path. Review those non-secret path settings manually before treating the inventory as exhaustive.
