@@ -3,7 +3,7 @@
 **Tracking issue:** [#201](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/201)  
 **Single umbrella PR:** [Phase 14.2: complete lifecycle acceptance matrix](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/pull/212)  
 **Branch:** `phase/14-2-final-acceptance-20261229`  
-**Status:** In progress — r2 and r4 live smokes are accepted baselines. A and D implementations are now added on the umbrella branch: real Chromium pending-tab-close isolation; browser-visible failure cases for disabled captions, generic unavailable and login-required private videos, exact timed-text route failure, missing transcript-panel control, incomplete transcript panel, bounded capture timeout, upload rejection, backend offline, and index-worker failure. These new changes are pending exact-head CI and local Windows execution. Candidate extension identity is version `1.5.28`, background build `phase14-2-final-acceptance-20261229-r2`. Keep A/D open until the new matrix is green on CI and Windows.
+**Status:** The implementation and A–D acceptance matrix have passed on implementation head `f04793de033f91d7b8d66ae4124aeab92e204563`: backend + Real Chromium CI, focused Windows browser/durable tests, Node safety tests, and the fresh r6 live EN/HI browser-to-real-index smoke. The runbook, tracker and roadmap are being reconciled on this same umbrella branch; the documentation-updated head needs its final CI run before PR readiness and Issue #201 closure. Candidate extension identity is version `1.5.28`, background build `phase14-2-final-acceptance-20261229-r2`.
 
 This document is the source of truth for the remaining Phase 14.2 work. All implementation, regression tests, corrections and documentation updates for Issue #201 stay in the single umbrella PR above. Do not open separate PRs for individual Phase 14.2 findings while that PR is open.
 
@@ -51,11 +51,45 @@ Report: `evaluation_reports/phase14_2_browser_lifecycle_smoke_20261229-130642_c0
 
 The r4 report closes fresh-namespace local EN/HI browser-to-real-index verification for this fixed smoke pair. It does not establish cross-video lifecycle behavior or the complete failure-UX matrix by itself.
 
+### Live r5 diagnostic — 2026-12-29
+
+Report: `evaluation_reports/phase14_2_browser_lifecycle_smoke_20261229-171958_ee55cb62.json`
+
+- English auto-generated `youtube_player_timedtext` case passed: 89 segments, `ready/create`, repeat `ready/reuse`, persisted files unchanged.
+- Hindi publisher-uploaded `youtube_transcript_panel` case failed during same-video two-tab navigation-away preparation with `TRANSCRIPT_PANEL_TRACK_MISMATCH`, before transcript upload. The r5 report lacked the detailed diagnostic payload needed to identify the failing internal validation check.
+- The English backend state was `ready`; Hindi remained `missing`. Both original staged files were restored and `stage_restore_pending=[]`.
+- Preserve r5 as a partial diagnostic, not acceptance evidence. Do not infer a root cause or reuse its namespace.
+
+### Live r6 smoke — 2026-12-30
+
+Report: `evaluation_reports/phase14_2_browser_lifecycle_smoke_20261230-090749_81a29916.json`  
+Namespace: `phase14-2-browser-lifecycle-20261229-r6`  
+Loaded extension: `1.5.28` / `phase14-2-final-acceptance-20261229-r2`.
+
+- `quality_passed=true`; 2 cases, 0 failures, no fatal error.
+- EN auto-generated player timed-text: 89 segments / 9 chunks, fingerprint `39d30e4a347ddffc882c3762efed539193dac2a5167ff69d33456ff33aec4ae3`, index `ready/create`, repeat `ready/reuse`.
+- HI publisher-uploaded transcript panel: 224 segments / 31 chunks, fingerprint `d6b007e9710ee6402a2009ef7716f3e3ae16d92d4f9de4c2cc92a8c85eacc451`, index `ready/create`, repeat `ready/reuse`.
+- The Hindi same-video two-tab case observed overlapping preparation; Tab A navigated away and Tab B independently completed. Both captured fingerprints matched their pre-run staged backup fingerprints.
+- Both repeat requests returned HTTP 200, persisted FAISS/index metadata files remained unchanged, backend terminal states were `ready`, and stage restore completed with `stage_restore_pending=[]`.
+- Backend logs confirmed HTTP 202 browser-caption uploads, SentenceTransformers model loading, FAISS persistence and matching durable-job fingerprints.
+
+This is fresh-namespace real local indexing evidence for the fixed EN/HI smoke pair, not universal YouTube compatibility or answer-quality evidence.
+
+### Current-head Windows verification — 2026-12-30
+
+On Windows / Python 3.14.7, implementation head `f04793de033f91d7b8d66ae4124aeab92e204563`:
+
+- Smoke-runner and related focused modules: **129 passed**, 8 warnings.
+- `tests/test_phase14_2_browser_lifecycle.py` + `tests/test_phase14_2_durable_lifecycle.py`: **25 passed**, 8 warnings. Playwright/Chromium tests executed successfully.
+- `tests/extension_index_flights.test.cjs` + `tests/phase14_2_safe_browser_failures.test.cjs`: **9 passed**, 0 failures.
+
+Warnings are the existing langchain-community and SlowAPI deprecations plus an SQLite ResourceWarning. No test failed.
+
 ### CI baseline after PR #211
 
 Main CI run [#52349498830](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52349498830) passed both the backend test job and the Real Chromium extension lifecycle job on merge commit `2f4e23d0388ec321bb9e3e8af078ed862d7ca55a`.
 
-PR #212 exact-source-head CI run [#52502050960](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52502050960) passed both the backend and Real Chromium jobs on code head `91b572290e94608b63eeba34cadcc9be18610d91`. Documentation-updated head `b2517fc7726e0ab9a570325c37ce8d6ec1d7a7c4` also passed both checks ([#52521844004](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52521844004), [#52521839035](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52521839035)). The A/D implementation and extension identity were subsequently changed; the final candidate head requires fresh CI and local Windows verification.
+PR #212 implementation-head CI passed both jobs on `f04793de033f91d7b8d66ae4124aeab92e204563`: Backend CI PR run [#52574965265](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52574965265) and push run [#52574961398](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52574961398). The backend job reported **1,831 passed, 1 skipped, 79 warnings**; the separate Real Chromium lifecycle job reported **15 passed, 8 warnings**. The documentation-updated head is receiving a separate final CI run.
 
 ## Remaining acceptance tracks
 
@@ -73,11 +107,11 @@ Required deterministic browser assertions:
 
 Also cover inverse navigation order and tab closure while pending where the harness can make the race deterministic.
 
-**Implementation added to PR #212:** `test_different_video_tabs_upload_only_their_own_transcript_identity` and `test_different_video_tab_navigation_does_not_poison_surviving_tab` launch the real unpacked extension in Chromium, use two distinct YouTube-origin fixtures with different captions and overlapping timed-text requests, and assert both exact FastAPI uploads, video IDs, route/track identity and independently recomputed fingerprints. They assert no server fallback. **Verified:** exact-source-head CI run #52502050960 and documentation-head CI runs #52521844004 / #52521839035 passed; the focused Windows lifecycle set passed 53 tests with the Playwright/Chromium cases executed. Live r4 additionally passed the same-video overlapping-preparation / Tab A navigation / Tab B completion path with real indexing. **Still pending:** explicit tab closure while a capture is pending.
+**Implementation added to PR #212:** `test_different_video_tabs_upload_only_their_own_transcript_identity` and `test_different_video_tab_navigation_does_not_poison_surviving_tab` launch the real unpacked extension in Chromium, use two distinct YouTube-origin fixtures with different captions and overlapping timed-text requests, and assert both exact FastAPI uploads, video IDs, route/track identity and independently recomputed fingerprints. They assert no server fallback. **Verified on implementation head `f04793de`:** Backend and Real Chromium CI passed; the focused Windows browser + durable lifecycle suite passed 25 tests with Playwright/Chromium executed. Live r4 additionally passed the same-video overlapping-preparation / Tab A navigation / Tab B completion path with real indexing. **Still pending:** explicit tab closure while a capture is pending.
 
 
 
-**New implementation on the current PR #212 branch (acceptance pending):** `test_closing_tab_during_pending_capture_does_not_poison_surviving_video_tab` launches the real unpacked extension in Chromium with two different video tabs. Tab A's timed-text response is delayed, Tab B starts its own capture, and Tab A is closed while its request is pending. The service worker's `chrome.tabs.onRemoved` handler marks every flight owned by Tab A (including distinct track-preference flights) cancelled, aborts its active upload/fallback request controller, resolves the pending promise, suppresses any response callback to the removed tab, and leaves Tab B's state untouched; `handleIndexPreparation` checks cancellation after awaited work and before upload. The Node regression verifies both preference flights are cancelled/aborted while Tab B remains active. The test asserts the two flights existed before close, exactly Tab B's flight remains immediately afterward, then waits beyond Tab A's original response delay and asserts exactly one upload belongs only to Tab B, its fingerprint is independently recomputed, no server fallback occurred, and both flight maps are empty. This complements the existing navigate-away and concurrent different-video tests. **Still required:** green exact-head CI and local Windows execution.
+**New implementation on the current PR #212 branch (acceptance pending):** `test_closing_tab_during_pending_capture_does_not_poison_surviving_video_tab` launches the real unpacked extension in Chromium with two different video tabs. Tab A's timed-text response is delayed, Tab B starts its own capture, and Tab A is closed while its request is pending. The service worker's `chrome.tabs.onRemoved` handler marks every flight owned by Tab A (including distinct track-preference flights) cancelled, aborts its active upload/fallback request controller, resolves the pending promise, suppresses any response callback to the removed tab, and leaves Tab B's state untouched; `handleIndexPreparation` checks cancellation after awaited work and before upload. The Node regression verifies both preference flights are cancelled/aborted while Tab B remains active. The test asserts the two flights existed before close, exactly Tab B's flight remains immediately afterward, then waits beyond Tab A's original response delay and asserts exactly one upload belongs only to Tab B, its fingerprint is independently recomputed, no server fallback occurred, and both flight maps are empty. This complements the existing navigate-away and concurrent different-video tests. **Verified:** the pending-tab-close regression passed exact-head CI and local Windows execution.
 
 ### B — Fingerprint and revision convergence
 
@@ -92,7 +126,7 @@ Required deterministic assertions:
 
 Retain the existing test proving the readiness compare-and-swap rejects a stale fingerprint. PR #212 also adds service-level tests for identical ready-revision reuse without restaging/dispatch and a changed ready browser revision queuing a rebuild, alongside SQLite active-job coalescing and in-flight worker reconciliation.
 
-**Implementation added to PR #212:** tests cover identical active fingerprint job coalescing, identical already-ready browser revisions returning without restage/requeue, a changed fingerprint after ready queueing a new rebuild, and worker reconciliation when a new browser revision arrives during a build. The existing stale-readiness compare-and-swap regression remains. **Verified:** exact-source-head CI run #52502050960 and local Windows full/focused suites passed; no additional race was exposed by these tests. r2 remains immutable.
+**Implementation added to PR #212:** tests cover identical active fingerprint job coalescing, identical already-ready browser revisions returning without restage/requeue, a changed fingerprint after ready queueing a new rebuild, and worker reconciliation when a new browser revision arrives during a build. The existing stale-readiness compare-and-swap regression remains. **Verified on implementation head `f04793de`:** Backend and Real Chromium CI passed; the focused Windows browser + durable lifecycle suite passed 25 tests. No additional race was exposed by these tests. r2 remains immutable.
 
 ### C — Durable interruption and restart
 
@@ -108,7 +142,7 @@ Required assertions:
 
 Where practical, exercise the real worker service using injected deterministic build boundaries. Keep Windows directory publication and recovery protections fail-closed. Do not delete original stage backups or index backup directories to make a test pass.
 
-**Implementation added to PR #212:** `test_killed_worker_process_recovers_same_sqlite_job_after_restart` kills the actual `_run_index_job` child process inside an injected worker-build boundary and verifies persisted SQLite lease recovery. A second parameterized subprocess regression kills the worker (1) inside a deterministic `embed_documents` boundary and (2) after actual FAISS `save_local` files plus metadata have validated in the staging directory but before the final publish rename. The replacement worker recovers the same job, re-embeds using deterministic test vectors, publishes a real FAISS directory, and verifies `ready`, valid index state and exact browser transcript fingerprint provenance. **Verified:** the three targeted subprocess recovery cases passed on local Windows; exact-source-head CI run #52502050960 also passed. The embedding vectors are test doubles, so this does not prove a process crash during the production Hugging Face model's own internal execution.
+**Implementation added to PR #212:** `test_killed_worker_process_recovers_same_sqlite_job_after_restart` kills the actual `_run_index_job` child process inside an injected worker-build boundary and verifies persisted SQLite lease recovery. A second parameterized subprocess regression kills the worker (1) inside a deterministic `embed_documents` boundary and (2) after actual FAISS `save_local` files plus metadata have validated in the staging directory but before the final publish rename. The replacement worker recovers the same job, re-embeds using deterministic test vectors, publishes a real FAISS directory, and verifies `ready`, valid index state and exact browser transcript fingerprint provenance. **Verified on implementation head `f04793de`:** all three targeted subprocess recovery cases passed on local Windows as part of the 25-test browser + durable lifecycle run; Backend CI also passed. The embedding vectors are test doubles, so this does not prove a process crash during the production Hugging Face model's own internal execution.
 
 ### D — Failure taxonomy and extension UX
 
@@ -136,7 +170,7 @@ Do not weaken the existing generic backend error redaction. Browser diagnostics 
 
 **Existing safe-error implementation:** `buildBrowserCaptureError` uses fixed public messages for known error codes, normalizes unknown codes, and retains structured diagnostics separately. The raw diagnostic JSON is not appended to user-visible errors. Node regressions cover paths, bearer credentials, raw provider responses, tracebacks, route errors, disabled captions, unavailable video and timeouts. The exact-language no-caption Chromium test continues to prove fail-closed behavior and no server fallback.
 
-**New A/D implementation on the current PR #212 branch (acceptance pending):** the extension now classifies a non-OK YouTube player playability status as `VIDEO_UNAVAILABLE`, recognizes the player's explicit `captionsDisabled` signal as `TRANSCRIPTS_DISABLED`, and bounds browser capture with a 75-second outer ceiling while retaining the shorter internal route/panel limits. This allows bounded panel discovery to complete without leaving a preparation flight pending forever. The content script now displays a validated stable `error_code` when the durable index worker reports `failed`. Real Chromium/FastAPI UI coverage exercises disabled captions, unavailable video, a 503 on the forced timed-text route (`REQUESTED_CAPTURE_METHOD_UNAVAILABLE`), a transcript-panel route that exposes no usable control (`NO_TRANSCRIPT_CONTROL`), an opened-but-empty transcript panel (`TRANSCRIPT_PANEL_INCOMPLETE`), and a forced browser capture timeout, backend upload rejection with a hostile diagnostic response, FastAPI offline, and a failed index-worker status (`INDEX_PREPARATION_FAILED`). Each case asserts the visible code/message is safe and exact-track failures perform neither a browser upload nor server-transcript fallback. The close-while-pending test is listed under A. **Still required:** exact-head CI and local Windows execution of the new Chromium matrix; do not close A or D before both pass.
+**A/D implementation and verification on PR #212 implementation head `f04793de` (passed):** the extension now classifies a non-OK YouTube player playability status as `VIDEO_UNAVAILABLE`, recognizes the player's explicit `captionsDisabled` signal as `TRANSCRIPTS_DISABLED`, and bounds browser capture with a 75-second outer ceiling while retaining the shorter internal route/panel limits. This allows bounded panel discovery to complete without leaving a preparation flight pending forever. The content script now displays a validated stable `error_code` when the durable index worker reports `failed`. Real Chromium/FastAPI UI coverage exercises disabled captions, unavailable video, a 503 on the forced timed-text route (`REQUESTED_CAPTURE_METHOD_UNAVAILABLE`), a transcript-panel route that exposes no usable control (`NO_TRANSCRIPT_CONTROL`), an opened-but-empty transcript panel (`TRANSCRIPT_PANEL_INCOMPLETE`), and a forced browser capture timeout, backend upload rejection with a hostile diagnostic response, FastAPI offline, and a failed index-worker status (`INDEX_PREPARATION_FAILED`). Each case asserts the visible code/message is safe and exact-track failures perform neither a browser upload nor server-transcript fallback. The close-while-pending test is listed under A. **Verified:** exact-head Backend + Real Chromium CI passed, and the 25-test local Windows browser + durable lifecycle suite passed with Playwright/Chromium executing the failure matrix and pending-tab-close test.
 
 ## Global guardrails
 
@@ -150,13 +184,13 @@ Do not weaken the existing generic backend error redaction. Browser diagnostics 
 
 ## Completion / closure checklist
 
-- [ ] A — Cross-video tab isolation passes deterministic Chromium/HTTP integration tests and local Windows execution.
-- [x] B — Identical reuse and changed-fingerprint convergence pass deterministic service/SQLite tests and exact-source-head CI.
-- [x] C — Abrupt worker-process interruption/restart and lease recovery pass; embedding/FAISS fault injection uses deterministic embedding doubles and is explicitly scoped as such.
-- [ ] D — Full failure-code and safe extension-UX matrix passes through browser/extension-visible states.
-- [ ] Full backend CI and real Chromium lifecycle CI pass on the final umbrella-PR head.
-- [x] Fresh-namespace local Windows live indexing verification passed on r4; report preserved and stage restoration completed.
-- [ ] Phase 14.2 runbook and roadmap reflect the final evidence and limitations.
+- [x] A — Cross-video and pending-tab-close isolation passed deterministic Chromium/HTTP integration tests, exact-head CI and local Windows execution.
+- [x] B — Identical reuse and changed-fingerprint convergence passed deterministic service/SQLite tests, exact-head CI and local Windows execution.
+- [x] C — Abrupt worker-process interruption/restart and lease recovery passed exact-head CI and local Windows execution; embedding/FAISS fault injection uses deterministic embedding doubles and is explicitly scoped as such.
+- [x] D — Browser-visible failure-code and safe extension-UX matrix passed exact-head CI and local Windows Playwright execution; Node error/redaction tests also passed.
+- [x] Backend CI and Real Chromium lifecycle CI passed on implementation head `f04793de`; documentation-updated-head CI remains the final integration check.
+- [x] Fresh-namespace local Windows live indexing verification passed on r6; report preserved, fingerprints matched and stage restoration completed.
+- [ ] Phase 14.2 runbook and roadmap reflect the final evidence and limitations (updated in the current closeout commit; verify updated-head CI).
 - [ ] Issue #201 is closed only after evidence review confirms all applicable criteria are met.
 
 A green deterministic CI suite alone does not substitute for real local embedding/FAISS or live browser evidence where those are specifically required.
