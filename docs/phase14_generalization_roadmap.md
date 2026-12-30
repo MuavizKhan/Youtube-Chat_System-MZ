@@ -157,7 +157,7 @@ The preceding r5 report, `evaluation_reports/phase14_2_browser_lifecycle_smoke_2
 - Browser + durable lifecycle modules: **25 passed**, including real Playwright/Chromium execution.
 - Node extension-flight and safe-browser-failure suites: **9 passed**.
 
-The documentation records r5 and r6 report lineage and the limits of each evidence set. PR #212 is eligible for merge only after Backend and Real Chromium CI pass on its current head and the final evidence review is complete. Issue #201 remains open until the umbrella PR is merged.
+The documentation records r5 and r6 report lineage and the limits of each evidence set. PR #212 was merged on 2026-12-30 as merge commit `843d2e0d8cc6b291132dcde080c2e78928ca0c0c`; Issue #201 is closed. The implementation and report limitations remain documented below.
 
 Keep browser acquisition, durable job processing, transcript provenance, persisted index integrity and RAG answer quality as separate evidence stages. The r6 smoke does not call /chat or evaluate generated answers. Preserve the Phase 14.1 corpus and all prior reports. Do not alter the accepted embedding model/chunk configuration, retrieval, prompting, generation or Phase 10.11/11 baselines. Urdu remains unverified; do not imply universal YouTube compatibility.
 
@@ -165,17 +165,22 @@ The [Phase 14.2 runbook](phase14_2_browser_lifecycle.md) and [final acceptance t
 
 ## Phase 14.3 — Production readiness
 
-**Queued; tracking issue [#202](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/202). Starts after Phase 14.2 lifecycle reliability is accepted.
+**Active; tracking issue [#202](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/202), single umbrella PR [#213](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/pull/213).** The initial audit is based on Phase 14.2 merge `843d2e0d8cc6b291132dcde080c2e78928ca0c0c`. The first PR revision records the data inventory/trust boundary, clarifies the current local-only deployment profile, makes the documented Docker port binding loopback-only, and adds the read-only metadata inventory CLI with regression tests. A follow-up adds opt-in immutable SQLite aggregate/lease summaries and active browser-stage/recovery filename correlation; this remains observational and does not enable cleanup. The current implementation also adds a local-only Docker Compose profile with loopback publishing, separate persistent volumes and an allowlisted Docker build context. Backup/restore and hosted security remain outstanding. Exact-head CI on `d6f30eddd4ff57cf8b96298846c9ecf81934669b` passed both Backend and Real Chromium jobs: Backend **1,852 passed, 1 skipped, 78 warnings** and Real Chromium **15 passed, 8 warnings** (PR run [#52763045542](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52763045542); push run [#52763037890](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52763037890)). The Backend skip is the Playwright module, run separately in Real Chromium. The logs retain non-fatal SQLite `ResourceWarning`s, including the open quota-pacer connection tracked separately by #207/#208. Windows Docker execution, retention approval, SQLite backup/restore, operations and a final deployment decision remain outstanding. Backend CI passed **1,840 tests (1 skipped)** and the separate Real Chromium job passed **15 tests** on implementation head `ed8eb425b5df7b2673c55532a3dabd3bef4c065b` (PR run [#52751347496](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52751347496); push run [#52751339058](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52751339058)). Phase 14.3 is not complete; Issue #202 remains open until the acceptance checklist passes.
 
-Review and implement, as separately scoped changes:
+The initial code review found durable SQLite index/chat jobs and provider quota coordination, CORS/TrustedHost/request-size/rate-limit controls, and a Manifest V3 extension configured for a local backend. It also found persistent transcript staging without an active automatic expiry path, user-content-bearing chat/feedback databases without retention, no API authentication or tenant ownership, and no restart-safe Docker volume/backup procedure. CORS and Host validation are not authentication. Shared/LAN/public deployment remains NO-GO until identity, authorization, storage isolation, HTTPS and abuse controls are implemented and tested.
 
-- bounded retention and cleanup for `data/browser_transcripts` and related temporary data;
-- privacy, data isolation, authentication, request limits, and safe logging for any shared deployment;
-- provider quota budgeting, queue fairness, durable-job recovery, and operational diagnostics;
-- extension installation/update flow, permissions, user-facing status, and recovery guidance;
-- deployment, monitoring, and rollback procedures.
+Execution order and acceptance gates are recorded in [the Phase 14.3 execution plan](phase14_3_execution_plan.md); the source-backed paths, sensitivity classes and proposed retention schedule are in [the data inventory and trust model](phase14_3_data_inventory_and_trust_model.md).
 
-A video with no available caption track cannot be processed by the current caption path. An audio-to-text fallback is a separate product/legal/privacy design decision; it must not be quietly implied by the phrase “any video”.
+Workstreams stay in the same umbrella PR unless a separate independently deployable/security-sensitive change requires its own review and rollback boundary:
+
+1. Data inventory and retention policy; dry-run inventory and safe cleanup.
+2. Privacy, authentication, authorization and per-user storage isolation.
+3. Queue admission, quota fairness, backpressure, stuck-job recovery and operational diagnostics.
+4. Extension packaging, least privilege, update/restart/rollback and credential lifecycle.
+5. Deployment topology, persistent volumes, health/readiness, metrics, logging, backup/restore and rollback exercise.
+6. Timestamped production-readiness report with explicit go/no-go per deployment profile.
+
+A video with no available caption track cannot be processed by the current caption path. An audio-to-text fallback is a separate product/privacy/legal decision and is not part of Phase 14.3.
 
 ## Change-control rules for all Phase 14 work
 
