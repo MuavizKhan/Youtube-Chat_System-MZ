@@ -19,22 +19,29 @@ Until authentication, authorization and storage ownership exist, the only suppor
 
 ### 14.3.1 — Data inventory, classification and retention
 
-**Current state:** Initial source-backed inventory is in [the data inventory and trust model](phase14_3_data_inventory_and_trust_model.md). The read-only CLI `scripts/phase14_3_storage_inventory.py` is implemented and tested. It reports metadata only, does not open databases/read contents/mutate files, skips external configured paths, and records SQLite WAL/SHM sidecars separately. It does not yet correlate active SQLite jobs/leases with staged files, so it is not a deletion-safety decision tool.
+**Current state:** Initial source-backed inventory is in [the data inventory and trust model](phase14_3_data_inventory_and_trust_model.md). The CLI `scripts/phase14_3_storage_inventory.py` has two explicit modes: default filesystem metadata-only mode (does not open SQLite) and opt-in `--inspect-sqlite` mode. The opt-in mode uses SQLite `mode=ro&immutable=1`, refuses to open a database when a WAL or rollback journal exists, verifies the main database signature before/after inspection, and queries only allowlisted status/lease/count columns. It never selects question, answer, transcript, comment, error-payload or credential columns. It correlates active browser-index rows to staged/recovery filenames using counts only. This remains observational evidence, not a deletion-safety decision tool or cleanup authorization.
 
-Run it from the repository root:
+Run the default filesystem-only inventory from the repository root:
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/phase14_3_storage_inventory.py
 ```
 
-The command writes JSON to stdout; it does not create an inventory report or change files. Use shell redirection only when deliberately saving a local inventory snapshot.
+For an optional safe SQLite metadata snapshot:
+
+```powershell
+.\.venv\Scripts\python.exe scripts/phase14_3_storage_inventory.py --inspect-sqlite
+```
+
+Both modes write JSON to stdout and do not create a report or mutate files. The SQLite mode opens only in immutable read-only URI mode, skips a DB when a WAL or rollback journal exists, and discards a snapshot if the main file or sidecars change during inspection. It summarizes safe status/lease aggregates and browser-stage filename matches by count only; it never selects question, answer, transcript, comment, error-message, or credential columns. A skipped/unstable/incomplete result is unknown, never proof that a file is unused. Use shell redirection only when deliberately saving a local inventory snapshot.
 
 **CI verification on initial Phase 14.3 implementation head `ed8eb425b5df7b2673c55532a3dabd3bef4c065b` (2026-12-30):** both PR run [#52751347496](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52751347496) and push run [#52751339058](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52751339058) passed. Backend suite: **1,840 passed, 1 skipped, 78 warnings**; separate Real Chromium lifecycle suite: **15 passed, 8 warnings**. The one backend skip is the Playwright module, which runs in the separate Chromium job.
 
 Remaining work:
 - Confirm proposed retention periods for browser transcript caches, chat jobs/results, feedback, provider quota state, operational logs and test profiles.
 - Define data-owner/source-of-truth and legal-hold semantics for each class.
-- Extend the read-only inventory with an optional SQLite read-only correlation pass for active index/chat jobs, worker leases and Phase 14.2 restore backups; prove it does not create/mutate DB sidecars or expose stored questions, answers or transcript content.
+- [x] Extend the inventory with opt-in immutable read-only SQLite summaries for index/chat jobs, quota reservations, feedback counts and active browser-stage/recovery filename correlation; regressions verify no WAL/journal access, no content-column disclosure, no external-path access, no database mutation and expired leases remain protected.
+- Review SQLite snapshot freshness on Windows with an active backend; WAL-backed databases intentionally report skipped until checkpointed. This snapshot remains observational and cannot authorize deletion.
 - Implement allowlisted cleanup with explicit root constraints, active-job/lease protection, report/baseline exclusion, dry-run default, JSON audit report and idempotent interruption recovery.
 - Test locked files, WAL sidecars, OneDrive/Cloud Files placeholders, symlinks/reparse points, concurrent workers and a second cleanup run.
 - Add a separate explicit user deletion workflow only after identity/ownership is defined.
@@ -125,7 +132,7 @@ A go decision for local single-user does not imply a go decision for multi-tenan
 ## Phase 14.3 acceptance checklist
 
 - [ ] Data inventory reviewed and retention schedule approved.
-- [x] Metadata-only read-only inventory CLI implemented and tested; active-job/lease correlation is still pending.
+- [x] Filesystem metadata inventory and opt-in immutable SQLite job/lease/quota/feedback summary with active browser-stage/recovery correlation implemented and regression-tested; this is not cleanup authorization.
 - [ ] Active-job/lease-aware dry-run cleanup inventory and safe cleanup tools implemented and tested.
 - [ ] Active-job, backup, WAL, accepted index and frozen-report protections tested.
 - [ ] Deployment trust model and threat model reviewed.

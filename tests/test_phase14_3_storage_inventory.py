@@ -119,6 +119,7 @@ def test_inventory_reports_sqlite_wal_and_shm_sidecars(tmp_path):
     database.write_bytes(b"main")
     Path(f"{database}-wal").write_bytes(b"wal")
     Path(f"{database}-shm").write_bytes(b"shm")
+    Path(f"{database}-journal").write_bytes(b"journal")
 
     inventory = build_inventory(project, environ={})
     roots = {root["name"]: root for root in inventory["roots"]}
@@ -128,7 +129,9 @@ def test_inventory_reports_sqlite_wal_and_shm_sidecars(tmp_path):
     assert roots["index_job_database_shm"]["state"] == "present"
     assert roots["index_job_database_wal"]["total_file_bytes"] == 3
     assert roots["index_job_database_shm"]["total_file_bytes"] == 3
+    assert roots["index_job_database_journal"]["state"] == "present"
     assert roots["chat_job_database_wal"]["state"] == "shared_path"
+    assert roots["chat_job_database_journal"]["state"] == "shared_path"
 
 
 
@@ -273,6 +276,10 @@ def _create_phase14_3_sqlite_fixture(database: Path, *, now: float = 1_900_000_0
         ("wxyzABC1234", "index-ready", "ready", "create", now, now),
     )
     connection.execute(
+        "INSERT INTO index_jobs VALUES (?, ?, ?, ?, NULL, 1, NULL, ?, ?, ?, ?, ?)",
+        ("123456789ab", "index-expired", "building", "rebuild", now, now, now - 10, "dead-worker", "c" * 64),
+    )
+    connection.execute(
         "INSERT INTO chat_jobs VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?)",
         ("chat-live", "fingerprint", "abcdefghijk", "QUESTION-SECRET-SENTINEL",
          '[{"role":"user","content":"HISTORY-SECRET-SENTINEL"}]',
@@ -333,9 +340,12 @@ def test_readonly_sqlite_summary_uses_only_safe_aggregates_without_mutation(tmp_
 
     assert inspection["state"] == "readable"
     assert inspection["snapshot_mode"] == "sqlite_immutable_read_only"
-    assert inspection["tables"]["index_jobs"]["row_count"] == 3
-    assert inspection["tables"]["index_jobs"]["active_job_count"] == 2
+    assert inspection["tables"]["index_jobs"]["row_count"] == 4
+    # Expired-but-not-yet-recovered building rows remain active/protected.
+    assert inspection["tables"]["index_jobs"]["active_job_count"] == 3
     assert inspection["tables"]["index_jobs"]["live_lease_count"] == 1
+    assert inspection["tables"]["index_jobs"]["expired_lease_count"] == 1
+    assert inspection["tables"]["index_jobs"]["active_browser_transcript_job_count"] == 3
     assert inspection["tables"]["chat_jobs"]["active_job_count"] == 1
     assert inspection["tables"]["chat_jobs"]["live_lease_count"] == 1
     assert inspection["tables"]["groq_token_reservations"]["live_reservation_count"] == 1
@@ -423,11 +433,11 @@ def test_sqlite_inspection_correlates_active_browser_jobs_with_stage_and_backup_
     index_root = next(root for root in inventory["roots"] if root["name"] == "index_job_database")
     correlation = index_root["active_browser_job_correlation"]
     assert correlation["state"] == "complete"
-    assert correlation["active_browser_index_job_count"] == 2
+    assert correlation["active_browser_index_job_count"] == 3
     assert correlation["matching_staged_transcript_count"] == 1
     assert correlation["matching_recovery_backup_count"] == 1
     assert correlation["matching_any_stage_or_backup_count"] == 2
-    assert correlation["missing_stage_or_backup_count"] == 0
+    assert correlation["missing_stage_or_backup_count"] == 1
 
 
 def test_sqlite_inspection_reports_schema_mismatch_without_reading_rows(tmp_path):

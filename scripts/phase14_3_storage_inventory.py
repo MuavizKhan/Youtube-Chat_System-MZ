@@ -1,7 +1,9 @@
 """Read-only inventory of known local YouTube Chat System data roots.
 
-The command reports filesystem metadata only. It never reads file contents,
-opens databases, follows symlinks/reparse points, or mutates the filesystem.
+Default mode reports filesystem metadata only and does not open SQLite.
+Optional --inspect-sqlite mode reads allowlisted aggregate state from immutable
+read-only SQLite snapshots, skipping uncheckpointed or unsafe sidecars. Neither
+mode follows symlinks/reparse points or mutates the filesystem.
 """
 from __future__ import annotations
 
@@ -203,7 +205,7 @@ def _known_roots(
         }
     ]
     for database_root in database_roots:
-        for suffix, label in (("-wal", "wal"), ("-shm", "shm")):
+        for suffix, label in (("-wal", "wal"), ("-shm", "shm"), ("-journal", "journal")):
             roots.append(
                 {
                     "name": f'{database_root["name"]}_{label}',

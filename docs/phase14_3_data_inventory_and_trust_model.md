@@ -149,17 +149,19 @@ Run it from the repository root:
 .\\.venv\\Scripts\\python.exe scripts/phase14_3_storage_inventory.py
 ```
 
-The script writes JSON to stdout. It does not create a report, open SQLite databases, read file contents, change timestamps, delete files or mutate the filesystem. It inventories a fixed allowlist of application roots, reports file names/sizes/modified times and aggregate totals, enumerates SQLite main/WAL/SHM files separately, deduplicates paths shared by index/chat stores, and records whether a path is missing, external or skipped.
+The default script mode writes JSON to stdout and does not open SQLite. The optional --inspect-sqlite mode opens only stable, checkpointed databases through immutable read-only SQLite URIs, queries allowlisted aggregate state columns, and never changes the database or filesystem. It inventories a fixed allowlist of application roots, reports file names/sizes/modified times and aggregate totals, enumerates SQLite main/WAL/SHM files separately, deduplicates paths shared by index/chat stores, and records whether a path is missing, external or skipped.
 
 Safety limits:
 - It never follows POSIX symlinks or Windows reparse points.
 - It does not scan configured database paths outside the repository root; those appear as `external_path_not_scanned` without revealing the absolute path.
 - Each root is capped by `--max-entries-per-root` (default 20,000); truncated roots are flagged.
 - It does not print file contents or environment-variable values. File names can include video IDs, so treat saved inventory JSON as local operational metadata.
-- It is an inventory only, not a cleanup tool. It does not correlate live SQLite job/lease state yet and must not be used as evidence that a file is safe to delete.
+- It is an inventory only, not a cleanup tool. The opt-in SQLite pass is a point-in-time aggregate and filename correlation; an unavailable, WAL-skipped, unstable, schema-mismatched or truncated result is unknown. It must never be used by itself as proof that a file is safe to delete.
 
 The inventory tool is tested for no-content disclosure, no mutation, default/namespaced DB paths, index/chat shared-path behavior, external-path exclusion, symlink refusal, entry-limit truncation and SQLite sidecar discovery.
 
 **Verified by CI on implementation head `ed8eb425b5df7b2673c55532a3dabd3bef4c065b`:** nine inventory regressions passed as part of 1,840 backend tests; the separate Real Chromium lifecycle job passed all 15 tests. PR run [#52751347496](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52751347496), push run [#52751339058](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52751339058).
 
 The inventory script uses path overrides present in the current process environment only. It intentionally does not parse `.env`, because that file may contain provider secrets. If `RAG_INDEX_NAMESPACE`, `INDEX_JOB_DB_PATH`, `CHAT_JOB_DB_PATH`, `GROQ_QUOTA_DB_PATH` or `RAG_FEEDBACK_DB_PATH` is defined only in `.env`, the CLI will show its default candidate path rather than the effective runtime path. Review those non-secret path settings manually before treating the inventory as exhaustive.
+
+The optional SQLite snapshot uses immutable read-only mode and skips a database whenever its WAL or rollback-journal sidecar is present or unsafe. It checks the database main-file signature and sidecar state before/after the query; a changed snapshot is discarded. It reports only status counts, lease counts, reservation counts, feedback context-sharing counts and aggregate active browser-job-to-stage/backup matches. Expired-but-not-yet-recovered index jobs remain active/protected. It does not select questions, answers, conversation history, transcript text, feedback comments, error messages, provider model names or credentials.
