@@ -288,7 +288,7 @@ def _scan_root(
         result["file_count"] = 1
         result["total_file_bytes"] = int(root_metadata.st_size)
         files_mtime.append(root_metadata.st_mtime)
-        append_entry(Path(display_path).name, root_metadata, "file")
+        append_entry(Path(display_path), root_metadata, "file")
     elif not stat.S_ISDIR(root_metadata.st_mode):
         result["state"] = "unsupported_root_type"
         return result
