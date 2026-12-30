@@ -3,7 +3,7 @@
 **Tracking issue:** [#202](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/202)  
 **Umbrella PR:** `phase/14-3-production-readiness-20261230`  
 **Baseline:** Phase 14.2 merge `843d2e0d8cc6b291132dcde080c2e78928ca0c0c`  
-**Status:** Active. Initial discovery, trust-boundary decision and local Docker binding hardening are included in the first PR revision. The phase is not complete and Issue #202 must remain open.
+**Status:** Active. Source-backed inventory, immutable read-only SQLite summaries, and the local single-user Docker Compose profile are implemented on the current branch. Backend and Real Chromium CI passed on `a484ca0c934efb2596338706de669925c436b3c4`; Windows Compose execution, retention approval, backup/restore, operations and final deployment go/no-go remain. Issue #202 must remain open.
 
 ## Objective
 
@@ -37,11 +37,14 @@ Both modes write JSON to stdout and do not create a report or mutate files. The 
 
 **CI verification on initial Phase 14.3 implementation head `ed8eb425b5df7b2673c55532a3dabd3bef4c065b` (2026-12-30):** both PR run [#52751347496](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52751347496) and push run [#52751339058](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52751339058) passed. Backend suite: **1,840 passed, 1 skipped, 78 warnings**; separate Real Chromium lifecycle suite: **15 passed, 8 warnings**. The one backend skip is the Playwright module, which runs in the separate Chromium job.
 
+**Current exact-head CI (`a484ca0c934efb2596338706de669925c436b3c4`, 2026-12-30):** PR run [#52760441475](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52760441475) and push run [#52760433740](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/actions/runs/52760433740) passed both jobs. Backend: **1,852 passed, 1 skipped, 78 warnings**; Real Chromium: **15 passed, 8 warnings**. The backend run includes 18 `test_phase14_3_storage_inventory.py` cases and three `test_phase14_3_deployment_config.py` cases. The Playwright browser module is skipped only in the backend job and is executed in the separate Real Chromium job.
+
 Remaining work:
 - Confirm proposed retention periods for browser transcript caches, chat jobs/results, feedback, provider quota state, operational logs and test profiles.
 - Define data-owner/source-of-truth and legal-hold semantics for each class.
 - [x] Extend the inventory with opt-in immutable read-only SQLite summaries for index/chat jobs, quota reservations, feedback counts and active browser-stage/recovery filename correlation; regressions verify no WAL/journal access, no content-column disclosure, no external-path access, no database mutation and expired leases remain protected.
-- Review SQLite snapshot freshness on Windows with an active backend; WAL-backed databases intentionally report skipped until checkpointed. This snapshot remains observational and cannot authorize deletion. A filesystem correlation containing symlink/reparse entries, access warnings or truncation is incomplete and must leave missing-file counts unknown.
+- [ ] Verify the optional SQLite snapshot on Windows with the backend stopped/checkpointed; active WAL/SHM/journal databases must continue to report skipped. Preserve skipped/incomplete output as unknown, not deletion evidence.
+- [ ] Run `docker compose config --quiet` and the local named-volume restart exercise on Windows; the static tests do not replace Docker Desktop execution. A filesystem correlation containing symlink/reparse entries, access warnings or truncation is incomplete and must leave missing-file counts unknown.
 - Implement allowlisted cleanup with explicit root constraints, active-job/lease protection, report/baseline exclusion, dry-run default, JSON audit report and idempotent interruption recovery.
 - Test locked files, WAL sidecars, OneDrive/Cloud Files placeholders, symlinks/reparse points, concurrent workers and a second cleanup run.
 - Add a separate explicit user deletion workflow only after identity/ownership is defined.
