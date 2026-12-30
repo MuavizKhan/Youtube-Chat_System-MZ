@@ -165,17 +165,22 @@ The [Phase 14.2 runbook](phase14_2_browser_lifecycle.md) and [final acceptance t
 
 ## Phase 14.3 — Production readiness
 
-**Queued; tracking issue [#202](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/202). Starts after Phase 14.2 lifecycle reliability is accepted.
+**Active; tracking issue [#202](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/issues/202), single umbrella PR [#213](https://github.com/MuavizKhan/Youtube-Chat_System-MZ/pull/213).** The initial audit is based on Phase 14.2 merge `843d2e0d8cc6b291132dcde080c2e78928ca0c0c`. The first PR revision records the data inventory/trust boundary, clarifies the current local-only deployment profile, and makes the documented Docker port binding loopback-only. Phase 14.3 is not complete; Issue #202 remains open until the acceptance checklist passes.
 
-Review and implement, as separately scoped changes:
+The initial code review found durable SQLite index/chat jobs and provider quota coordination, CORS/TrustedHost/request-size/rate-limit controls, and a Manifest V3 extension configured for a local backend. It also found persistent transcript staging without an active automatic expiry path, user-content-bearing chat/feedback databases without retention, no API authentication or tenant ownership, and no restart-safe Docker volume/backup procedure. CORS and Host validation are not authentication. Shared/LAN/public deployment remains NO-GO until identity, authorization, storage isolation, HTTPS and abuse controls are implemented and tested.
 
-- bounded retention and cleanup for `data/browser_transcripts` and related temporary data;
-- privacy, data isolation, authentication, request limits, and safe logging for any shared deployment;
-- provider quota budgeting, queue fairness, durable-job recovery, and operational diagnostics;
-- extension installation/update flow, permissions, user-facing status, and recovery guidance;
-- deployment, monitoring, and rollback procedures.
+Execution order and acceptance gates are recorded in [the Phase 14.3 execution plan](phase14_3_execution_plan.md); the source-backed paths, sensitivity classes and proposed retention schedule are in [the data inventory and trust model](phase14_3_data_inventory_and_trust_model.md).
 
-A video with no available caption track cannot be processed by the current caption path. An audio-to-text fallback is a separate product/legal/privacy design decision; it must not be quietly implied by the phrase “any video”.
+Workstreams stay in the same umbrella PR unless a separate independently deployable/security-sensitive change requires its own review and rollback boundary:
+
+1. Data inventory and retention policy; dry-run inventory and safe cleanup.
+2. Privacy, authentication, authorization and per-user storage isolation.
+3. Queue admission, quota fairness, backpressure, stuck-job recovery and operational diagnostics.
+4. Extension packaging, least privilege, update/restart/rollback and credential lifecycle.
+5. Deployment topology, persistent volumes, health/readiness, metrics, logging, backup/restore and rollback exercise.
+6. Timestamped production-readiness report with explicit go/no-go per deployment profile.
+
+A video with no available caption track cannot be processed by the current caption path. An audio-to-text fallback is a separate product/privacy/legal decision and is not part of Phase 14.3.
 
 ## Change-control rules for all Phase 14 work
 

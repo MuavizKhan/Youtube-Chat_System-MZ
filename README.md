@@ -129,7 +129,7 @@ Chat requires the index to be ready. If preparation is queued or running, the AP
 
 The extension first reads caption tracks exposed by the active YouTube player in the user's browser. It sends timestamped caption segments to the local backend, where the existing indexing pipeline creates the same FAISS index used by chat. This avoids relying exclusively on the backend machine's IP for YouTube transcript requests. If browser caption extraction is unavailable, the backend transcript library remains a fallback. A backend IP block is reported distinctly rather than being mislabeled as a video with no captions. The official YouTube Data API caption download methods require OAuth authorization with permission to edit the video, so they are not a general transcript API for arbitrary public videos.
 
-Browser-staged caption files are temporary local inputs under the data/browser_transcripts directory and are ignored by Git. Browser uploads are bounded separately from normal chat/feedback request bodies (16 MiB, 100,000 segments, and 1.5 million caption characters). Videos that are private, unavailable, blocked in the user's browser, or have no usable caption track still need an audio-transcription fallback; this caption-ingestion path does not claim to solve those cases automatically.
+Browser-staged caption files are persistent local cache entries under `data/browser_transcripts/` and are ignored by Git. The current backend does not apply an automatic expiry policy; the explicit discard helper is not part of the normal successful indexing path. Treat these files as transcript content and preserve them while a job/retry/recovery may need them. Browser uploads are bounded separately from normal chat/feedback request bodies (16 MiB, 100,000 segments, and 1.5 million caption characters). Videos that are private, unavailable, blocked in the user's browser, or have no usable caption track still need an audio-transcription fallback; this caption-ingestion path does not claim to solve those cases automatically.
 
 ## Transcript language selection and verification
 
@@ -210,10 +210,12 @@ Phase 7 adds a single-instance Docker baseline:
 
 ```powershell
 docker build -t youtube-video-chat-backend .
-docker run --rm -p 8000:8000 --env-file .env youtube-video-chat-backend
+docker run --rm -p 127.0.0.1:8000:8000 --env-file .env youtube-video-chat-backend
 ```
 
-The image does not contain secrets, SQLite state, or FAISS indexes. Persist the backend's vector-store directory and job database outside the container for any restart-safe deployment.
+**Keep the host-side `127.0.0.1` binding.** The container listens on its internal interface for Docker networking, but this example publishes the unauthenticated development API only on the host loopback interface. Do not change this to `-p 8000:8000` or expose the port to a LAN/public interface.
+
+The image does not contain secrets, SQLite state, or FAISS indexes. The example above is a local development run, not a restart-safe or production deployment. Persist the backend's vector-store directory, browser transcript staging, index/chat/feedback/quota databases and their WAL state outside the container before relying on container recreation. A safe SQLite backup/restore procedure is a Phase 14.3 acceptance item.
 
 ## Phase 8: RAG quality and source UX
 
@@ -487,12 +489,14 @@ CI checks dependency consistency, compiles the Python source, validates Chrome e
 
 ## Current operational boundaries
 
+See the [Phase 14.3 data inventory and trust model](docs/phase14_3_data_inventory_and_trust_model.md) and [execution plan](docs/phase14_3_execution_plan.md) for the source-backed storage inventory, current local-only trust boundary and production-readiness acceptance gates.
+
 - FAISS indexes are stored on local disk under the backend vector-store directory.
 - Durable index jobs are stored in SQLite and coordinate multiple FastAPI workers that share the same filesystem.
 - The worker lease, SQLite database, and FAISS directory must all be on shared persistent storage for multi-worker safety.
 - Job IDs are diagnostic/request-tracing identifiers; readiness remains keyed by video ID so the extension can safely recover from navigation and repeated requests. Separate containers need an external database and shared object/storage layer before this design can span instances.
 - Index preparation is asynchronous from the HTTP client's perspective. Long-running distributed queues, cancellation, autoscaling, external job brokers, and cross-container storage are deployment architecture work.
-- The extension currently targets local development. A public release still needs a hosted HTTPS backend, production CORS/host-permission settings, authentication/abuse controls, privacy disclosures, and end-to-end release validation.
+- The extension currently targets local development at `http://127.0.0.1:8000`. The API has no authentication or authorization and no tenant/user storage boundary; this is a single-user local trust model only. CORS is not authentication, and TrustedHostMiddleware only validates the Host header. Do not expose this API to a LAN, shared network or public internet.
 - Clickable source timestamps currently seek the in-page YouTube player. A stronger full-view timestamp deep-link experience remains a planned UX phase.
 
 ## Project quality policy
