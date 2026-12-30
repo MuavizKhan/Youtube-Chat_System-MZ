@@ -168,12 +168,13 @@ def test_scan_root_enumerates_incrementally_until_entry_limit(tmp_path, monkeypa
 
     class BoundedScanner:
         def __init__(self, entries):
-            self.entries = iter(entries)
+            self.entries = entries
 
         def __enter__(self):
             return self
 
         def __exit__(self, *_args):
+            self.entries.close()
             return False
 
         def __iter__(self):
