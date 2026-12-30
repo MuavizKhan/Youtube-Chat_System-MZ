@@ -90,7 +90,7 @@ The loopback address reduces network exposure when the host process is bound/pub
 
 ## 4. Proposed retention classes — pending approval and implementation
 
-The following values are **proposals for review**, not current behavior and not yet an authorization to delete data.
+The following values are **proposals for review**, not current behavior and not yet an authorization to delete data. The read-only inventory CLI reports filesystem metadata but deliberately does not yet determine whether a durable SQLite job or recovery lease still references each file; that correlation is a remaining prerequisite for cleanup.
 
 | Data class | Proposed starting point | Mandatory preservation rule |
 |---|---:|---|
@@ -138,3 +138,24 @@ The first safe implementation gate is limited to the local trust boundary and in
 4. Add a Phase 14.3 execution plan and keep Issue #202 open until all acceptance criteria are implemented, tested and reviewed.
 
 Do **not** implement global deletion, multi-tenant claims, or public deployment as part of the inventory-only gate.
+
+## 8. Read-only inventory command
+
+A read-only metadata inventory is available at `scripts/phase14_3_storage_inventory.py`.
+
+Run it from the repository root:
+
+```powershell
+.\\.venv\\Scripts\\python.exe scripts/phase14_3_storage_inventory.py
+```
+
+The script writes JSON to stdout. It does not create a report, open SQLite databases, read file contents, change timestamps, delete files or mutate the filesystem. It inventories a fixed allowlist of application roots, reports file names/sizes/modified times and aggregate totals, enumerates SQLite main/WAL/SHM files separately, deduplicates paths shared by index/chat stores, and records whether a path is missing, external or skipped.
+
+Safety limits:
+- It never follows POSIX symlinks or Windows reparse points.
+- It does not scan configured database paths outside the repository root; those appear as `external_path_not_scanned` without revealing the absolute path.
+- Each root is capped by `--max-entries-per-root` (default 20,000); truncated roots are flagged.
+- It does not print file contents or environment-variable values. File names can include video IDs, so treat saved inventory JSON as local operational metadata.
+- It is an inventory only, not a cleanup tool. It does not correlate live SQLite job/lease state yet and must not be used as evidence that a file is safe to delete.
+
+The inventory tool is tested for no-content disclosure, no mutation, default/namespaced DB paths, index/chat shared-path behavior, external-path exclusion, symlink refusal, entry-limit truncation and SQLite sidecar discovery.

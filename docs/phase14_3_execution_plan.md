@@ -19,12 +19,12 @@ Until authentication, authorization and storage ownership exist, the only suppor
 
 ### 14.3.1 — Data inventory, classification and retention
 
-**Current state:** Initial source-backed inventory is in [the data inventory and trust model](phase14_3_data_inventory_and_trust_model.md). A read-only CLI inventory is implemented at `scripts/phase14_3_storage_inventory.py`; it reports metadata only, does not open databases/read contents/mutate files, skips external configured paths, and records SQLite WAL/SHM sidecars separately. Tests cover content redaction, shared/namespaced DB paths, external-path exclusion, symlink refusal and entry-limit truncation.
+**Current state:** Initial source-backed inventory is in [the data inventory and trust model](phase14_3_data_inventory_and_trust_model.md). The read-only CLI `scripts/phase14_3_storage_inventory.py` is implemented and tested. It reports metadata only, does not open databases/read contents/mutate files, skips external configured paths, and records SQLite WAL/SHM sidecars separately. It does not yet correlate active SQLite jobs/leases with staged files, so it is not a deletion-safety decision tool.
 
 Run it from the repository root:
 
 ```powershell
-.\\.venv\\Scripts\\python.exe scripts/phase14_3_storage_inventory.py
+.\.venv\Scripts\python.exe scripts/phase14_3_storage_inventory.py
 ```
 
 The command writes JSON to stdout; it does not create an inventory report or change files. Use shell redirection only when deliberately saving a local inventory snapshot.
@@ -32,7 +32,7 @@ The command writes JSON to stdout; it does not create an inventory report or cha
 Remaining work:
 - Confirm proposed retention periods for browser transcript caches, chat jobs/results, feedback, provider quota state, operational logs and test profiles.
 - Define data-owner/source-of-truth and legal-hold semantics for each class.
-- Implement a dry-run inventory tool that reports paths, size, timestamps, namespace and active-job references without reading or printing transcript/secret contents.
+- Extend the read-only inventory with an optional SQLite read-only correlation pass for active index/chat jobs, worker leases and Phase 14.2 restore backups; prove it does not create/mutate DB sidecars or expose stored questions, answers or transcript content.
 - Implement allowlisted cleanup with explicit root constraints, active-job/lease protection, report/baseline exclusion, dry-run default, JSON audit report and idempotent interruption recovery.
 - Test locked files, WAL sidecars, OneDrive/Cloud Files placeholders, symlinks/reparse points, concurrent workers and a second cleanup run.
 - Add a separate explicit user deletion workflow only after identity/ownership is defined.
@@ -123,7 +123,8 @@ A go decision for local single-user does not imply a go decision for multi-tenan
 ## Phase 14.3 acceptance checklist
 
 - [ ] Data inventory reviewed and retention schedule approved.
-- [ ] Dry-run inventory and safe cleanup tools implemented and tested.
+- [x] Metadata-only read-only inventory CLI implemented and tested; active-job/lease correlation is still pending.
+- [ ] Active-job/lease-aware dry-run cleanup inventory and safe cleanup tools implemented and tested.
 - [ ] Active-job, backup, WAL, accepted index and frozen-report protections tested.
 - [ ] Deployment trust model and threat model reviewed.
 - [ ] Authentication and authorization implemented for the selected shared/hosted profile.
