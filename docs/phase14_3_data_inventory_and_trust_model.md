@@ -156,7 +156,7 @@ Safety limits:
 - It does not scan configured database paths outside the repository root; those appear as `external_path_not_scanned` without revealing the absolute path.
 - Each root is capped by `--max-entries-per-root` (default 20,000); truncated roots are flagged.
 - It does not print file contents or environment-variable values. File names can include video IDs, so treat saved inventory JSON as local operational metadata.
-- It is an inventory only, not a cleanup tool. The opt-in SQLite pass is a point-in-time aggregate and filename correlation; an unavailable, WAL-skipped, unstable, schema-mismatched or truncated result is unknown. It must never be used by itself as proof that a file is safe to delete.
+- It is an inventory only, not a cleanup tool. The opt-in SQLite pass is a point-in-time aggregate and filename correlation; an unavailable, WAL-skipped, unstable, schema-mismatched or truncated result is unknown. It must never be used by itself as proof that a file is safe to delete. A symlink/reparse entry or filesystem access warning also makes the correlation incomplete and suppresses missing-file counts.
 
 The inventory tool is tested for no-content disclosure, no mutation, default/namespaced DB paths, index/chat shared-path behavior, external-path exclusion, symlink refusal, entry-limit truncation and SQLite sidecar discovery.
 

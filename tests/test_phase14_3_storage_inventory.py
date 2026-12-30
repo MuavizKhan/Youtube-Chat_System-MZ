@@ -480,3 +480,34 @@ def test_sqlite_inspection_marks_missing_stage_count_unknown_when_filesystem_sca
     assert correlation["missing_stage_or_backup_count"] is None
     assert correlation["filesystem_scan_truncated"] is True
 
+
+
+def test_active_browser_job_correlation_is_incomplete_when_a_stage_entry_is_a_symlink(tmp_path):
+    project = tmp_path / "project"
+    database = project / "Backend" / "rag_system" / "index_jobs.sqlite3"
+    _create_phase14_3_sqlite_fixture(database)
+    staging = project / "data" / "browser_transcripts"
+    staging.mkdir(parents=True)
+    (staging / "abcdefghijk.json").write_text("not-read", encoding="utf-8")
+    outside = project / "outside"
+    outside.mkdir()
+    target = outside / "payload.json"
+    target.write_text("not-read", encoding="utf-8")
+    link = staging / "123456789ab.json"
+    try:
+        link.symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlink creation is unavailable in this environment.")
+
+    inventory = build_inventory(
+        project,
+        environ={},
+        inspect_sqlite=True,
+        now_epoch=1_900_000_000.0,
+    )
+    index_root = next(root for root in inventory["roots"] if root["name"] == "index_job_database")
+    correlation = index_root["active_browser_job_correlation"]
+    assert correlation["state"] == "incomplete"
+    assert correlation["filesystem_skipped_link_count"] == 1
+    assert correlation["missing_stage_or_backup_count"] is None
+

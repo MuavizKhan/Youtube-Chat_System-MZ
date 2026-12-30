@@ -41,7 +41,7 @@ Remaining work:
 - Confirm proposed retention periods for browser transcript caches, chat jobs/results, feedback, provider quota state, operational logs and test profiles.
 - Define data-owner/source-of-truth and legal-hold semantics for each class.
 - [x] Extend the inventory with opt-in immutable read-only SQLite summaries for index/chat jobs, quota reservations, feedback counts and active browser-stage/recovery filename correlation; regressions verify no WAL/journal access, no content-column disclosure, no external-path access, no database mutation and expired leases remain protected.
-- Review SQLite snapshot freshness on Windows with an active backend; WAL-backed databases intentionally report skipped until checkpointed. This snapshot remains observational and cannot authorize deletion.
+- Review SQLite snapshot freshness on Windows with an active backend; WAL-backed databases intentionally report skipped until checkpointed. This snapshot remains observational and cannot authorize deletion. A filesystem correlation containing symlink/reparse entries, access warnings or truncation is incomplete and must leave missing-file counts unknown.
 - Implement allowlisted cleanup with explicit root constraints, active-job/lease protection, report/baseline exclusion, dry-run default, JSON audit report and idempotent interruption recovery.
 - Test locked files, WAL sidecars, OneDrive/Cloud Files placeholders, symlinks/reparse points, concurrent workers and a second cleanup run.
 - Add a separate explicit user deletion workflow only after identity/ownership is defined.

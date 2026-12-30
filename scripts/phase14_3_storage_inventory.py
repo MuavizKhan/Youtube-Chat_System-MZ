@@ -651,11 +651,13 @@ def _inspect_sqlite_database(
         if connection is not None:
             connection.close()
 
+    path_unsafe_after = _has_reparse_or_symlink_component(project_root, database_path)
     after = _stat_signature(database_path)
     wal_after = _sidecar_state(database_path, "-wal")
     journal_after = _sidecar_state(database_path, "-journal")
     if (
-        after is None
+        path_unsafe_after
+        or after is None
         or before != after
         or wal_after != "missing"
         or journal_after != "missing"
@@ -710,7 +712,12 @@ def _correlate_active_browser_jobs(
             stage_files.add(video_id)
 
     available = stage_files | recovery_files
-    complete = not transcript_root.get("truncated", False) and not transcript_root.get("warnings")
+    skipped_links = int(transcript_root.get("symlink_or_reparse_count", 0))
+    complete = (
+        not transcript_root.get("truncated", False)
+        and not transcript_root.get("warnings")
+        and skipped_links == 0
+    )
     matches = active_video_ids & available
     return {
         "state": "complete" if complete else "incomplete",
@@ -722,6 +729,7 @@ def _correlate_active_browser_jobs(
             len(active_video_ids - available) if complete else None
         ),
         "filesystem_scan_truncated": bool(transcript_root.get("truncated", False)),
+        "filesystem_skipped_link_count": skipped_links,
     }
 
 
