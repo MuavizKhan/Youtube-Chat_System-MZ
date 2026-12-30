@@ -45,15 +45,15 @@ def _has_reparse_or_symlink_component(project_root: Path, candidate: Path) -> bo
     except ValueError:
         return True
 
+    components = [root]
     current = root
-    components = (Path("."), *relative.parents[::-1][:-1], *relative.parts)
+    for part in relative.parts:
+        current = current / part
+        components.append(current)
+
     # Walk from project root to the target, checking each existing component
     # without following the final component of that lstat call.
-    for component in components:
-        if str(component) in {"", "."}:
-            probe = current
-        else:
-            probe = current / component
+    for probe in components:
         try:
             metadata = probe.lstat()
         except FileNotFoundError:
@@ -62,7 +62,6 @@ def _has_reparse_or_symlink_component(project_root: Path, candidate: Path) -> bo
             return True
         if _is_reparse_or_symlink(metadata):
             return True
-        current = probe
     return False
 
 
@@ -298,9 +297,16 @@ def _scan_root(
         while pending:
             directory, display_directory, depth = pending.pop()
             if _has_reparse_or_symlink_component(project_root, directory):
+                # The path or one of its parents changed to a reparse point
+                # after discovery. Do not open or enumerate it.
                 result["symlink_or_reparse_count"] += 1
-                append_entry(display_directory, directory.lstat(), "symlink_or_reparse")
                 result["entry_count"] += 1
+                result["warnings"].append(
+                    {
+                        "path": display_directory.as_posix(),
+                        "error_type": "reparse_or_symlink_ancestor",
+                    }
+                )
                 continue
 
             try:
@@ -312,39 +318,39 @@ def _scan_root(
                             break
 
                         entries_seen += 1
-                relative = display_directory / child.name
-                try:
-                    metadata = child.stat(follow_symlinks=False)
-                except OSError as error:
-                    result["warnings"].append(
-                        {"path": relative.as_posix(), "error_type": type(error).__name__}
-                    )
-                    continue
+                        relative = display_directory / child.name
+                        try:
+                            metadata = child.stat(follow_symlinks=False)
+                        except OSError as error:
+                            result["warnings"].append(
+                                {"path": relative.as_posix(), "error_type": type(error).__name__}
+                            )
+                            continue
 
-                if _is_reparse_or_symlink(metadata):
-                    result["symlink_or_reparse_count"] += 1
-                    append_entry(relative, metadata, "symlink_or_reparse")
-                    result["entry_count"] += 1
-                    continue
+                        if _is_reparse_or_symlink(metadata):
+                            result["symlink_or_reparse_count"] += 1
+                            append_entry(relative, metadata, "symlink_or_reparse")
+                            result["entry_count"] += 1
+                            continue
 
-                if stat.S_ISDIR(metadata.st_mode):
-                    result["directory_count"] += 1
-                    result["entry_count"] += 1
-                    append_entry(relative, metadata, "directory")
-                    if depth < 32:
-                        pending.append((Path(child.path), relative, depth + 1))
-                    else:
-                        result["warnings"].append(
-                            {"path": relative.as_posix(), "error_type": "max_depth_reached"}
-                        )
-                    continue
+                        if stat.S_ISDIR(metadata.st_mode):
+                            result["directory_count"] += 1
+                            result["entry_count"] += 1
+                            append_entry(relative, metadata, "directory")
+                            if depth < 32:
+                                pending.append((Path(child.path), relative, depth + 1))
+                            else:
+                                result["warnings"].append(
+                                    {"path": relative.as_posix(), "error_type": "max_depth_reached"}
+                                )
+                            continue
 
-                if stat.S_ISREG(metadata.st_mode):
-                    result["file_count"] += 1
-                    result["entry_count"] += 1
-                    result["total_file_bytes"] += int(metadata.st_size)
-                    files_mtime.append(metadata.st_mtime)
-                    append_entry(relative, metadata, "file")
+                        if stat.S_ISREG(metadata.st_mode):
+                            result["file_count"] += 1
+                            result["entry_count"] += 1
+                            result["total_file_bytes"] += int(metadata.st_size)
+                            files_mtime.append(metadata.st_mtime)
+                            append_entry(relative, metadata, "file")
             except OSError as error:
                 result["warnings"].append(
                     {
