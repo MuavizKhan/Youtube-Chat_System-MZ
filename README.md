@@ -206,7 +206,16 @@ The extension currently targets the local development backend at `http://127.0.0
 
 ### Containerized backend — local persistent profile
 
-The repository includes a single-host Docker Compose profile with named volumes for application state, FAISS indexes and browser transcript staging:
+The repository includes a single-host Docker Compose profile with named volumes for application state, FAISS indexes and browser transcript staging. Compose reads `.env` at runtime, so create it before the first preflight when it is not already present:
+
+```powershell
+if (-not (Test-Path -LiteralPath ".env")) {
+    Copy-Item .env.example .env
+}
+notepad .env
+```
+
+Set a real provider credential in `.env` (the example contains placeholders), then run the profile:
 
 ```powershell
 docker compose config --quiet
@@ -214,6 +223,8 @@ docker compose up --build -d
 docker compose ps
 docker compose logs -f backend
 ```
+
+Keep `.env` local and never commit or share it. `.dockerignore` excludes it from the image build context; Compose still reads it as runtime configuration.
 
 The host API is published only on `127.0.0.1:8000`. The profile sets `APP_ENV=development`, has no API authentication or tenant isolation, and is supported only for one user on a trusted local machine. Do not change the binding to `8000:8000`, attach the container to a shared network, or expose the service to a LAN/public interface.
 
