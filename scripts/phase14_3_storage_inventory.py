@@ -31,6 +31,41 @@ def _is_reparse_or_symlink(metadata: os.stat_result) -> bool:
     return bool(attributes & reparse_flag)
 
 
+def _has_reparse_or_symlink_component(project_root: Path, candidate: Path) -> bool:
+    """Return True if the root or any path component is a symlink/reparse point.
+
+    Checking only the final path with lstat is insufficient: an intermediate
+    directory symlink would otherwise redirect the scan outside the project.
+    Missing components are not followed; filesystem errors fail closed.
+    """
+    root = Path(os.path.abspath(project_root))
+    path = Path(os.path.abspath(candidate))
+    try:
+        relative = path.relative_to(root)
+    except ValueError:
+        return True
+
+    current = root
+    components = (Path("."), *relative.parents[::-1][:-1], *relative.parts)
+    # Walk from project root to the target, checking each existing component
+    # without following the final component of that lstat call.
+    for component in components:
+        if str(component) in {"", "."}:
+            probe = current
+        else:
+            probe = current / component
+        try:
+            metadata = probe.lstat()
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True
+        if _is_reparse_or_symlink(metadata):
+            return True
+        current = probe
+    return False
+
+
 def _path_within_project(project_root: Path, candidate: Path) -> Path | None:
     """Return a project-relative candidate, or None if it escapes the project."""
     root = Path(os.path.abspath(project_root))
@@ -214,6 +249,11 @@ def _scan_root(
         "warnings": [],
     }
 
+    if _has_reparse_or_symlink_component(project_root, absolute_path):
+        result["state"] = "skipped_reparse_or_symlink"
+        result["symlink_or_reparse_count"] = 1
+        return result
+
     try:
         root_metadata = absolute_path.lstat()
     except FileNotFoundError:
@@ -257,25 +297,21 @@ def _scan_root(
         pending = [(absolute_path, Path(display_path), 0)]
         while pending:
             directory, display_directory, depth = pending.pop()
-            try:
-                with os.scandir(directory) as iterator:
-                    children = list(iterator)
-            except OSError as error:
-                result["warnings"].append(
-                    {
-                        "path": display_directory.as_posix(),
-                        "error_type": type(error).__name__,
-                    }
-                )
+            if _has_reparse_or_symlink_component(project_root, directory):
+                result["symlink_or_reparse_count"] += 1
+                append_entry(display_directory, directory.lstat(), "symlink_or_reparse")
+                result["entry_count"] += 1
                 continue
 
-            for child in children:
-                if entries_seen >= max_entries:
-                    result["truncated"] = True
-                    pending.clear()
-                    break
+            try:
+                with os.scandir(directory) as iterator:
+                    for child in iterator:
+                        if entries_seen >= max_entries:
+                            result["truncated"] = True
+                            pending.clear()
+                            break
 
-                entries_seen += 1
+                        entries_seen += 1
                 relative = display_directory / child.name
                 try:
                     metadata = child.stat(follow_symlinks=False)
@@ -309,6 +345,14 @@ def _scan_root(
                     result["total_file_bytes"] += int(metadata.st_size)
                     files_mtime.append(metadata.st_mtime)
                     append_entry(relative, metadata, "file")
+            except OSError as error:
+                result["warnings"].append(
+                    {
+                        "path": display_directory.as_posix(),
+                        "error_type": type(error).__name__,
+                    }
+                )
+                continue
 
     if files_mtime:
         result["oldest_file_mtime_utc"] = datetime.fromtimestamp(

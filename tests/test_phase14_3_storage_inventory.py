@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -128,3 +129,69 @@ def test_inventory_reports_sqlite_wal_and_shm_sidecars(tmp_path):
     assert roots["index_job_database_wal"]["total_file_bytes"] == 3
     assert roots["index_job_database_shm"]["total_file_bytes"] == 3
     assert roots["chat_job_database_wal"]["state"] == "shared_path"
+
+
+
+def test_scan_root_refuses_a_symlinked_parent_directory(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "private.txt").write_text("outside", encoding="utf-8")
+    linked_parent = project / "data"
+    try:
+        linked_parent.symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlink creation is unavailable in this environment.")
+
+    result = _scan_root(
+        project,
+        "data/browser_transcripts",
+        linked_parent / "browser_transcripts",
+    )
+    assert result["state"] == "skipped_reparse_or_symlink"
+    assert result["file_count"] == 0
+    assert result["entries"] == []
+
+
+def test_scan_root_enumerates_incrementally_until_entry_limit(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    root.mkdir()
+    paths = []
+    for index in range(5):
+        path = root / f"{index}.txt"
+        path.write_text("x", encoding="utf-8")
+        paths.append(path)
+
+    original_scandir = os.scandir
+    yielded = []
+
+    class BoundedScanner:
+        def __init__(self, entries):
+            self.entries = iter(entries)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            if len(yielded) >= 3:
+                raise AssertionError("inventory enumerated beyond the entry cap")
+            entry = next(self.entries)
+            yielded.append(entry.name)
+            return entry
+
+    def tracked_scandir(path):
+        return BoundedScanner(original_scandir(path))
+
+    monkeypatch.setattr("scripts.phase14_3_storage_inventory.os.scandir", tracked_scandir)
+    result = _scan_root(tmp_path, "root", root, max_entries=2)
+
+    assert result["truncated"] is True
+    assert result["entry_count"] == 2
+    assert len(yielded) == 3
