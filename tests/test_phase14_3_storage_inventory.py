@@ -1,0 +1,111 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from scripts.phase14_3_storage_inventory import (
+    _scan_root,
+    build_inventory,
+)
+
+
+def test_inventory_reports_metadata_without_reading_file_contents(tmp_path):
+    project = tmp_path / "project"
+    (project / "data" / "browser_transcripts").mkdir(parents=True)
+    secret = "TRANSCRIPT-CONTENT-SENTINEL"
+    staged = project / "data" / "browser_transcripts" / "video-id.json"
+    staged.write_text(secret, encoding="utf-8")
+    dotenv = project / ".env"
+    dotenv.write_text("GROQ_API_KEY=SECRET-KEY-SENTINEL", encoding="utf-8")
+
+    before = staged.stat().st_mtime_ns
+    inventory = build_inventory(project, environ={})
+    serialized = json.dumps(inventory)
+
+    browser_root = next(root for root in inventory["roots"] if root["name"] == "browser_transcripts")
+    assert browser_root["state"] == "present"
+    assert browser_root["file_count"] == 1
+    assert browser_root["total_file_bytes"] == len(secret.encode("utf-8"))
+    assert "video-id.json" in serialized
+    assert secret not in serialized
+    assert "SECRET-KEY-SENTINEL" not in serialized
+    assert dotenv.exists()
+    assert staged.stat().st_mtime_ns == before
+    assert inventory["scan_policy"]["reads_file_contents"] is False
+    assert inventory["scan_policy"]["mutates_filesystem"] is False
+
+
+def test_inventory_deduplicates_default_index_and_chat_database(tmp_path):
+    project = tmp_path / "project"
+    database = project / "Backend" / "rag_system" / "index_jobs.sqlite3"
+    database.parent.mkdir(parents=True)
+    database.write_bytes(b"sqlite-placeholder")
+
+    inventory = build_inventory(project, environ={})
+    index_root = next(root for root in inventory["roots"] if root["name"] == "index_job_database")
+    chat_root = next(root for root in inventory["roots"] if root["name"] == "chat_job_database")
+
+    assert index_root["state"] == "present"
+    assert chat_root["state"] == "shared_path"
+    assert chat_root["shared_with"] == "index_job_database"
+    assert index_root["total_file_bytes"] == len(b"sqlite-placeholder")
+
+
+def test_inventory_uses_namespaced_index_database_without_moving_chat_database(tmp_path):
+    project = tmp_path / "project"
+    inventory = build_inventory(
+        project,
+        environ={"RAG_INDEX_NAMESPACE": "phase-test-01"},
+    )
+    index_root = next(root for root in inventory["roots"] if root["name"] == "index_job_database")
+    chat_root = next(root for root in inventory["roots"] if root["name"] == "chat_job_database")
+
+    assert index_root["path"] == "Backend/rag_system/index_jobs_phase-test-01.sqlite3"
+    assert chat_root["path"] == "Backend/rag_system/index_jobs.sqlite3"
+
+
+def test_inventory_does_not_scan_configured_paths_outside_project(tmp_path):
+    project = tmp_path / "project"
+    external = tmp_path / "private" / "jobs.sqlite3"
+    external.parent.mkdir()
+    external.write_text("must not be read", encoding="utf-8")
+
+    inventory = build_inventory(
+        project,
+        environ={"INDEX_JOB_DB_PATH": str(external)},
+    )
+    index_root = next(root for root in inventory["roots"] if root["name"] == "index_job_database")
+
+    assert index_root["state"] == "external_path_not_scanned"
+    assert str(external) not in json.dumps(inventory)
+    assert external.read_text(encoding="utf-8") == "must not be read"
+
+
+def test_scan_root_does_not_follow_symlinks(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / "outside.txt").write_text("outside", encoding="utf-8")
+    link = root / "linked"
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlink creation is unavailable in this environment.")
+
+    result = _scan_root(tmp_path, "root", root)
+    assert result["symlink_or_reparse_count"] == 1
+    assert result["file_count"] == 0
+    assert result["directory_count"] == 0
+    assert result["entries"][0]["kind"] == "symlink_or_reparse"
+
+
+def test_scan_root_truncates_at_configured_entry_limit(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    for index in range(5):
+        (root / f"{index}.txt").write_text("x", encoding="utf-8")
+
+    result = _scan_root(tmp_path, "root", root, max_entries=2)
+    assert result["truncated"] is True
+    assert result["entry_count"] == 2
