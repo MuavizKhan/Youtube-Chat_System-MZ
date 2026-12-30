@@ -19,7 +19,15 @@ Until authentication, authorization and storage ownership exist, the only suppor
 
 ### 14.3.1 — Data inventory, classification and retention
 
-**Current state:** Initial source-backed inventory is in [the data inventory and trust model](phase14_3_data_inventory_and_trust_model.md).
+**Current state:** Initial source-backed inventory is in [the data inventory and trust model](phase14_3_data_inventory_and_trust_model.md). A read-only CLI inventory is implemented at `scripts/phase14_3_storage_inventory.py`; it reports metadata only, does not open databases/read contents/mutate files, skips external configured paths, and records SQLite WAL/SHM sidecars separately. Tests cover content redaction, shared/namespaced DB paths, external-path exclusion, symlink refusal and entry-limit truncation.
+
+Run it from the repository root:
+
+```powershell
+.\\.venv\\Scripts\\python.exe scripts/phase14_3_storage_inventory.py
+```
+
+The command writes JSON to stdout; it does not create an inventory report or change files. Use shell redirection only when deliberately saving a local inventory snapshot.
 
 Remaining work:
 - Confirm proposed retention periods for browser transcript caches, chat jobs/results, feedback, provider quota state, operational logs and test profiles.

@@ -155,6 +155,28 @@ def _known_roots(
         },
     ]
 
+    # SQLite WAL/SHM sidecars are separate files and must be inventoried without
+    # opening or checkpointing the database. Preserve the logical DB grouping.
+    database_roots = [
+        root for root in roots
+        if root["name"] in {
+            "index_job_database",
+            "chat_job_database",
+            "provider_quota_database",
+            "feedback_database",
+        }
+    ]
+    for database_root in database_roots:
+        for suffix, label in (("-wal", "wal"), ("-shm", "shm")):
+            roots.append(
+                {
+                    "name": f'{database_root["name"]}_{label}',
+                    "path": Path(f'{database_root["path"]}{suffix}'),
+                    "source": database_root["source"],
+                    "classification": "sqlite_write_ahead_log_sidecar",
+                }
+            )
+
     for root in roots:
         # Keep the displayed path repository-relative. External overrides are
         # not scanned, and their absolute paths are never emitted.

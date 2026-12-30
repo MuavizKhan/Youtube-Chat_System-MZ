@@ -109,3 +109,22 @@ def test_scan_root_truncates_at_configured_entry_limit(tmp_path):
     result = _scan_root(tmp_path, "root", root, max_entries=2)
     assert result["truncated"] is True
     assert result["entry_count"] == 2
+
+
+def test_inventory_reports_sqlite_wal_and_shm_sidecars(tmp_path):
+    project = tmp_path / "project"
+    database = project / "Backend" / "rag_system" / "index_jobs.sqlite3"
+    database.parent.mkdir(parents=True)
+    database.write_bytes(b"main")
+    Path(f"{database}-wal").write_bytes(b"wal")
+    Path(f"{database}-shm").write_bytes(b"shm")
+
+    inventory = build_inventory(project, environ={})
+    roots = {root["name"]: root for root in inventory["roots"]}
+
+    assert roots["index_job_database"]["state"] == "present"
+    assert roots["index_job_database_wal"]["state"] == "present"
+    assert roots["index_job_database_shm"]["state"] == "present"
+    assert roots["index_job_database_wal"]["total_file_bytes"] == 3
+    assert roots["index_job_database_shm"]["total_file_bytes"] == 3
+    assert roots["chat_job_database_wal"]["state"] == "shared_path"
