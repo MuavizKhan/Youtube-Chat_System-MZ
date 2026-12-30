@@ -196,3 +196,277 @@ def test_scan_root_enumerates_incrementally_until_entry_limit(tmp_path, monkeypa
     assert result["truncated"] is True
     assert result["entry_count"] == 2
     assert len(yielded) == 3
+
+
+def _create_phase14_3_sqlite_fixture(database: Path, *, now: float = 1_900_000_000.0):
+    import sqlite3
+
+    database.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(database)
+    connection.executescript(
+        """
+        CREATE TABLE index_jobs (
+            video_id TEXT PRIMARY KEY,
+            job_id TEXT NOT NULL,
+            status TEXT NOT NULL,
+            action TEXT NOT NULL,
+            languages_json TEXT,
+            attempt INTEGER NOT NULL,
+            error TEXT,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL,
+            lease_until REAL NOT NULL,
+            worker_id TEXT,
+            browser_transcript_fingerprint TEXT
+        );
+        CREATE TABLE chat_jobs (
+            job_id TEXT PRIMARY KEY,
+            fingerprint TEXT NOT NULL,
+            video_id TEXT NOT NULL,
+            question TEXT NOT NULL,
+            conversation_history_json TEXT NOT NULL,
+            status TEXT NOT NULL,
+            result_json TEXT,
+            error_code TEXT,
+            error_message TEXT,
+            retry_after_seconds INTEGER,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL,
+            lease_until REAL NOT NULL,
+            worker_id TEXT,
+            attempt INTEGER NOT NULL
+        );
+        CREATE TABLE groq_token_reservations (
+            reservation_id TEXT PRIMARY KEY,
+            model TEXT NOT NULL,
+            created_at REAL NOT NULL,
+            reserved_tokens INTEGER NOT NULL,
+            completed_at REAL,
+            lease_until REAL NOT NULL
+        );
+        CREATE TABLE groq_token_quota_state (
+            model TEXT PRIMARY KEY,
+            limit_tokens INTEGER NOT NULL,
+            remaining_tokens INTEGER NOT NULL,
+            observed_at REAL NOT NULL,
+            reset_at REAL
+        );
+        CREATE TABLE answer_feedback (
+            feedback_id TEXT PRIMARY KEY,
+            question TEXT,
+            answer TEXT,
+            comment TEXT,
+            context_shared INTEGER NOT NULL
+        );
+        """
+    )
+    connection.execute(
+        "INSERT INTO index_jobs VALUES (?, ?, ?, ?, NULL, 0, NULL, ?, ?, ?, ?, ?)",
+        ("abcdefghijk", "index-live", "building", "create", now, now, now + 60, "worker-a", "a" * 64),
+    )
+    connection.execute(
+        "INSERT INTO index_jobs VALUES (?, ?, ?, ?, NULL, 0, NULL, ?, ?, 0, NULL, ?)",
+        ("lmnopqrstuv", "index-queued", "queued", "create", now, now, "b" * 64),
+    )
+    connection.execute(
+        "INSERT INTO index_jobs VALUES (?, ?, ?, ?, NULL, 0, NULL, ?, ?, 0, NULL, NULL)",
+        ("wxyzABC1234", "index-ready", "ready", "create", now, now),
+    )
+    connection.execute(
+        "INSERT INTO chat_jobs VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?)",
+        ("chat-live", "fingerprint", "abcdefghijk", "QUESTION-SECRET-SENTINEL",
+         '[{"role":"user","content":"HISTORY-SECRET-SENTINEL"}]',
+         "running", "ANSWER-SECRET-SENTINEL", now, now, now + 30, "worker-chat", 1),
+    )
+    connection.execute(
+        "INSERT INTO groq_token_reservations VALUES (?, ?, ?, ?, NULL, ?)",
+        ("reservation-live", "private-model-name", now, 123, now + 45),
+    )
+    connection.execute(
+        "INSERT INTO groq_token_quota_state VALUES (?, ?, ?, ?, ?)",
+        ("private-model-name", 8000, 7000, now, now + 60),
+    )
+    connection.execute(
+        "INSERT INTO answer_feedback VALUES (?, ?, ?, ?, ?)",
+        ("feedback-1", "FEEDBACK-QUESTION-SENTINEL", "FEEDBACK-ANSWER-SENTINEL",
+         "FEEDBACK-COMMENT-SENTINEL", 1),
+    )
+    connection.commit()
+    connection.close()
+
+
+def test_sqlite_inspection_is_opt_in_and_default_inventory_never_connects(tmp_path, monkeypatch):
+    from scripts import phase14_3_storage_inventory as inventory_module
+
+    project = tmp_path / "project"
+    database = project / "Backend" / "rag_system" / "index_jobs.sqlite3"
+    _create_phase14_3_sqlite_fixture(database)
+
+    def forbidden_connect(*_args, **_kwargs):
+        raise AssertionError("default metadata inventory must not open SQLite")
+
+    monkeypatch.setattr(inventory_module.sqlite3, "connect", forbidden_connect)
+    inventory = build_inventory(project, environ={})
+    assert inventory["scan_policy"]["opens_sqlite_databases"] is False
+    assert inventory["scan_policy"]["mutates_filesystem"] is False
+    assert "sqlite_inspection" not in next(
+        root for root in inventory["roots"] if root["name"] == "index_job_database"
+    )
+
+
+def test_readonly_sqlite_summary_uses_only_safe_aggregates_without_mutation(tmp_path):
+    project = tmp_path / "project"
+    database = project / "Backend" / "rag_system" / "index_jobs.sqlite3"
+    _create_phase14_3_sqlite_fixture(database)
+    before = (database.stat().st_size, database.stat().st_mtime_ns, database.stat().st_ctime_ns)
+
+    inventory = build_inventory(
+        project,
+        environ={},
+        inspect_sqlite=True,
+        now_epoch=1_900_000_000.0,
+    )
+    serialized = json.dumps(inventory)
+    index_root = next(root for root in inventory["roots"] if root["name"] == "index_job_database")
+    chat_root = next(root for root in inventory["roots"] if root["name"] == "chat_job_database")
+    inspection = index_root["sqlite_inspection"]
+
+    assert inspection["state"] == "readable"
+    assert inspection["snapshot_mode"] == "sqlite_immutable_read_only"
+    assert inspection["tables"]["index_jobs"]["row_count"] == 3
+    assert inspection["tables"]["index_jobs"]["active_job_count"] == 2
+    assert inspection["tables"]["index_jobs"]["live_lease_count"] == 1
+    assert inspection["tables"]["chat_jobs"]["active_job_count"] == 1
+    assert inspection["tables"]["chat_jobs"]["live_lease_count"] == 1
+    assert inspection["tables"]["groq_token_reservations"]["live_reservation_count"] == 1
+    assert inspection["tables"]["groq_token_quota_state"]["model_state_count"] == 1
+    assert inspection["tables"]["answer_feedback"]["context_shared_row_count"] == 1
+    assert chat_root["state"] == "shared_path"
+    assert chat_root["sqlite_inspection"]["state"] == "readable"
+    for sentinel in (
+        "QUESTION-SECRET-SENTINEL",
+        "HISTORY-SECRET-SENTINEL",
+        "ANSWER-SECRET-SENTINEL",
+        "FEEDBACK-QUESTION-SENTINEL",
+        "FEEDBACK-ANSWER-SENTINEL",
+        "FEEDBACK-COMMENT-SENTINEL",
+        "private-model-name",
+    ):
+        assert sentinel not in serialized
+    after = (database.stat().st_size, database.stat().st_mtime_ns, database.stat().st_ctime_ns)
+    assert before == after
+    assert not Path(f"{database}-wal").exists()
+    assert not Path(f"{database}-journal").exists()
+    assert inventory["scan_policy"]["opens_sqlite_databases"] is True
+    assert inventory["scan_policy"]["reads_user_content_columns"] is False
+    assert inventory["scan_policy"]["mutates_filesystem"] is False
+
+
+def test_sqlite_inspection_skips_database_with_wal_or_rollback_journal(tmp_path, monkeypatch):
+    from scripts import phase14_3_storage_inventory as inventory_module
+
+    project = tmp_path / "project"
+    database = project / "Backend" / "rag_system" / "index_jobs.sqlite3"
+    _create_phase14_3_sqlite_fixture(database)
+    Path(f"{database}-wal").write_bytes(b"active wal placeholder")
+
+    def forbidden_connect(*_args, **_kwargs):
+        raise AssertionError("WAL-backed database must be skipped before SQLite open")
+
+    monkeypatch.setattr(inventory_module.sqlite3, "connect", forbidden_connect)
+    inventory = build_inventory(project, environ={}, inspect_sqlite=True)
+    index_root = next(root for root in inventory["roots"] if root["name"] == "index_job_database")
+    assert index_root["sqlite_inspection"]["state"] == "skipped_uncheckpointed_or_unsafe_sidecar"
+    assert index_root["sqlite_inspection"]["wal_sidecar"] == "present"
+
+
+def test_sqlite_inspection_does_not_open_external_configured_database(tmp_path, monkeypatch):
+    from scripts import phase14_3_storage_inventory as inventory_module
+
+    project = tmp_path / "project"
+    external = tmp_path / "private" / "jobs.sqlite3"
+    external.parent.mkdir(parents=True)
+    _create_phase14_3_sqlite_fixture(external)
+
+    def forbidden_connect(*_args, **_kwargs):
+        raise AssertionError("external configured database must not be opened")
+
+    monkeypatch.setattr(inventory_module.sqlite3, "connect", forbidden_connect)
+    inventory = build_inventory(
+        project,
+        environ={"INDEX_JOB_DB_PATH": str(external)},
+        inspect_sqlite=True,
+    )
+    index_root = next(root for root in inventory["roots"] if root["name"] == "index_job_database")
+    assert index_root["state"] == "external_path_not_scanned"
+    assert index_root["sqlite_inspection"]["state"] == "external_path_not_scanned"
+    assert str(external) not in json.dumps(inventory)
+
+
+def test_sqlite_inspection_correlates_active_browser_jobs_with_stage_and_backup_counts(tmp_path):
+    project = tmp_path / "project"
+    database = project / "Backend" / "rag_system" / "index_jobs.sqlite3"
+    _create_phase14_3_sqlite_fixture(database)
+    staging = project / "data" / "browser_transcripts"
+    staging.mkdir(parents=True)
+    (staging / "abcdefghijk.json").write_text("not-read", encoding="utf-8")
+    backup = staging / ".phase14-2-restore" / "phase-test" / "lmnopqrstuv.json"
+    backup.parent.mkdir(parents=True)
+    backup.write_text("also-not-read", encoding="utf-8")
+
+    inventory = build_inventory(
+        project,
+        environ={},
+        inspect_sqlite=True,
+        now_epoch=1_900_000_000.0,
+    )
+    index_root = next(root for root in inventory["roots"] if root["name"] == "index_job_database")
+    correlation = index_root["active_browser_job_correlation"]
+    assert correlation["state"] == "complete"
+    assert correlation["active_browser_index_job_count"] == 2
+    assert correlation["matching_staged_transcript_count"] == 1
+    assert correlation["matching_recovery_backup_count"] == 1
+    assert correlation["matching_any_stage_or_backup_count"] == 2
+    assert correlation["missing_stage_or_backup_count"] == 0
+
+
+def test_sqlite_inspection_reports_schema_mismatch_without_reading_rows(tmp_path):
+    import sqlite3
+
+    project = tmp_path / "project"
+    database = project / "Backend" / "rag_system" / "index_jobs.sqlite3"
+    database.parent.mkdir(parents=True)
+    connection = sqlite3.connect(database)
+    connection.execute("CREATE TABLE index_jobs (status TEXT, question TEXT)")
+    connection.commit()
+    connection.close()
+
+    inventory = build_inventory(project, environ={}, inspect_sqlite=True)
+    index_root = next(root for root in inventory["roots"] if root["name"] == "index_job_database")
+    assert index_root["sqlite_inspection"]["state"] == "readable_with_schema_mismatch"
+    assert index_root["sqlite_inspection"]["tables"]["index_jobs"]["state"] == "schema_mismatch"
+    assert "question" not in json.dumps(index_root["sqlite_inspection"])
+
+
+def test_sqlite_inspection_marks_missing_stage_count_unknown_when_filesystem_scan_truncated(tmp_path):
+    project = tmp_path / "project"
+    database = project / "Backend" / "rag_system" / "index_jobs.sqlite3"
+    _create_phase14_3_sqlite_fixture(database)
+    staging = project / "data" / "browser_transcripts"
+    staging.mkdir(parents=True)
+    (staging / "abcdefghijk.json").write_text("not-read", encoding="utf-8")
+    (staging / "lmnopqrstuv.json").write_text("not-read", encoding="utf-8")
+
+    inventory = build_inventory(
+        project,
+        environ={},
+        inspect_sqlite=True,
+        max_entries_per_root=1,
+        now_epoch=1_900_000_000.0,
+    )
+    index_root = next(root for root in inventory["roots"] if root["name"] == "index_job_database")
+    correlation = index_root["active_browser_job_correlation"]
+    assert correlation["state"] == "incomplete"
+    assert correlation["missing_stage_or_backup_count"] is None
+    assert correlation["filesystem_scan_truncated"] is True
+
